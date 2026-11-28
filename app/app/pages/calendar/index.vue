@@ -86,64 +86,21 @@
             :key="week.days[0]?.key"
             class="calendar-week-row"
           >
-            <div class="calendar-grid">
+            <div class="calendar-date-grid">
               <button
                 v-for="day in week.days"
                 :key="day.key"
                 type="button"
-                class="calendar-day"
-                :style="{ '--multi-day-lanes': week.laneCount }"
+                class="calendar-date-cell"
                 :class="{
                   'is-other-month': !day.isCurrentMonth,
                   'is-today': day.isToday,
                   'is-selected': day.key === selectedDate,
                 }"
+                :aria-label="`${day.key}を選択`"
                 @click="selectDate(day.key)"
               >
-                <div class="day-number">
-                  <span>{{ day.date.getUTCDate() }}</span>
-                </div>
-
-                <div class="day-events">
-                  <div
-                    v-for="event in day.singleDayEvents.slice(0, 3)"
-                    :key="event.id"
-                    class="event-chip"
-                    :class="{ 'is-all-day': event.is_all_day }"
-                    :style="
-                      event.is_all_day
-                        ? { backgroundColor: event.color || 'rgb(var(--v-theme-primary))' }
-                        : event.color
-                          ? { borderLeftColor: event.color }
-                          : undefined
-                    "
-                  >
-                    <span class="event-title">{{ event.title }}</span>
-                  </div>
-
-                  <div
-                    v-for="task in day.taskDeadlines"
-                    :key="`task-${task.id}`"
-                    class="task-deadline-chip"
-                    :class="{
-                      'is-urgent': task.priority === 'urgent',
-                    }"
-                  >
-                    <span class="task-deadline-label">
-                      {{ task.priority === 'urgent' ? '緊急' : '高' }}
-                    </span>
-                    <span class="task-deadline-title">
-                      {{ task.title }}
-                    </span>
-                  </div>
-
-                  <div
-                    v-if="day.singleDayEvents.length > 3"
-                    class="more-events"
-                  >
-                    +{{ day.singleDayEvents.length - 3 }}件
-                  </div>
-                </div>
+                <span>{{ day.date.getUTCDate() }}</span>
               </button>
             </div>
 
@@ -151,7 +108,6 @@
               v-if="week.bars.length > 0"
               class="week-multiday-bars"
               :style="{ '--multi-day-lanes': week.laneCount }"
-              aria-hidden="true"
             >
               <div
                 v-for="bar in week.bars"
@@ -166,8 +122,78 @@
                   gridRow: bar.lane + 1,
                   backgroundColor: bar.event.color || 'rgb(var(--v-theme-primary))',
                 }"
+                :title="bar.event.title"
               >
                 <span>{{ bar.event.title }}</span>
+              </div>
+            </div>
+
+            <div class="calendar-grid">
+              <div
+                v-for="day in week.days"
+                :key="day.key"
+                class="calendar-day"
+                :class="{
+                  'is-other-month': !day.isCurrentMonth,
+                  'is-selected': day.key === selectedDate,
+                }"
+                role="button"
+                tabindex="0"
+                :aria-label="`${day.key}の予定を選択`"
+                @click="selectDate(day.key)"
+                @keydown.enter="selectDate(day.key)"
+                @keydown.space.prevent="selectDate(day.key)"
+              >
+                <div class="day-events">
+                  <div
+                    v-for="event in day.singleDayEvents.slice(0, 2)"
+                    :key="event.id"
+                    class="event-chip"
+                    :class="{ 'is-all-day': event.is_all_day }"
+                    :style="
+                      event.is_all_day
+                        ? { backgroundColor: event.color || 'rgb(var(--v-theme-primary))' }
+                        : event.color
+                          ? { borderLeftColor: event.color }
+                          : undefined
+                    "
+                    :title="event.title"
+                  >
+                    <span class="event-title">{{ event.title }}</span>
+                  </div>
+
+                  <div
+                    v-for="task in day.taskDeadlines.slice(0, Math.max(0, 2 - day.singleDayEvents.length))"
+                    :key="`task-${task.id}`"
+                    class="task-deadline-chip"
+                    :class="{ 'is-urgent': task.priority === 'urgent' }"
+                    :title="task.title"
+                  >
+                    <span class="task-deadline-label">
+                      {{ task.priority === 'urgent' ? '緊急' : '高' }}
+                    </span>
+                    <span class="task-deadline-title">
+                      {{ task.title }}
+                    </span>
+                  </div>
+
+                  <button
+                    v-if="
+                      Math.max(0, day.singleDayEvents.length - 2) +
+                      Math.max(0, day.taskDeadlines.length - Math.max(0, 2 - day.singleDayEvents.length)) +
+                      (week.overflowByDate[day.key] || 0) > 0
+                    "
+                    type="button"
+                    class="more-events"
+                    @click.stop="selectDate(day.key)"
+                  >
+                    +{{
+                      Math.max(0, day.singleDayEvents.length - 2) +
+                      Math.max(0, day.taskDeadlines.length - Math.max(0, 2 - day.singleDayEvents.length)) +
+                      (week.overflowByDate[day.key] || 0)
+                    }}件
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -684,8 +710,12 @@ const calendarWeeks = computed(() => {
         a.event.starts_at.localeCompare(b.event.starts_at),
       )
 
+    const MAX_MULTI_DAY_LANES = 2
     const occupied: boolean[][] = []
-    const bars: CalendarWeekBar[] = candidates.map((candidate) => {
+    const bars: CalendarWeekBar[] = []
+    const overflowByDate: Record<string, number> = {}
+
+    for (const candidate of candidates) {
       let lane = 0
 
       while (occupied[lane]?.slice(
@@ -700,20 +730,28 @@ const calendarWeeks = computed(() => {
         occupied[lane]![column] = true
       }
 
-      return {
-        event: candidate.event,
-        startColumn: candidate.startColumn + 1,
-        columnSpan: candidate.columnSpan,
-        lane,
-        isStart: candidate.isStart,
-        isEnd: candidate.isEnd,
+      if (lane < MAX_MULTI_DAY_LANES) {
+        bars.push({
+          event: candidate.event,
+          startColumn: candidate.startColumn + 1,
+          columnSpan: candidate.columnSpan,
+          lane,
+          isStart: candidate.isStart,
+          isEnd: candidate.isEnd,
+        })
+      } else {
+        for (let column = candidate.startColumn; column <= candidate.endColumn; column += 1) {
+          const dateKey = days[column]?.key
+          if (dateKey) overflowByDate[dateKey] = (overflowByDate[dateKey] || 0) + 1
+        }
       }
-    })
+    }
 
     weeks.push({
       days,
       bars,
-      laneCount: occupied.length,
+      laneCount: Math.min(occupied.length, MAX_MULTI_DAY_LANES),
+      overflowByDate,
     })
   }
 
@@ -1169,90 +1207,65 @@ onMounted(async () => {
 }
 
 .calendar-week-row {
-  position: relative;
+  display: flex;
+  flex-direction: column;
 }
 
+.calendar-date-grid,
 .calendar-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 
-.calendar-day {
-  position: relative;
+.calendar-date-cell {
   min-width: 0;
-  min-height: calc(112px + var(--multi-day-lanes, 0) * 18px);
-  padding: 6px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 4px 6px;
   border-right: 1px solid rgba(0, 0, 0, 0.07);
-  border-bottom: 1px solid rgba(0, 0, 0, 0.07);
   background: white;
   text-align: left;
   cursor: pointer;
-  transition: background 0.15s;
 }
 
-.calendar-day:hover {
-  background: rgba(18, 58, 92, 0.04);
-}
-
-.calendar-day:nth-child(7n) {
+.calendar-date-cell:last-child {
   border-right: none;
 }
 
-.calendar-day.is-other-month {
+.calendar-date-cell.is-other-month {
   background: rgba(0, 0, 0, 0.025);
-}
-
-.calendar-day.is-other-month .day-number {
   color: rgba(0, 0, 0, 0.3);
 }
 
-.calendar-day.is-selected {
+.calendar-date-cell.is-selected {
   box-shadow: inset 0 0 0 2px rgba(18, 58, 92, 0.25);
 }
 
-.day-number {
+.calendar-date-cell span {
+  width: 26px;
   height: 26px;
-  display: flex;
-  align-items: flex-start;
-  justify-content: flex-start;
-  flex-shrink: 0;
-}
-
-.day-number span {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
   border-radius: 50%;
   font-size: 13px;
 }
 
-.calendar-day.is-today .day-number span {
+.calendar-date-cell.is-today span {
   background: rgb(var(--v-theme-primary));
   color: white;
   font-weight: 700;
 }
 
-.day-events {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin-top: calc(var(--multi-day-lanes, 0) * 18px);
-}
-
 .week-multiday-bars {
-  position: absolute;
-  z-index: 2;
-  top: 34px;
-  right: 0;
-  left: 0;
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   grid-auto-rows: 16px;
   row-gap: 2px;
-  padding: 0 2px;
-  pointer-events: none;
+  padding: 2px 2px 4px;
+  background: white;
 }
 
 .multiday-event-bar {
@@ -1277,6 +1290,40 @@ onMounted(async () => {
 .multiday-event-bar.is-end {
   border-top-right-radius: 4px;
   border-bottom-right-radius: 4px;
+}
+
+.calendar-day {
+  min-width: 0;
+  min-height: 76px;
+  padding: 4px 6px;
+  border-right: 1px solid rgba(0, 0, 0, 0.07);
+  border-top: 1px solid rgba(0, 0, 0, 0.07);
+  background: white;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.calendar-day:last-child {
+  border-right: none;
+}
+
+.calendar-day:hover {
+  background: rgba(18, 58, 92, 0.04);
+}
+
+.calendar-day.is-other-month {
+  background: rgba(0, 0, 0, 0.025);
+}
+
+.calendar-day.is-selected {
+  box-shadow: inset 0 0 0 2px rgba(18, 58, 92, 0.25);
+}
+
+.day-events {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
 .event-chip {
@@ -1517,16 +1564,26 @@ onMounted(async () => {
     padding: 0 4px;
   }
 
+  .calendar-date-cell {
+    height: 30px;
+    padding: 2px;
+  }
+
+  .calendar-date-cell span {
+    width: 22px;
+    height: 22px;
+    font-size: 11px;
+  }
+
   .calendar-day {
-    min-height: calc(78px + var(--multi-day-lanes, 0) * 18px);
-    padding: 1px 2px 3px;
+    min-height: 68px;
+    padding: 3px 2px;
   }
 
   .week-multiday-bars {
-    top: 22px;
     grid-auto-rows: 15px;
     row-gap: 2px;
-    padding: 0 1px;
+    padding: 2px 1px 3px;
   }
 
   .multiday-event-bar {
@@ -1534,16 +1591,6 @@ onMounted(async () => {
     padding: 1px 2px;
     font-size: 8px;
     line-height: 13px;
-  }
-
-  .day-number {
-    height: 20px;
-  }
-
-  .day-number span {
-    width: 22px;
-    height: 22px;
-    font-size: 11px;
   }
 
   .event-chip {
