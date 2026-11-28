@@ -1500,17 +1500,10 @@ export async function handleAccounting(
           },
         )
 
-        const totalAmount =
-          classCollection + organizationSubsidy
-
         const now = new Date().toISOString()
-        const sourceUpdate = await env.DB.prepare(
+
+        await env.DB.prepare(
           `
-            WITH incoming(id, source_type, amount) AS (
-              SELECT ?, 'class_collection', ?
-              UNION ALL
-              SELECT ?, 'organization_subsidy', ?
-            )
             INSERT INTO budget_sources (
               id,
               budget_id,
@@ -1519,59 +1512,50 @@ export async function handleAccounting(
               created_at,
               updated_at
             )
-            SELECT
-              incoming.id,
-              ?,
-              incoming.source_type,
-              incoming.amount,
-              ?,
-              ?
-            FROM incoming
-            WHERE COALESCE(
-              (
-                SELECT SUM(budgeted_amount)
-                FROM budget_items
-                WHERE budget_id = ?
-              ),
-              0
-            ) <= (SELECT SUM(amount) FROM incoming)
+            VALUES (?, ?, 'class_collection', ?, ?, ?)
             ON CONFLICT(budget_id, source_type)
             DO UPDATE SET
               amount = excluded.amount,
               updated_at = excluded.updated_at
           `,
-        ).bind(
-          crypto.randomUUID(),
-          classCollection,
-          crypto.randomUUID(),
-          organizationSubsidy,
-          budgetId,
-          now,
-          now,
-          budgetId,
-        ).run()
-
-        if (sourceUpdate.meta.changes !== 2) {
-          const allocation = await env.DB.prepare(
-            `
-              SELECT COALESCE(SUM(budgeted_amount), 0) AS amount
-              FROM budget_items
-              WHERE budget_id = ?
-            `,
+        )
+          .bind(
+            crypto.randomUUID(),
+            budgetId,
+            classCollection,
+            now,
+            now,
           )
-            .bind(budgetId)
-            .first<{ amount: number }>()
+          .run()
 
-          return json(
-            {
-              message:
-                "現在の予算配分額が新しい総予算を超えています。予算配分を先に調整してください。",
-              total_amount: totalAmount,
-              allocated_amount: Number(allocation?.amount ?? 0),
-            },
-            400,
+        await env.DB.prepare(
+          `
+            INSERT INTO budget_sources (
+              id,
+              budget_id,
+              source_type,
+              amount,
+              created_at,
+              updated_at
+            )
+            VALUES (?, ?, 'organization_subsidy', ?, ?, ?)
+            ON CONFLICT(budget_id, source_type)
+            DO UPDATE SET
+              amount = excluded.amount,
+              updated_at = excluded.updated_at
+          `,
+        )
+          .bind(
+            crypto.randomUUID(),
+            budgetId,
+            organizationSubsidy,
+            now,
+            now,
           )
-        }
+          .run()
+
+        const totalAmount =
+          classCollection + organizationSubsidy
 
         const allocation = await env.DB.prepare(
           `
@@ -1584,6 +1568,18 @@ export async function handleAccounting(
           .first<{ amount: number }>()
 
         const allocatedAmount = Number(allocation?.amount ?? 0)
+
+        if (allocatedAmount > totalAmount) {
+          return json(
+            {
+              message:
+                "現在の予算配分額が新しい総予算を超えています。予算配分を先に調整してください。",
+              total_amount: totalAmount,
+              allocated_amount: allocatedAmount,
+            },
+            400,
+          )
+        }
 
         await env.DB.prepare(
           `
