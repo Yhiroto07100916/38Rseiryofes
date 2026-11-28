@@ -80,64 +80,97 @@
           </div>
         </div>
 
-        <div class="calendar-grid">
-        <button
-          v-for="day in calendarDays"
-          :key="day.key"
-          type="button"
-          class="calendar-day"
-          :class="{
-            'is-other-month': !day.isCurrentMonth,
-            'is-today': day.isToday,
-            'is-selected': day.key === selectedDate,
-          }"
-          @click="selectDate(day.key)"
-        >
-          <div class="day-number">
-            <span>{{ day.date.getUTCDate() }}</span>
+        <div class="calendar-month-grid">
+          <div
+            v-for="week in calendarWeeks"
+            :key="week.days[0]?.key"
+            class="calendar-week-row"
+          >
+            <div class="calendar-grid">
+              <button
+                v-for="day in week.days"
+                :key="day.key"
+                type="button"
+                class="calendar-day"
+                :style="{ '--multi-day-lanes': week.laneCount }"
+                :class="{
+                  'is-other-month': !day.isCurrentMonth,
+                  'is-today': day.isToday,
+                  'is-selected': day.key === selectedDate,
+                }"
+                @click="selectDate(day.key)"
+              >
+                <div class="day-number">
+                  <span>{{ day.date.getUTCDate() }}</span>
+                </div>
+
+                <div class="day-events">
+                  <div
+                    v-for="event in day.singleDayEvents.slice(0, 3)"
+                    :key="event.id"
+                    class="event-chip"
+                    :class="{ 'is-all-day': event.is_all_day }"
+                    :style="
+                      event.is_all_day
+                        ? { backgroundColor: event.color || 'rgb(var(--v-theme-primary))' }
+                        : event.color
+                          ? { borderLeftColor: event.color }
+                          : undefined
+                    "
+                  >
+                    <span class="event-title">{{ event.title }}</span>
+                  </div>
+
+                  <div
+                    v-for="task in day.taskDeadlines"
+                    :key="`task-${task.id}`"
+                    class="task-deadline-chip"
+                    :class="{
+                      'is-urgent': task.priority === 'urgent',
+                    }"
+                  >
+                    <span class="task-deadline-label">
+                      {{ task.priority === 'urgent' ? '緊急' : '高' }}
+                    </span>
+                    <span class="task-deadline-title">
+                      {{ task.title }}
+                    </span>
+                  </div>
+
+                  <div
+                    v-if="day.singleDayEvents.length > 3"
+                    class="more-events"
+                  >
+                    +{{ day.singleDayEvents.length - 3 }}件
+                  </div>
+                </div>
+              </button>
+            </div>
+
+            <div
+              v-if="week.bars.length > 0"
+              class="week-multiday-bars"
+              :style="{ '--multi-day-lanes': week.laneCount }"
+              aria-hidden="true"
+            >
+              <div
+                v-for="bar in week.bars"
+                :key="`${bar.event.id}-${week.days[0]?.key}`"
+                class="multiday-event-bar"
+                :class="{
+                  'is-start': bar.isStart,
+                  'is-end': bar.isEnd,
+                }"
+                :style="{
+                  gridColumn: `${bar.startColumn} / span ${bar.columnSpan}`,
+                  gridRow: bar.lane + 1,
+                  backgroundColor: bar.event.color || 'rgb(var(--v-theme-primary))',
+                }"
+              >
+                <span>{{ bar.event.title }}</span>
+              </div>
+            </div>
           </div>
-
-          <div class="day-events">
-            <div
-              v-for="event in day.events.slice(0, 3)"
-              :key="event.id"
-              class="event-chip"
-              :class="{ 'is-all-day': event.is_all_day }"
-              :style="
-                event.is_all_day
-                  ? { backgroundColor: event.color || 'rgb(var(--v-theme-primary))' }
-                  : event.color
-                    ? { borderLeftColor: event.color }
-                    : undefined
-              "
-            >
-              <span class="event-title">{{ event.title }}</span>
-            </div>
-
-            <div
-              v-for="task in day.taskDeadlines"
-              :key="`task-${task.id}`"
-              class="task-deadline-chip"
-              :class="{
-                'is-urgent': task.priority === 'urgent',
-              }"
-            >
-              <span class="task-deadline-label">
-                {{ task.priority === 'urgent' ? '緊急' : '高' }}
-              </span>
-              <span class="task-deadline-title">
-                {{ task.title }}
-              </span>
-            </div>
-
-            <div
-              v-if="day.events.length > 3"
-              class="more-events"
-            >
-              +{{ day.events.length - 3 }}件
-            </div>
-          </div>
-        </button>
         </div>
       </template>
       <v-list v-else-if="events.length > 0" lines="two" class="py-0">
@@ -498,17 +531,109 @@ const calendarDays = computed(() => {
 
     const key = formatDateKey(date)
 
+    const dayEvents = getEventsForDate(key)
+
     days.push({
       date,
       key,
       isCurrentMonth: date.getUTCMonth() === currentMonth.value,
       isToday: key === formatDateKey(now),
-      events: getEventsForDate(key),
+      events: dayEvents,
+      singleDayEvents: dayEvents.filter((event) => !isMultiDayEvent(event)),
       taskDeadlines: getTaskDeadlinesForDate(key),
     })
   }
 
   return days
+})
+
+interface CalendarWeekBar {
+  event: CalendarEvent
+  startColumn: number
+  columnSpan: number
+  lane: number
+  isStart: boolean
+  isEnd: boolean
+}
+
+const calendarWeeks = computed(() => {
+  const weeks = []
+
+  for (let offset = 0; offset < calendarDays.value.length; offset += 7) {
+    const days = calendarDays.value.slice(offset, offset + 7)
+    const weekStart = days[0]?.key
+    const weekEnd = days[6]?.key
+
+    if (!weekStart || !weekEnd) continue
+
+    const candidates = events.value
+      .filter(isMultiDayEvent)
+      .map((event) => {
+        const eventStart = jstDateKey(new Date(event.starts_at), getSiteTimeZone())
+        const eventEnd = jstDateKey(
+          new Date(event.ends_at || event.starts_at),
+          getSiteTimeZone(),
+        )
+
+        if (eventEnd < weekStart || eventStart > weekEnd) return null
+
+        const segmentStart = eventStart < weekStart ? weekStart : eventStart
+        const segmentEnd = eventEnd > weekEnd ? weekEnd : eventEnd
+        const startColumn = days.findIndex((day) => day.key === segmentStart)
+        const endColumn = days.findIndex((day) => day.key === segmentEnd)
+
+        if (startColumn < 0 || endColumn < startColumn) return null
+
+        return {
+          event,
+          startColumn,
+          endColumn,
+          columnSpan: endColumn - startColumn + 1,
+          isStart: eventStart >= weekStart,
+          isEnd: eventEnd <= weekEnd,
+        }
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null)
+      .sort((a, b) =>
+        a.startColumn - b.startColumn ||
+        b.columnSpan - a.columnSpan ||
+        a.event.starts_at.localeCompare(b.event.starts_at),
+      )
+
+    const occupied: boolean[][] = []
+    const bars: CalendarWeekBar[] = candidates.map((candidate) => {
+      let lane = 0
+
+      while (occupied[lane]?.slice(
+        candidate.startColumn,
+        candidate.endColumn + 1,
+      ).some(Boolean)) {
+        lane += 1
+      }
+
+      if (!occupied[lane]) occupied[lane] = []
+      for (let column = candidate.startColumn; column <= candidate.endColumn; column += 1) {
+        occupied[lane]![column] = true
+      }
+
+      return {
+        event: candidate.event,
+        startColumn: candidate.startColumn + 1,
+        columnSpan: candidate.columnSpan,
+        lane,
+        isStart: candidate.isStart,
+        isEnd: candidate.isEnd,
+      }
+    })
+
+    weeks.push({
+      days,
+      bars,
+      laneCount: occupied.length,
+    })
+  }
+
+  return weeks
 })
 
 const selectedEvents = computed(() => {
@@ -580,6 +705,16 @@ function getMonthRange() {
     from: jstDateTimeLocalToIso(`${formatDateKey(from)}T00:00`, getSiteTimeZone()),
     to: jstDateTimeLocalToIso(`${formatDateKey(to)}T00:00`, getSiteTimeZone()),
   }
+}
+
+function isMultiDayEvent(event: CalendarEvent): boolean {
+  const startKey = jstDateKey(new Date(event.starts_at), getSiteTimeZone())
+  const endKey = jstDateKey(
+    new Date(event.ends_at || event.starts_at),
+    getSiteTimeZone(),
+  )
+
+  return startKey !== endKey
 }
 
 function getEventsForDate(dateKey: string): CalendarEvent[] {
@@ -944,14 +1079,24 @@ onMounted(async () => {
   color: #1976d2;
 }
 
+.calendar-month-grid {
+  display: flex;
+  flex-direction: column;
+}
+
+.calendar-week-row {
+  position: relative;
+}
+
 .calendar-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 
 .calendar-day {
+  position: relative;
   min-width: 0;
-  min-height: 112px;
+  min-height: calc(112px + var(--multi-day-lanes, 0) * 18px);
   padding: 6px;
   border-right: 1px solid rgba(0, 0, 0, 0.07);
   border-bottom: 1px solid rgba(0, 0, 0, 0.07);
@@ -1009,6 +1154,45 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  margin-top: calc(var(--multi-day-lanes, 0) * 18px);
+}
+
+.week-multiday-bars {
+  position: absolute;
+  z-index: 2;
+  top: 34px;
+  right: 0;
+  left: 0;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: 16px;
+  row-gap: 2px;
+  padding: 0 2px;
+  pointer-events: none;
+}
+
+.multiday-event-bar {
+  min-width: 0;
+  height: 16px;
+  overflow: hidden;
+  padding: 1px 5px;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-radius: 0;
+}
+
+.multiday-event-bar.is-start {
+  border-top-left-radius: 4px;
+  border-bottom-left-radius: 4px;
+}
+
+.multiday-event-bar.is-end {
+  border-top-right-radius: 4px;
+  border-bottom-right-radius: 4px;
 }
 
 .event-chip {
@@ -1250,8 +1434,22 @@ onMounted(async () => {
   }
 
   .calendar-day {
-    min-height: 78px;
+    min-height: calc(78px + var(--multi-day-lanes, 0) * 18px);
     padding: 1px 2px 3px;
+  }
+
+  .week-multiday-bars {
+    top: 25px;
+    grid-auto-rows: 15px;
+    row-gap: 2px;
+    padding: 0 1px;
+  }
+
+  .multiday-event-bar {
+    height: 15px;
+    padding: 1px 2px;
+    font-size: 8px;
+    line-height: 13px;
   }
 
   .day-number {
