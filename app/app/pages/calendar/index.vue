@@ -137,12 +137,7 @@
                   'is-other-month': !day.isCurrentMonth,
                   'is-selected': day.key === selectedDate,
                 }"
-                role="button"
-                tabindex="0"
-                :aria-label="`${day.key}の予定を選択`"
                 @click="selectDate(day.key)"
-                @keydown.enter="selectDate(day.key)"
-                @keydown.space.prevent="selectDate(day.key)"
               >
                 <div class="day-events">
                   <div
@@ -1483,9 +1478,20 @@ onMounted(async () => {
 }
 
 .more-events {
-  font-size: 10px;
-  color: rgba(0, 0, 0, 0.55);
+  align-self: flex-start;
+  border: 0;
   padding: 1px 3px;
+  background: transparent;
+  color: rgba(0, 0, 0, 0.6);
+  font-size: 10px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+
+.more-events:hover {
+  color: rgb(var(--v-theme-primary));
+  text-decoration: underline;
 }
 
 .selected-day-card {
