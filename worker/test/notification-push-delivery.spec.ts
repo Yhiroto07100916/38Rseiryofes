@@ -3,6 +3,7 @@ declare const __D1_MIGRATIONS__: string
 import { applyD1Migrations, env } from "cloudflare:test"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { canAccessNotificationTarget, processDueNotificationPushDeliveries } from "../src/routes/push"
+import { reenqueueNewsNotificationPushDeliveries } from "../src/lib/notifications"
 
 const userIds: string[] = []
 const notificationIds: string[] = []
@@ -199,6 +200,43 @@ describe("notification Push delivery account isolation", () => {
     }))
 
     expect(allowed).toBe(true)
+  })
+
+  it("requeues original news notifications through the unified queue and excludes the operator", async () => {
+    const recipientId = await createUser("お知らせ受信者", ["news.view"])
+    const operatorId = await createUser("再通知実行者", ["news.view"])
+    const newsId = crypto.randomUUID()
+    const notificationId = crypto.randomUUID()
+    const subscriptionId = crypto.randomUUID()
+    notificationIds.push(notificationId)
+    subscriptionIds.push(subscriptionId)
+
+    await env.DB.prepare(
+      "INSERT INTO notifications (id, recipient_user_id, event_key, category, title, body, target_url, actor_user_id, entity_type, entity_id, dedupe_key, is_personal, expires_at) " +
+      "VALUES (?, ?, 'news.created', 'news', '再通知テスト', '本文', ?, ?, 'news', ?, ?, 1, datetime('now', '+90 days'))",
+    ).bind(notificationId, recipientId, "/news/" + newsId, operatorId, newsId, "news.created:" + newsId).run()
+
+    await env.DB.prepare(
+      "INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth) VALUES (?, ?, ?, ?, ?)",
+    ).bind(subscriptionId, recipientId, "https://fcm.googleapis.com/fcm/send/" + crypto.randomUUID(), "test-p256dh", "test-auth").run()
+
+    const queued = await reenqueueNewsNotificationPushDeliveries(pushEnv, newsId, operatorId)
+    expect(queued).toBe(1)
+
+    const deliveries = await env.DB.prepare(
+      "SELECT notification_id, subscription_id, status FROM notification_push_deliveries WHERE notification_id = ?",
+    ).bind(notificationId).all<{ notification_id: string; subscription_id: string; status: string }>()
+
+    expect(deliveries.results).toEqual([{
+      notification_id: notificationId,
+      subscription_id: subscriptionId,
+      status: "pending",
+    }])
+
+    const operatorNotifications = await env.DB.prepare(
+      "SELECT id FROM notifications WHERE recipient_user_id = ? AND entity_type = 'news' AND entity_id = ?",
+    ).bind(operatorId, newsId).all()
+    expect(operatorNotifications.results).toHaveLength(0)
   })
 
   it("does not send an old account's notification to a subscription reassigned to another account", async () => {
