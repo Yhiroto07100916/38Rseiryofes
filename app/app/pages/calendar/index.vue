@@ -1314,11 +1314,13 @@ onMounted(async () => {
 }
 
 .multiday-event-bar {
+  position: relative;
+  z-index: 1;
   min-width: 0;
   height: 16px;
   cursor: pointer;
   touch-action: manipulation;
-  overflow: hidden;
+  overflow: visible;
   padding: 1px 5px;
   color: #fff;
   font-size: 10px;
@@ -1327,6 +1329,21 @@ onMounted(async () => {
   white-space: nowrap;
   text-overflow: ellipsis;
   border-radius: 0;
+}
+
+/* 見た目の帯より少し広い透明なタップ領域を確保する */
+.multiday-event-bar::before {
+  content: "";
+  position: absolute;
+  inset: -4px -1px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.multiday-event-bar > span {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
 }
 
 .multiday-event-bar.is-start {
