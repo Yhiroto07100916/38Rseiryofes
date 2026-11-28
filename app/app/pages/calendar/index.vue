@@ -122,7 +122,12 @@
                   gridRow: bar.lane + 1,
                   backgroundColor: bar.event.color || 'rgb(var(--v-theme-primary))',
                 }"
-                :title="bar.event.title"
+                :title="`${bar.event.title}（クリックした日付を選択）`"
+                role="button"
+                tabindex="0"
+                @click.stop="selectDateFromBar($event, bar, week.days)"
+                @keydown.enter.stop="selectDate(week.days[bar.startColumn - 1]?.key || '')"
+                @keydown.space.prevent.stop="selectDate(week.days[bar.startColumn - 1]?.key || '')"
               >
                 <span>{{ bar.event.title }}</span>
               </div>
@@ -971,7 +976,33 @@ function goToday() {
   loadEvents()
 }
 
+function selectDateFromBar(
+  pointerEvent: MouseEvent,
+  bar: CalendarWeekBar,
+  days: Array<{ key: string }>,
+) {
+  const element = pointerEvent.currentTarget
+  if (!(element instanceof HTMLElement)) return
+
+  const bounds = element.getBoundingClientRect()
+  if (bounds.width <= 0) return
+
+  // 帯の横方向のクリック位置から、該当する日付列を求める。
+  const relativeX = Math.min(
+    Math.max(pointerEvent.clientX - bounds.left, 0),
+    bounds.width - 1,
+  )
+  const columnOffset = Math.min(
+    bar.columnSpan - 1,
+    Math.floor((relativeX / bounds.width) * bar.columnSpan),
+  )
+  const day = days[bar.startColumn - 1 + columnOffset]
+
+  if (day) selectDate(day.key)
+}
+
 function selectDate(dateKey: string) {
+  if (!dateKey) return
   selectedDate.value = dateKey
 
   const date = parseDateKey(dateKey)
@@ -1285,6 +1316,8 @@ onMounted(async () => {
 .multiday-event-bar {
   min-width: 0;
   height: 16px;
+  cursor: pointer;
+  touch-action: manipulation;
   overflow: hidden;
   padding: 1px 5px;
   color: #fff;
