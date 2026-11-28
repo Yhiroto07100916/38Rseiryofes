@@ -239,6 +239,48 @@ describe("notification Push delivery account isolation", () => {
     expect(operatorNotifications.results).toHaveLength(0)
   })
 
+  it("respects global and news-category Push opt-outs during re-notification", async () => {
+    const allowedUserId = await createUser("再通知を許可したユーザー", ["news.view"])
+    const globalOptOutUserId = await createUser("全体Push停止ユーザー", ["news.view"])
+    const categoryOptOutUserId = await createUser("ニュースPush停止ユーザー", ["news.view"])
+    const operatorId = await createUser("再通知実行者", ["news.view"])
+    const newsId = crypto.randomUUID()
+    const recipients = [
+      { userId: allowedUserId },
+      { userId: globalOptOutUserId },
+      { userId: categoryOptOutUserId },
+    ]
+
+    for (const recipient of recipients) {
+      const notificationId = crypto.randomUUID()
+      const subscriptionId = crypto.randomUUID()
+      notificationIds.push(notificationId)
+      subscriptionIds.push(subscriptionId)
+      await env.DB.prepare(
+        "INSERT INTO notifications (id, recipient_user_id, event_key, category, title, body, target_url, actor_user_id, entity_type, entity_id, dedupe_key, is_personal, expires_at) " +
+        "VALUES (?, ?, 'news.created', 'news', '再通知設定テスト', '本文', ?, ?, 'news', ?, ?, 1, datetime('now', '+90 days'))",
+      ).bind(notificationId, recipient.userId, "/news/" + newsId, operatorId, newsId, "news.created:" + newsId).run()
+      await env.DB.prepare(
+        "INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth) VALUES (?, ?, ?, ?, ?)",
+      ).bind(subscriptionId, recipient.userId, "https://fcm.googleapis.com/fcm/send/" + crypto.randomUUID(), "test-p256dh", "test-auth").run()
+    }
+
+    await env.DB.prepare(
+      "INSERT INTO notification_user_settings (user_id, global_push_enabled) VALUES (?, 0)",
+    ).bind(globalOptOutUserId).run()
+    await env.DB.prepare(
+      "INSERT INTO notification_category_settings (user_id, category, push_enabled) VALUES (?, 'news', 0)",
+    ).bind(categoryOptOutUserId).run()
+
+    const queued = await reenqueueNewsNotificationPushDeliveries(pushEnv, newsId, operatorId)
+    expect(queued).toBe(1)
+    const deliveries = await env.DB.prepare(
+      "SELECT n.recipient_user_id, d.status FROM notification_push_deliveries d " +
+      "INNER JOIN notifications n ON n.id = d.notification_id " +
+      "WHERE n.entity_type = 'news' AND n.entity_id = ?",
+    ).bind(newsId).all<{ recipient_user_id: string; status: string }>()
+    expect(deliveries.results).toEqual([{ recipient_user_id: allowedUserId, status: "pending" }])
+  })
   it("does not send an old account's notification to a subscription reassigned to another account", async () => {
     const recipientId = await createUser("通知の受信者")
     const currentSubscriptionOwnerId = await createUser("現在の端末所有者")
