@@ -778,8 +778,6 @@ const selectedTaskDeadlines = computed(() => {
 })
 
 const formatSelectedDate = computed(() => {
-  const date = parseDateKey(selectedDate.value)
-
   const date = new Date(
     jstDateTimeLocalToIso(`${selectedDate.value}T12:00`, getSiteTimeZone()),
   )
