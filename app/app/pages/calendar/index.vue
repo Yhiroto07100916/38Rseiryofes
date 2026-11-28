@@ -1244,7 +1244,7 @@ onMounted(async () => {
 .week-multiday-bars {
   position: absolute;
   z-index: 2;
-  top: 54px;
+  top: 34px;
   right: 0;
   left: 0;
   display: grid;
@@ -1523,7 +1523,7 @@ onMounted(async () => {
   }
 
   .week-multiday-bars {
-    top: 28px;
+    top: 22px;
     grid-auto-rows: 15px;
     row-gap: 2px;
     padding: 0 1px;
