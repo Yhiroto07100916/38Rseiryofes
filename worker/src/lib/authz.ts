@@ -95,53 +95,61 @@ export async function getUserPermissions(
       WHERE key = 'feature_settings'
       LIMIT 1
     ),
-    permission_effects AS (
+    user_effects AS (
       SELECT
-        p.key,
+        permission_id,
         MAX(CASE
-          WHEN up.effect = 'deny' THEN 3
-          WHEN up.effect = 'allow' THEN 2
+          WHEN effect = 'deny' THEN 3
+          WHEN effect = 'allow' THEN 2
           ELSE 0
-        END) AS user_effect,
+        END) AS effect
+      FROM user_permissions
+      WHERE user_id = ?
+      GROUP BY permission_id
+    ),
+    role_effects AS (
+      SELECT
+        rp.permission_id,
         MAX(CASE
           WHEN rp.effect = 'deny' THEN 3
           WHEN rp.effect = 'allow' THEN 2
           ELSE 0
-        END) AS role_effect,
+        END) AS effect
+      FROM user_roles ur
+      INNER JOIN role_permissions rp ON rp.role_id = ur.role_id
+      WHERE ur.user_id = ?
+      GROUP BY rp.permission_id
+    ),
+    account_role_effects AS (
+      SELECT
+        arp.permission_id,
         MAX(CASE
           WHEN arp.effect = 'deny' THEN 3
           WHEN arp.effect = 'allow' THEN 2
           ELSE 0
-        END) AS account_role_effect
-      FROM permissions p
-      LEFT JOIN user_permissions up
-        ON up.permission_id = p.id
-        AND up.user_id = ?
-      LEFT JOIN role_permissions rp
-        ON rp.permission_id = p.id
-        AND rp.role_id IN (
-          SELECT role_id FROM user_roles WHERE user_id = ?
-        )
-      LEFT JOIN account_role_permissions arp
-        ON arp.permission_id = p.id
-        AND arp.account_role_id IN (
-          SELECT account_role_id FROM user_account_roles WHERE user_id = ?
-        )
-      GROUP BY p.id, p.key
+        END) AS effect
+      FROM user_account_roles uar
+      INNER JOIN account_role_permissions arp
+        ON arp.account_role_id = uar.account_role_id
+      WHERE uar.user_id = ?
+      GROUP BY arp.permission_id
     )
     SELECT
-      pe.key,
+      p.key,
       CASE
         WHEN ac.is_admin = 1 THEN 1
-        WHEN pe.user_effect > 0 THEN pe.user_effect = 2
-        WHEN pe.role_effect > 0 THEN pe.role_effect = 2
-        WHEN pe.account_role_effect > 0 THEN pe.account_role_effect = 2
+        WHEN ue.effect > 0 THEN ue.effect = 2
+        WHEN re.effect > 0 THEN re.effect = 2
+        WHEN aref.effect > 0 THEN aref.effect = 2
         ELSE 0
       END AS allowed,
       (SELECT value FROM feature_setting) AS feature_settings_json
-    FROM permission_effects pe
+    FROM permissions p
     CROSS JOIN admin_check ac
-    ORDER BY pe.key
+    LEFT JOIN user_effects ue ON ue.permission_id = p.id
+    LEFT JOIN role_effects re ON re.permission_id = p.id
+    LEFT JOIN account_role_effects aref ON aref.permission_id = p.id
+    ORDER BY p.key
   `).bind(userId, userId, userId, userId).all<{
     key: string
     allowed: number
