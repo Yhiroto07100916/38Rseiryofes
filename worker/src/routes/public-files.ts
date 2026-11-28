@@ -13,30 +13,6 @@ function json(data: unknown, status = 200): Response {
   })
 }
 
-function contentDisposition(
-  filename: string,
-  disposition: "inline" | "attachment",
-): string {
-  const fallback = filename.replace(/[^\x20-\x7E]|["\\]/g, "_")
-  const encoded = encodeURIComponent(filename).replace(/[!'()*]/g, char =>
-    `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-  )
-  return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encoded}`
-}
-
-function isSafeInlineContentType(contentType: string): boolean {
-  const normalized = contentType.split(";")[0]?.trim().toLowerCase() ?? ""
-  return new Set([
-    "application/pdf",
-    "image/avif",
-    "image/gif",
-    "image/jpeg",
-    "image/png",
-    "image/webp",
-    "text/plain",
-  ]).has(normalized)
-}
-
 async function sha256(value: string): Promise<string> {
   const bytes = new TextEncoder().encode(value)
   const digest = await crypto.subtle.digest("SHA-256", bytes)
@@ -87,15 +63,8 @@ export async function handlePublicFiles(
 
     const headers = new Headers()
     object.writeHttpMetadata(headers)
-    const responseContentType = share.content_type || "application/octet-stream"
-    headers.set("Content-Type", responseContentType)
-    headers.set(
-      "Content-Disposition",
-      contentDisposition(
-        share.original_name,
-        isSafeInlineContentType(responseContentType) ? "inline" : "attachment",
-      ),
-    )
+    headers.set("Content-Type", share.content_type || "application/octet-stream")
+    headers.set("Content-Disposition", "inline")
     headers.set("Cache-Control", "no-store")
     headers.set("X-Content-Type-Options", "nosniff")
     headers.set("Content-Security-Policy", "default-src 'none'; sandbox")
