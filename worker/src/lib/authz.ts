@@ -354,7 +354,10 @@ export async function hasPermission(
 
   if (result.feature_settings_json) {
     try {
-      featureSettings = JSON.parse(result.feature_settings_json)
+      const parsed: unknown = JSON.parse(result.feature_settings_json)
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        featureSettings = parsed as FeatureSettings
+      }
     } catch {
       featureSettings = {}
     }
