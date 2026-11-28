@@ -105,6 +105,15 @@
             </div>
 
             <div
+              v-if="week.days.some(day => day.key === selectedDate)"
+              class="calendar-selected-outline"
+              :style="{
+                gridColumn: week.days.findIndex(day => day.key === selectedDate) + 1,
+              }"
+              aria-hidden="true"
+            />
+
+            <div
               v-if="week.bars.length > 0"
               class="week-multiday-bars"
               :style="{ '--multi-day-lanes': week.laneCount }"
@@ -1233,10 +1242,11 @@ onMounted(async () => {
 }
 
 .calendar-week-row {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   grid-template-rows: 34px auto minmax(76px, auto);
-  border-top: 1px solid rgba(0, 0, 0, 0.07);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.1);
   background: white;
 }
 
@@ -1274,10 +1284,6 @@ onMounted(async () => {
   color: rgba(0, 0, 0, 0.3);
 }
 
-.calendar-date-cell.is-selected {
-  box-shadow: inset 0 0 0 2px rgba(18, 58, 92, 0.25);
-}
-
 .calendar-date-cell span {
   width: 26px;
   height: 26px;
@@ -1294,7 +1300,19 @@ onMounted(async () => {
   font-weight: 700;
 }
 
+.calendar-selected-outline {
+  grid-row: 1 / 4;
+  z-index: 2;
+  align-self: stretch;
+  justify-self: stretch;
+  margin: 0;
+  border: 2px solid rgba(18, 58, 92, 0.28);
+  pointer-events: none;
+}
+
 .week-multiday-bars {
+  position: relative;
+  z-index: 3;
   grid-column: 1 / -1;
   grid-row: 2;
   display: grid;
@@ -1362,7 +1380,7 @@ onMounted(async () => {
   min-height: 76px;
   padding: 6px 6px 8px;
   border-right: 1px solid rgba(0, 0, 0, 0.07);
-  border-bottom: 1px solid rgba(0, 0, 0, 0.07);
+  border-bottom: 0;
   background: white;
   text-align: left;
   cursor: pointer;
@@ -1379,10 +1397,6 @@ onMounted(async () => {
 
 .calendar-day.is-other-month {
   background: rgba(0, 0, 0, 0.025);
-}
-
-.calendar-day.is-selected {
-  box-shadow: inset 0 0 0 2px rgba(18, 58, 92, 0.25);
 }
 
 .day-events {
