@@ -539,7 +539,11 @@ const calendarDays = computed(() => {
       isCurrentMonth: date.getUTCMonth() === currentMonth.value,
       isToday: key === formatDateKey(now),
       events: dayEvents,
-      singleDayEvents: dayEvents.filter((event) => !isMultiDayEvent(event)),
+      singleDayEvents: dayEvents.filter(
+        (event) =>
+          !isMultiDayEvent(event) &&
+          !groupedAllDayEventIds.value.has(event.id),
+      ),
       taskDeadlines: getTaskDeadlinesForDate(key),
     })
   }
@@ -556,6 +560,75 @@ interface CalendarWeekBar {
   isEnd: boolean
 }
 
+interface CalendarEventSeries {
+  event: CalendarEvent
+  startKey: string
+  endKey: string
+  eventIds: string[]
+}
+
+/**
+ * 同じ終日予定が日ごとに別レコードとして登録されている場合も、
+ * 日付・タイトル・カテゴリ・色が連続して一致するものは表示上ひとつの帯にまとめる。
+ * 元データは変更せず、選択日の予定一覧では各レコードをそのまま扱う。
+ */
+const consecutiveAllDaySeries = computed<CalendarEventSeries[]>(() => {
+  const bySignature = new Map<string, Array<{ event: CalendarEvent; dateKey: string }>>()
+
+  for (const event of events.value) {
+    if (event.is_all_day !== 1 || isMultiDayEvent(event)) continue
+
+    const dateKey = jstDateKey(new Date(event.starts_at), getSiteTimeZone())
+    const signature = [
+      event.title.trim(),
+      event.category_id ?? '',
+      event.color ?? event.category_color ?? '',
+    ].join('\\u0000')
+
+    const items = bySignature.get(signature) ?? []
+    items.push({ event, dateKey })
+    bySignature.set(signature, items)
+  }
+
+  const series: CalendarEventSeries[] = []
+
+  for (const items of bySignature.values()) {
+    items.sort((a, b) => a.dateKey.localeCompare(b.dateKey))
+
+    let run: typeof items = []
+
+    const flush = () => {
+      if (run.length >= 2) {
+        series.push({
+          event: run[0]!.event,
+          startKey: run[0]!.dateKey,
+          endKey: run[run.length - 1]!.dateKey,
+          eventIds: run.map((item) => item.event.id),
+        })
+      }
+      run = []
+    }
+
+    for (const item of items) {
+      const previous = run[run.length - 1]
+      if (previous) {
+        const nextDate = parseDateKey(previous.dateKey)
+        nextDate.setUTCDate(nextDate.getUTCDate() + 1)
+        if (formatDateKey(nextDate) !== item.dateKey) flush()
+      }
+      run.push(item)
+    }
+
+    flush()
+  }
+
+  return series
+})
+
+const groupedAllDayEventIds = computed(
+  () => new Set(consecutiveAllDaySeries.value.flatMap((series) => series.eventIds)),
+)
+
 const calendarWeeks = computed(() => {
   const weeks = []
 
@@ -566,15 +639,26 @@ const calendarWeeks = computed(() => {
 
     if (!weekStart || !weekEnd) continue
 
-    const candidates = events.value
-      .filter(isMultiDayEvent)
-      .map((event) => {
-        const eventStart = jstDateKey(new Date(event.starts_at), getSiteTimeZone())
-        const eventEnd = jstDateKey(
-          new Date(event.ends_at || event.starts_at),
-          getSiteTimeZone(),
-        )
+    const barEvents = [
+      ...events.value
+        .filter(isMultiDayEvent)
+        .map((event) => ({
+          event,
+          eventStart: jstDateKey(new Date(event.starts_at), getSiteTimeZone()),
+          eventEnd: jstDateKey(
+            new Date(event.ends_at || event.starts_at),
+            getSiteTimeZone(),
+          ),
+        })),
+      ...consecutiveAllDaySeries.value.map((series) => ({
+        event: series.event,
+        eventStart: series.startKey,
+        eventEnd: series.endKey,
+      })),
+    ]
 
+    const candidates = barEvents
+      .map(({ event, eventStart, eventEnd }) => {
         if (eventEnd < weekStart || eventStart > weekEnd) return null
 
         const segmentStart = eventStart < weekStart ? weekStart : eventStart
