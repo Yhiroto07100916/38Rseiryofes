@@ -1,6 +1,5 @@
 import { getSessionId, getSessionUser, type SessionUser } from "./session"
 import {
-  filterEnabledFeaturePermissions,
   isFeaturePermissionEnabled,
   isFeaturePermissionEnabledForSettings,
   type FeatureSettings,
