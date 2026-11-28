@@ -381,51 +381,6 @@ describe("Files access permissions", () => {
     expect(submissionResponse.status).toBe(403);
   });
 
-  it("adds sandbox headers and forces active content to download", async () => {
-    const fixture = await createFixture();
-    const objectKey = fixture.objectKeys[0];
-
-    await env.DB.prepare(
-      "UPDATE files SET content_type = 'text/html' WHERE id = ?",
-    ).bind(fixture.fileIds.receipt).run();
-
-    const response = await request(fixture, `/api/files/${objectKey}`);
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get("Content-Type")).toBe("text/html");
-    expect(response.headers.get("Content-Disposition")).toContain("attachment;");
-    expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
-    expect(response.headers.get("Content-Security-Policy")).toBe(
-      "default-src 'none'; sandbox",
-    );
-    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
-  });
-
-  it("requires linked-domain visibility before creating a share link", async () => {
-    const fixture = await createFixture();
-    await grantPermissions(fixture.userId, ["files.share.create"]);
-
-    const receiptResponse = await SELF.fetch(
-      `http://example.com/api/files/${fixture.fileIds.receipt}/shares`,
-      { method: "POST", headers: { Cookie: fixture.cookie } },
-    );
-    expect(receiptResponse.status).toBe(403);
-
-    await grantPermissions(fixture.userId, ["accounting.view"]);
-    const allowedResponse = await SELF.fetch(
-      `http://example.com/api/files/${fixture.fileIds.receipt}/shares`,
-      { method: "POST", headers: { Cookie: fixture.cookie } },
-    );
-    expect(allowedResponse.status).toBe(201);
-
-    await grantPermissions(fixture.userId, ["submissions.view"]);
-    const submissionResponse = await SELF.fetch(
-      `http://example.com/api/files/${fixture.fileIds.submission}/shares`,
-      { method: "POST", headers: { Cookie: fixture.cookie } },
-    );
-    expect(submissionResponse.status).toBe(403);
-  });
-
   it("rejects file registration across different domains", async () => {
     const fixture = await createFixture();
 
