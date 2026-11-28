@@ -108,7 +108,8 @@
               v-if="week.days.some(day => day.key === selectedDate)"
               class="calendar-selected-outline"
               :style="{
-                gridColumn: week.days.findIndex(day => day.key === selectedDate) + 1,
+                left: `${(week.days.findIndex(day => day.key === selectedDate) * 100) / 7}%`,
+                width: `${100 / 7}%`,
               }"
               aria-hidden="true"
             />
@@ -1301,10 +1302,10 @@ onMounted(async () => {
 }
 
 .calendar-selected-outline {
-  grid-row: 1 / 4;
+  position: absolute;
+  top: 0;
+  bottom: 0;
   z-index: 2;
-  align-self: stretch;
-  justify-self: stretch;
   margin: 0;
   border: 2px solid rgba(18, 58, 92, 0.28);
   pointer-events: none;
