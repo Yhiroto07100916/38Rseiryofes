@@ -1223,6 +1223,7 @@ onMounted(async () => {
   justify-content: flex-start;
   padding: 4px 10px;
   border-right: 1px solid rgba(0, 0, 0, 0.07);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.07);
   background: white;
   color: rgba(0, 0, 0, 0.78);
   text-align: left;
