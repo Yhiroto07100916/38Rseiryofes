@@ -2,6 +2,7 @@ import { getSessionId, getSessionUser, type SessionUser } from "./session"
 import {
   filterEnabledFeaturePermissions,
   isFeaturePermissionEnabledForSettings,
+  type FeatureSettings,
 } from "./site-settings"
 
 type AuthEnv = Pick<Env, "DB">
@@ -399,14 +400,7 @@ export async function hasPermission(
 
   if (!result) return false
 
-  let featureSettings: Record<string, {
-    enabled?: boolean
-    view?: boolean
-    create?: boolean
-    edit?: boolean
-    delete?: boolean
-    [action: string]: boolean | undefined
-  }> = {}
+  let featureSettings: FeatureSettings = {}
 
   if (result.feature_settings_json) {
     try {
