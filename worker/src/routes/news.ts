@@ -796,6 +796,13 @@ export async function handleNews(
       )
     }
 
+    if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
+      return Response.json(
+        { error: "Push notifications are not configured" },
+        { status: 503 },
+      )
+    }
+
     const queued = await reenqueueNewsNotificationPushDeliveries(
       env,
       newsId,
