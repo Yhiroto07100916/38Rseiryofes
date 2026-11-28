@@ -2,7 +2,7 @@ declare const __D1_MIGRATIONS__: string;
 
 import { applyD1Migrations, env } from "cloudflare:test";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { getUsersWithPermission, hasPermission } from "../src/lib/authz";
+import { getUserPermissions, getUsersWithPermission, hasPermission } from "../src/lib/authz";
 
 const userIds: string[] = [];
 const roleIds: string[] = [];
