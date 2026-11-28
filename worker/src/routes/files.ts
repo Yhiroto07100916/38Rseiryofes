@@ -30,28 +30,12 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function contentDisposition(
-  filename: string,
-  disposition: "inline" | "attachment",
-): string {
+function contentDispositionInline(filename: string): string {
   const fallback = filename.replace(/[^\x20-\x7E]|["\\]/g, "_")
   const encoded = encodeURIComponent(filename).replace(/[!'()*]/g, char =>
     `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
   )
-  return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encoded}`
-}
-
-function isSafeInlineContentType(contentType: string): boolean {
-  const normalized = contentType.split(";")[0]?.trim().toLowerCase() ?? ""
-  return new Set([
-    "application/pdf",
-    "image/avif",
-    "image/gif",
-    "image/jpeg",
-    "image/png",
-    "image/webp",
-    "text/plain",
-  ]).has(normalized)
+  return `inline; filename="${fallback}"; filename*=UTF-8''${encoded}`
 }
 
 async function normalizeCategory(
@@ -765,10 +749,6 @@ export async function handleFiles(
           return json({ error: "Archived files cannot be shared" }, 409)
         }
 
-        if (!(await canViewLinkedFile(env, auth.user.id, file.id))) {
-          return json({ error: "Forbidden" }, 403)
-        }
-
         const tokenBytes = crypto.getRandomValues(new Uint8Array(32))
         let binary = ""
         for (const byte of tokenBytes) binary += String.fromCharCode(byte)
@@ -1347,23 +1327,12 @@ export async function handleFiles(
 
         const headers = new Headers()
         object.writeHttpMetadata(headers)
-        const responseContentType = file.content_type || "application/octet-stream"
-        headers.set("Content-Type", responseContentType)
-        headers.set(
-          "Content-Disposition",
-          contentDisposition(
-            file.original_name,
-            url.searchParams.get("download") === "true" ||
-              !isSafeInlineContentType(responseContentType)
-              ? "attachment"
-              : "inline",
-          ),
-        )
-        headers.set("X-Content-Type-Options", "nosniff")
-        headers.set("Content-Security-Policy", "default-src 'none'; sandbox")
-        headers.set("Referrer-Policy", "no-referrer")
+        headers.set("Content-Disposition", contentDispositionInline(file.original_name))
         headers.set("etag", object.httpEtag)
-        headers.set("Cache-Control", "private, no-store")
+        headers.set(
+          "Cache-Control",
+          "private, no-store",
+        )
 
         return new Response(object.body, {
           status: 200,
