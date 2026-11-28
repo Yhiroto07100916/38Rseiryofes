@@ -31,7 +31,7 @@ export async function getSiteSetting<T>(
   }
 }
 
-function isFeatureEnabledForPermission(
+export function isFeaturePermissionEnabledForSettings(
   rawFeature: FeatureSettings,
   permissionKey: string,
 ): boolean {
@@ -54,7 +54,7 @@ export async function filterEnabledFeaturePermissions(
   permissionKeys: string[],
 ): Promise<string[]> {
   const rawFeature = await getSiteSetting<FeatureSettings>(env, "feature_settings", {})
-  return permissionKeys.filter(key => isFeatureEnabledForPermission(rawFeature, key))
+  return permissionKeys.filter(key => isFeaturePermissionEnabledForSettings(rawFeature, key))
 }
 
 export async function isFeaturePermissionEnabled(
