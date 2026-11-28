@@ -8,7 +8,7 @@ import { handleTasks, processDueTaskNotifications } from "./routes/tasks"
 import { handleCalendar } from "./routes/calendar"
 import { handleCalendarCategories } from "./routes/calendar-categories"
 import { handleNews } from "./routes/news"
-import { handlePush, processDuePushDeliveries, processDueNotificationPushDeliveries } from "./routes/push"
+import { handlePush, processDueNotificationPushDeliveries } from "./routes/push"
 import { handleNotifications, purgeAllExpiredNotifications } from "./routes/notifications"
 import { handlePresence } from "./routes/presence"
 import { handleScripts } from "./routes/scripts"
@@ -1216,12 +1216,6 @@ export default {
       await processQueuedAvatarDeletions(env, 50)
     } catch (error) {
       console.error("Scheduled avatar cleanup failed:", error)
-    }
-
-    try {
-      await processDuePushDeliveries(env)
-    } catch (error) {
-      console.error("Scheduled push delivery failed:", error)
     }
 
     try {
