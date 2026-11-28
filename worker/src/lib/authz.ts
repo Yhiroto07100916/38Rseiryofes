@@ -1,5 +1,8 @@
 import { getSessionId, getSessionUser, type SessionUser } from "./session"
-import { filterEnabledFeaturePermissions, isFeaturePermissionEnabled } from "./site-settings"
+import {
+  filterEnabledFeaturePermissions,
+  isFeaturePermissionEnabledForSettings,
+} from "./site-settings"
 
 type AuthEnv = Pick<Env, "DB">
 
@@ -299,11 +302,16 @@ export async function hasPermission(
   userId: string,
   permissionKey: string,
 ): Promise<boolean> {
-  if (!(await isFeaturePermissionEnabled(env, permissionKey))) return false
-
   const result = await env.DB
     .prepare(`
-      WITH admin_check AS (
+      WITH feature_setting AS (
+        SELECT value
+        FROM site_settings
+        WHERE key = 'feature_settings'
+        LIMIT 1
+      ),
+
+      admin_check AS (
         SELECT EXISTS (
           SELECT 1
           FROM user_account_roles uar
@@ -364,16 +372,18 @@ export async function hasPermission(
           AND p.key = ?
       )
 
-      SELECT CASE
-        WHEN admin_check.is_admin = 1 THEN 1
-        WHEN user_effect.effect IS NOT NULL
-          THEN user_effect.effect = 'allow'
-        WHEN role_effect.effect IS NOT NULL
-          THEN role_effect.effect = 'allow'
-        WHEN account_role_effect.effect IS NOT NULL
-          THEN account_role_effect.effect = 'allow'
-        ELSE 0
-      END AS allowed
+      SELECT
+        CASE
+          WHEN admin_check.is_admin = 1 THEN 1
+          WHEN user_effect.effect IS NOT NULL
+            THEN user_effect.effect = 'allow'
+          WHEN role_effect.effect IS NOT NULL
+            THEN role_effect.effect = 'allow'
+          WHEN account_role_effect.effect IS NOT NULL
+            THEN account_role_effect.effect = 'allow'
+          ELSE 0
+        END AS allowed,
+        (SELECT value FROM feature_setting) AS feature_settings_json
       FROM admin_check
       LEFT JOIN user_effect ON 1 = 1
       LEFT JOIN role_effect ON 1 = 1
@@ -385,9 +395,32 @@ export async function hasPermission(
       userId, permissionKey,
       userId, permissionKey,
     )
-    .first<{ allowed: number }>()
+    .first<{ allowed: number; feature_settings_json: string | null }>()
 
-  return result?.allowed === 1
+  if (!result) return false
+
+  let featureSettings: Record<string, {
+    enabled?: boolean
+    view?: boolean
+    create?: boolean
+    edit?: boolean
+    delete?: boolean
+    [action: string]: boolean | undefined
+  }> = {}
+
+  if (result.feature_settings_json) {
+    try {
+      featureSettings = JSON.parse(result.feature_settings_json)
+    } catch {
+      featureSettings = {}
+    }
+  }
+
+  if (!isFeaturePermissionEnabledForSettings(featureSettings, permissionKey)) {
+    return false
+  }
+
+  return result.allowed === 1
 }
 
 export async function requirePermission(
