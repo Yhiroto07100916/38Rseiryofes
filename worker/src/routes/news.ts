@@ -1,6 +1,6 @@
 import { getUsersWithPermission, hasPermission, requireAuth } from "../lib/authz"
-import { processDuePushDeliveries, reenqueueNewsPushDeliveries } from "./push"
-import { createNotificationsForUsers } from "../lib/notifications"
+import { processDueNotificationPushDeliveries } from "./push"
+import { createNotificationsForUsers, reenqueueNewsNotificationPushDeliveries } from "../lib/notifications"
 
 export interface News {
   id: string
@@ -796,24 +796,21 @@ export async function handleNews(
       )
     }
 
-    const result = await reenqueueNewsPushDeliveries(env, { id: newsId }, auth.user.id)
+    const queued = await reenqueueNewsNotificationPushDeliveries(
+      env,
+      newsId,
+      auth.user.id,
+    )
 
-    if (!result.configured) {
-      return Response.json(
-        { error: "Push notifications are not configured" },
-        { status: 503 },
-      )
-    }
-
-    if (ctx) {
+    if (ctx && queued > 0) {
       ctx.waitUntil(
-        processDuePushDeliveries(env).catch((error) => {
+        processDueNotificationPushDeliveries(env).catch((error) => {
           console.error("Background news re-notification failed:", error)
         }),
       )
     }
 
-    return Response.json({ queued: result.queued })
+    return Response.json({ queued })
   }
 
   if (
