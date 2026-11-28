@@ -294,7 +294,7 @@ describe("getUserPermissions", () => {
       "allow",
     );
     await assignPermission(
-      "user_permissions", "user_id", userId, "calendar.view", "allow",
+      "user_permissions", "user_id", userId, "schedule.view", "allow",
     );
 
     const previous = await env.DB.prepare(
