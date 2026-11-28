@@ -1,4 +1,4 @@
-type FeatureSetting = {
+export type FeatureSetting = {
   enabled?: boolean
   view?: boolean
   create?: boolean
@@ -7,7 +7,7 @@ type FeatureSetting = {
   [action: string]: boolean | undefined
 }
 
-type FeatureSettings = Record<string, FeatureSetting>
+export type FeatureSettings = Record<string, FeatureSetting>
 
 const PERMISSION_FEATURE_ALIASES: Record<string, string> = {
   schedule: "calendar",
