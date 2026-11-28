@@ -1202,30 +1202,34 @@ onMounted(async () => {
 }
 
 .calendar-week-row {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: 34px auto minmax(76px, auto);
+  border-top: 1px solid rgba(0, 0, 0, 0.07);
+  background: white;
 }
 
 .calendar-date-grid,
 .calendar-grid {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  display: contents;
 }
 
 .calendar-date-cell {
+  grid-row: 1;
   min-width: 0;
   height: 34px;
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  padding: 4px 6px;
+  padding: 4px 10px;
   border-right: 1px solid rgba(0, 0, 0, 0.07);
   background: white;
+  color: rgba(0, 0, 0, 0.78);
   text-align: left;
   cursor: pointer;
 }
 
-.calendar-date-cell:last-child {
+.calendar-date-cell:nth-child(7n) {
   border-right: none;
 }
 
@@ -1255,12 +1259,22 @@ onMounted(async () => {
 }
 
 .week-multiday-bars {
+  grid-column: 1 / -1;
+  grid-row: 2;
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   grid-auto-rows: 16px;
   row-gap: 2px;
-  padding: 2px 2px 4px;
-  background: white;
+  padding: 4px 2px;
+  background:
+    repeating-linear-gradient(
+      to right,
+      transparent 0,
+      transparent calc(14.285714% - 1px),
+      rgba(0, 0, 0, 0.07) calc(14.285714% - 1px),
+      rgba(0, 0, 0, 0.07) 14.285714%
+    ),
+    white;
 }
 
 .multiday-event-bar {
@@ -1288,18 +1302,19 @@ onMounted(async () => {
 }
 
 .calendar-day {
+  grid-row: 3;
   min-width: 0;
   min-height: 76px;
-  padding: 4px 6px;
+  padding: 6px 6px 8px;
   border-right: 1px solid rgba(0, 0, 0, 0.07);
-  border-top: 1px solid rgba(0, 0, 0, 0.07);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.07);
   background: white;
   text-align: left;
   cursor: pointer;
   transition: background 0.15s;
 }
 
-.calendar-day:last-child {
+.calendar-day:nth-child(7n) {
   border-right: none;
 }
 
@@ -1570,9 +1585,13 @@ onMounted(async () => {
     padding: 0 4px;
   }
 
+  .calendar-week-row {
+    grid-template-rows: 30px auto minmax(68px, auto);
+  }
+
   .calendar-date-cell {
     height: 30px;
-    padding: 2px;
+    padding: 2px 4px;
   }
 
   .calendar-date-cell span {
