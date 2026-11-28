@@ -1212,6 +1212,7 @@ onMounted(async () => {
 
 .day-number {
   height: 26px;
+  margin-top: calc(var(--multi-day-lanes, 0) * 18px);
   display: flex;
   align-items: flex-start;
   justify-content: flex-start;
@@ -1238,7 +1239,6 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  margin-top: calc(var(--multi-day-lanes, 0) * 18px);
 }
 
 .week-multiday-bars {
