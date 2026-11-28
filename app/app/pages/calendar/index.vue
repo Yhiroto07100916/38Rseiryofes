@@ -132,7 +132,7 @@
                   gridRow: bar.lane + 1,
                   backgroundColor: bar.event.color || 'rgb(var(--v-theme-primary))',
                 }"
-                :title="`${bar.event.title}（クリックした日付を選択）`"
+                :title="`${bar.event.title}（作成者：${bar.event.created_by_nickname || bar.event.created_by_name || '不明'}。クリックした日付を選択）`"
                 role="button"
                 tabindex="0"
                 @click.stop="selectDateFromBar($event, bar, week.days)"
