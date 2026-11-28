@@ -1222,7 +1222,12 @@ onMounted(async () => {
   align-items: center;
   justify-content: flex-start;
   padding: 4px 10px;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
   border-right: 1px solid rgba(0, 0, 0, 0.07);
+  border-radius: 0;
+  box-shadow: none;
   background: white;
   color: rgba(0, 0, 0, 0.78);
   text-align: left;
