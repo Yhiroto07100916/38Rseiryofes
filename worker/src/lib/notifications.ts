@@ -122,3 +122,47 @@ export async function createNotificationsForUsers(
 
   return createdCount
 }
+
+
+/**
+ * Requeue the original personal news notifications without creating new
+ * in-app notification records. The original notification remains the source
+ * of truth; current permission and Push settings are evaluated at enqueue time.
+ */
+export async function reenqueueNewsNotificationPushDeliveries(
+  env: Env,
+  newsId: string,
+  operatorUserId: string,
+): Promise<number> {
+  const eligibleUserIds = (await getUsersWithPermission(env, "news.view"))
+    .filter(userId => userId !== operatorUserId)
+
+  if (eligibleUserIds.length === 0) return 0
+
+  let queued = 0
+  // Stay below D1's bound-parameter limit even for a large audience.
+  for (let offset = 0; offset < eligibleUserIds.length; offset += 90) {
+    const userIds = eligibleUserIds.slice(offset, offset + 90)
+    const placeholders = userIds.map(() => "?").join(", ")
+    const result = await env.DB.prepare(
+      "INSERT INTO notification_push_deliveries (" +
+      "id, notification_id, subscription_id, status, attempt_count, next_attempt_at" +
+      ") SELECT lower(hex(randomblob(16))), n.id, s.id, 'pending', 0, CURRENT_TIMESTAMP " +
+      "FROM notifications n " +
+      "INNER JOIN push_subscriptions s ON s.user_id = n.recipient_user_id " +
+      "LEFT JOIN notification_user_settings us ON us.user_id = n.recipient_user_id " +
+      "LEFT JOIN notification_category_settings cs " +
+      "ON cs.user_id = n.recipient_user_id AND cs.category = 'news' " +
+      "WHERE n.entity_type = 'news' AND n.entity_id = ? AND n.category = 'news' " +
+      "AND n.is_personal = 1 AND n.recipient_user_id IN (" + placeholders + ") " +
+      "AND COALESCE(us.global_push_enabled, 1) = 1 " +
+      "AND COALESCE(cs.push_enabled, 1) = 1 " +
+      "ON CONFLICT(notification_id, subscription_id) DO UPDATE SET " +
+      "status = 'pending', attempt_count = 0, next_attempt_at = CURRENT_TIMESTAMP, " +
+      "lease_until = NULL, last_error = NULL, updated_at = CURRENT_TIMESTAMP",
+    ).bind(newsId, ...userIds).run()
+    queued += result.meta?.changes ?? 0
+  }
+
+  return queued
+}
