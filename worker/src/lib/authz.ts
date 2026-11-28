@@ -12,7 +12,6 @@ export interface AuthContext {
   sessionId: string
 }
 
-type PermissionEffect = "allow" | "deny"
 
 export async function requireAuth(
   request: Request,
