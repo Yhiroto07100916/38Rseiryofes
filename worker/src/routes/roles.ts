@@ -107,7 +107,8 @@ export async function handleRoles(
             r.id,
             r.name,
             r.description,
-            r.created_at
+            r.created_at,
+            r.priority
           ORDER BY r.name
         `)
         .all<Role>()
@@ -126,6 +127,7 @@ export async function handleRoles(
             id,
             name,
             description,
+            priority,
             created_at
           FROM roles
           WHERE id = ?
@@ -431,6 +433,7 @@ export async function handleUserRoles(
           r.id,
           r.name,
           r.description,
+          r.priority,
           r.created_at
         FROM roles r
         INNER JOIN user_roles ur
