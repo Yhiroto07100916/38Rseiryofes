@@ -124,7 +124,9 @@
 </template>
 
 <script setup lang="ts">
+/*
 import RabbitPath from '~/components/RabbitPath.vue'
+*/
 
 useHead({
   title: '38R 星陵祭準備サイト',
@@ -134,14 +136,6 @@ useHead({
       content: '38Rの星陵祭準備を管理するサイト'
     }
   ]
-})
-</script>
-
-<script setup lang="ts">
-import RabbitPath from '~/components/RabbitPath.vue'
-
-useHead({
-  title: '38R 星陵祭準備サイト'
 })
 </script>
 
