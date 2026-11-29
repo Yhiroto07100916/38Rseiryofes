@@ -243,6 +243,14 @@ function displayUser(user: UserOption) {
   return `${displayName}（${user.student_number}）`
 }
 
+function formatSettingLogKey(key: string) {
+  const accountRolePriorityPrefix = 'account_role_priority:'
+  if (key.startsWith(accountRolePriorityPrefix)) {
+    return `アカウントロール優先順位：${key.slice(accountRolePriorityPrefix.length)}`
+  }
+  return key
+}
+
 async function loadSettings() {
   loading.value = true
 
@@ -1206,7 +1214,7 @@ onBeforeUnmount(() => {
             <tbody>
               <tr v-for="log in settingLogs" :key="log.id">
                 <td class="text-no-wrap">{{ new Date(log.changed_at + 'Z').toLocaleString('ja-JP') }}</td>
-                <td><code>{{ log.setting_key }}</code></td>
+                <td><code>{{ formatSettingLogKey(log.setting_key) }}</code></td>
                 <td>{{ log.changed_by_nickname || log.changed_by_name || '不明' }}</td>
                 <td>
                   <div class="setting-log-value">{{ log.new_value }}</div>
