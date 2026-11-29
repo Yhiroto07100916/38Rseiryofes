@@ -306,8 +306,8 @@
             :error-messages="accountRoleFormError"
             class="mt-2"
           />
-
-
+          <v-textarea
+            v-model="accountRoleForm.description"
             label="説明"
             placeholder="この権限の説明を入力"
             variant="outlined"
