@@ -2,7 +2,7 @@ declare const __D1_MIGRATIONS__: string;
 
 import { applyD1Migrations, env } from "cloudflare:test";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { getUsersWithPermission, hasPermission } from "../src/lib/authz";
+import { getUserPermissions, getUsersWithPermission, hasPermission } from "../src/lib/authz";
 
 const userIds: string[] = [];
 const roleIds: string[] = [];
@@ -264,6 +264,60 @@ describe("hasPermission", () => {
   });
 });
 
+
+describe("getUserPermissions", () => {
+  it("resolves permission precedence and feature switches in the returned permission set", async () => {
+    const userId = await createUser();
+    const roleId = await createRole();
+    const accountRoleId = await createAccountRole();
+
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)",
+      ).bind(userId, roleId),
+      env.DB.prepare(
+        "INSERT INTO user_account_roles (user_id, account_role_id) VALUES (?, ?)",
+      ).bind(userId, accountRoleId),
+    ]);
+
+    await assignPermission(
+      "role_permissions", "role_id", roleId, "tasks.view", "allow",
+    );
+    await assignPermission(
+      "user_permissions", "user_id", userId, "tasks.view", "deny",
+    );
+    await assignPermission(
+      "account_role_permissions",
+      "account_role_id",
+      accountRoleId,
+      "news.view",
+      "allow",
+    );
+    await assignPermission(
+      "user_permissions", "user_id", userId, "schedule.view", "allow",
+    );
+
+    const previous = await env.DB.prepare(
+      "SELECT value FROM site_settings WHERE key = 'feature_settings'",
+    ).first<{ value: string }>();
+    await env.DB.prepare(
+      "UPDATE site_settings SET value = ? WHERE key = 'feature_settings'",
+    ).bind(JSON.stringify({ tasks: { enabled: false } })).run();
+
+    try {
+      const permissions = await getUserPermissions(env, userId);
+      expect(permissions).toContain("news.view");
+      expect(permissions).toContain("schedule.view");
+      expect(permissions).not.toContain("tasks.view");
+    } finally {
+      if (previous) {
+        await env.DB.prepare(
+          "UPDATE site_settings SET value = ? WHERE key = 'feature_settings'",
+        ).bind(previous.value).run();
+      }
+    }
+  });
+});
 
 describe("getUsersWithPermission", () => {
   it("resolves user, role, account-role, deny precedence, and admin in one permission lookup", async () => {

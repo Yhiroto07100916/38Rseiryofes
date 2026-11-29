@@ -132,7 +132,7 @@
                   gridRow: bar.lane + 1,
                   backgroundColor: bar.event.color || 'rgb(var(--v-theme-primary))',
                 }"
-                :title="`${bar.event.title}（クリックした日付を選択）`"
+                :title="`${bar.event.title}（作成者：${bar.event.created_by_nickname || bar.event.created_by_name || '不明'}。クリックした日付を選択）`"
                 role="button"
                 tabindex="0"
                 @click.stop="selectDateFromBar($event, bar, week.days)"
@@ -167,7 +167,8 @@
                           ? { borderLeftColor: event.color }
                           : undefined
                     "
-                    :title="event.title"
+                    :title="`${event.title}（作成者：${event.created_by_nickname || event.created_by_name || '不明'}）`"
+                    :aria-label="`${event.title}。作成者：${event.created_by_nickname || event.created_by_name || '不明'}`"
                   >
                     <span class="event-title">{{ event.title }}</span>
                   </div>
@@ -214,7 +215,7 @@
           v-for="event in events"
           :key="event.id"
           :title="event.title"
-          :subtitle="`${formatEventDate(event.starts_at)} ・ ${formatEventRange(event)}`"
+          :subtitle="`${formatEventDate(event.starts_at)} ・ ${formatEventRange(event)} ・ 作成者：${event.created_by_nickname || event.created_by_name || '不明'}`"
           prepend-icon="mdi-calendar-clock"
           @click="openEvent(event)"
         />
@@ -777,14 +778,16 @@ const selectedTaskDeadlines = computed(() => {
 })
 
 const formatSelectedDate = computed(() => {
-  const date = parseDateKey(selectedDate.value)
+  const date = new Date(
+    jstDateTimeLocalToIso(`${selectedDate.value}T12:00`, getSiteTimeZone()),
+  )
 
   return new Intl.DateTimeFormat('ja-JP', {
-    timeZone: siteStatus.value?.timezone || 'Asia/Tokyo',
+    timeZone: getSiteTimeZone(),
     month: 'long',
     day: 'numeric',
     weekday: 'long',
-  }).format(new Date(`${selectedDate.value}T12:00:00+09:00`))
+  }).format(date)
 })
 
 function formatDateKey(date: Date): string {

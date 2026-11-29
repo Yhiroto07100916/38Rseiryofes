@@ -1,5 +1,9 @@
 import { getSessionId, getSessionUser, type SessionUser } from "./session"
-import { filterEnabledFeaturePermissions, isFeaturePermissionEnabled } from "./site-settings"
+import {
+  isFeaturePermissionEnabled,
+  isFeaturePermissionEnabledForSettings,
+  type FeatureSettings,
+} from "./site-settings"
 
 type AuthEnv = Pick<Env, "DB">
 
@@ -8,7 +12,6 @@ export interface AuthContext {
   sessionId: string
 }
 
-type PermissionEffect = "allow" | "deny"
 
 export async function requireAuth(
   request: Request,
@@ -72,148 +75,107 @@ export async function requireAccountRole(
   return auth
 }
 
-async function isAdmin(
-  env: AuthEnv,
-  userId: string,
-): Promise<boolean> {
-  const result = await env.DB
-    .prepare(`
-      SELECT 1
-      FROM user_account_roles uar
-      INNER JOIN account_roles ar
-        ON ar.id = uar.account_role_id
-      WHERE uar.user_id = ?
-        AND ar.name = 'admin'
-      LIMIT 1
-    `)
-    .bind(userId)
-    .first<{ 1: number }>()
-
-  return Boolean(result)
-}
-
 export async function getUserPermissions(
   env: AuthEnv,
   userId: string,
 ): Promise<string[]> {
-  if (await isAdmin(env, userId)) {
-    const result = await env.DB
-      .prepare(`
-        SELECT key
-        FROM permissions
-        ORDER BY key
-      `)
-      .all<{ key: string }>()
+  const result = await env.DB.prepare(`
+    WITH admin_check AS (
+      SELECT EXISTS (
+        SELECT 1
+        FROM user_account_roles uar
+        INNER JOIN account_roles ar ON ar.id = uar.account_role_id
+        WHERE uar.user_id = ?
+          AND ar.name = 'admin'
+      ) AS is_admin
+    ),
+    feature_setting AS (
+      SELECT value
+      FROM site_settings
+      WHERE key = 'feature_settings'
+      LIMIT 1
+    ),
+    user_effects AS (
+      SELECT
+        permission_id,
+        MAX(CASE
+          WHEN effect = 'deny' THEN 3
+          WHEN effect = 'allow' THEN 2
+          ELSE 0
+        END) AS effect
+      FROM user_permissions
+      WHERE user_id = ?
+      GROUP BY permission_id
+    ),
+    role_effects AS (
+      SELECT
+        rp.permission_id,
+        MAX(CASE
+          WHEN rp.effect = 'deny' THEN 3
+          WHEN rp.effect = 'allow' THEN 2
+          ELSE 0
+        END) AS effect
+      FROM user_roles ur
+      INNER JOIN role_permissions rp ON rp.role_id = ur.role_id
+      WHERE ur.user_id = ?
+      GROUP BY rp.permission_id
+    ),
+    account_role_effects AS (
+      SELECT
+        arp.permission_id,
+        MAX(CASE
+          WHEN arp.effect = 'deny' THEN 3
+          WHEN arp.effect = 'allow' THEN 2
+          ELSE 0
+        END) AS effect
+      FROM user_account_roles uar
+      INNER JOIN account_role_permissions arp
+        ON arp.account_role_id = uar.account_role_id
+      WHERE uar.user_id = ?
+      GROUP BY arp.permission_id
+    )
+    SELECT
+      p.key,
+      CASE
+        WHEN ac.is_admin = 1 THEN 1
+        WHEN ue.effect > 0 THEN ue.effect = 2
+        WHEN re.effect > 0 THEN re.effect = 2
+        WHEN aref.effect > 0 THEN aref.effect = 2
+        ELSE 0
+      END AS allowed,
+      (SELECT value FROM feature_setting) AS feature_settings_json
+    FROM permissions p
+    CROSS JOIN admin_check ac
+    LEFT JOIN user_effects ue ON ue.permission_id = p.id
+    LEFT JOIN role_effects re ON re.permission_id = p.id
+    LEFT JOIN account_role_effects aref ON aref.permission_id = p.id
+    ORDER BY p.key
+  `).bind(userId, userId, userId, userId).all<{
+    key: string
+    allowed: number
+    feature_settings_json: string | null
+  }>()
 
-    const keys = result.results.map((row) => row.key)
-    return filterEnabledFeaturePermissions(env, keys)
+  let featureSettings: FeatureSettings = {}
+  const rawSettings = result.results[0]?.feature_settings_json
+  if (rawSettings) {
+    try {
+      const parsed: unknown = JSON.parse(rawSettings)
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        featureSettings = parsed as FeatureSettings
+      }
+    } catch {
+      featureSettings = {}
+    }
   }
 
-  const result = await env.DB
-    .prepare(`
-      SELECT
-        p.key,
-        CASE
-          WHEN MAX(
-            CASE
-              WHEN up.effect = 'deny' THEN 3
-              WHEN up.effect = 'allow' THEN 2
-              ELSE 0
-            END
-          ) = 3 THEN 'deny'
-
-          WHEN MAX(
-            CASE
-              WHEN up.effect = 'allow' THEN 2
-              ELSE 0
-            END
-          ) = 2 THEN 'allow'
-
-          ELSE NULL
-        END AS user_effect,
-
-        CASE
-          WHEN MAX(
-            CASE
-              WHEN rp.effect = 'deny' THEN 3
-              WHEN rp.effect = 'allow' THEN 2
-              ELSE 0
-            END
-          ) = 3 THEN 'deny'
-
-          WHEN MAX(
-            CASE
-              WHEN rp.effect = 'allow' THEN 2
-              ELSE 0
-            END
-          ) = 2 THEN 'allow'
-
-          ELSE NULL
-        END AS role_effect,
-
-        CASE
-          WHEN MAX(
-            CASE
-              WHEN arp.effect = 'deny' THEN 3
-              WHEN arp.effect = 'allow' THEN 2
-              ELSE 0
-            END
-          ) = 3 THEN 'deny'
-
-          WHEN MAX(
-            CASE
-              WHEN arp.effect = 'allow' THEN 2
-              ELSE 0
-            END
-          ) = 2 THEN 'allow'
-
-          ELSE NULL
-        END AS account_role_effect
-
-      FROM permissions p
-
-      LEFT JOIN user_permissions up
-        ON up.permission_id = p.id
-        AND up.user_id = ?
-
-      LEFT JOIN role_permissions rp
-        ON rp.permission_id = p.id
-        AND rp.role_id IN (
-          SELECT role_id
-          FROM user_roles
-          WHERE user_id = ?
-        )
-
-      LEFT JOIN account_role_permissions arp
-        ON arp.permission_id = p.id
-        AND arp.account_role_id IN (
-          SELECT account_role_id
-          FROM user_account_roles
-          WHERE user_id = ?
-        )
-
-      GROUP BY p.id, p.key
-      ORDER BY p.key
-    `)
-    .bind(userId, userId, userId)
-    .all<{
-      key: string
-      user_effect: PermissionEffect | null
-      role_effect: PermissionEffect | null
-      account_role_effect: PermissionEffect | null
-    }>()
-
-  const granted = result.results
-    .filter((row) => {
-      if (row.user_effect) return row.user_effect === "allow"
-      if (row.role_effect) return row.role_effect === "allow"
-      if (row.account_role_effect) return row.account_role_effect === "allow"
-      return false
-    })
-    .map((row) => row.key)
-  return filterEnabledFeaturePermissions(env, granted)
+  return result.results
+    .filter(row =>
+      row.allowed === 1 &&
+      isFeaturePermissionEnabledForSettings(featureSettings, row.key),
+    )
+    .map(row => row.key)
 }
-
 
 /**
  * Returns all users who have an effective permission using one D1 query.
@@ -299,11 +261,16 @@ export async function hasPermission(
   userId: string,
   permissionKey: string,
 ): Promise<boolean> {
-  if (!(await isFeaturePermissionEnabled(env, permissionKey))) return false
-
   const result = await env.DB
     .prepare(`
-      WITH admin_check AS (
+      WITH feature_setting AS (
+        SELECT value
+        FROM site_settings
+        WHERE key = 'feature_settings'
+        LIMIT 1
+      ),
+
+      admin_check AS (
         SELECT EXISTS (
           SELECT 1
           FROM user_account_roles uar
@@ -364,16 +331,18 @@ export async function hasPermission(
           AND p.key = ?
       )
 
-      SELECT CASE
-        WHEN admin_check.is_admin = 1 THEN 1
-        WHEN user_effect.effect IS NOT NULL
-          THEN user_effect.effect = 'allow'
-        WHEN role_effect.effect IS NOT NULL
-          THEN role_effect.effect = 'allow'
-        WHEN account_role_effect.effect IS NOT NULL
-          THEN account_role_effect.effect = 'allow'
-        ELSE 0
-      END AS allowed
+      SELECT
+        CASE
+          WHEN admin_check.is_admin = 1 THEN 1
+          WHEN user_effect.effect IS NOT NULL
+            THEN user_effect.effect = 'allow'
+          WHEN role_effect.effect IS NOT NULL
+            THEN role_effect.effect = 'allow'
+          WHEN account_role_effect.effect IS NOT NULL
+            THEN account_role_effect.effect = 'allow'
+          ELSE 0
+        END AS allowed,
+        (SELECT value FROM feature_setting) AS feature_settings_json
       FROM admin_check
       LEFT JOIN user_effect ON 1 = 1
       LEFT JOIN role_effect ON 1 = 1
@@ -385,9 +354,28 @@ export async function hasPermission(
       userId, permissionKey,
       userId, permissionKey,
     )
-    .first<{ allowed: number }>()
+    .first<{ allowed: number; feature_settings_json: string | null }>()
 
-  return result?.allowed === 1
+  if (!result) return false
+
+  let featureSettings: FeatureSettings = {}
+
+  if (result.feature_settings_json) {
+    try {
+      const parsed: unknown = JSON.parse(result.feature_settings_json)
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        featureSettings = parsed as FeatureSettings
+      }
+    } catch {
+      featureSettings = {}
+    }
+  }
+
+  if (!isFeaturePermissionEnabledForSettings(featureSettings, permissionKey)) {
+    return false
+  }
+
+  return result.allowed === 1
 }
 
 export async function requirePermission(
