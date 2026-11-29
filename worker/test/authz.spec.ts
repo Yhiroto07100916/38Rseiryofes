@@ -214,7 +214,8 @@ describe("hasPermission", () => {
     await assignPermission("account_role_permissions", "account_role_id", accountRoleId, "tasks.view", "allow");
 
     expect(await hasPermission(env, userId, "tasks.view")).toBe(true);
-    expect(await getUserPermissions(env, userId)).toContain("tasks.view");\n    expect(await getUsersWithPermission(env, "tasks.view")).toContain(userId);
+    expect(await getUserPermissions(env, userId)).toContain("tasks.view");
+    expect(await getUsersWithPermission(env, "tasks.view")).toContain(userId);
   });
 
   it("lets a higher-priority activity role override a lower-priority account role", async () => {
