@@ -745,3 +745,63 @@ describe("site settings authorization", () => {
 
 
 })
+
+
+describe("account role priority history", () => {
+  it("records account role priority changes in the settings audit log", async () => {
+    const cookie = await createAdminSession()
+    const accountRoleId = crypto.randomUUID()
+    const roleName = `priority-history-test-${accountRoleId}`
+    accountRoleIds.push(accountRoleId)
+
+    await env.DB.prepare(`
+      INSERT INTO account_roles (id, name, description, priority)
+      VALUES (?, ?, ?, ?)
+    `).bind(accountRoleId, roleName, "優先順位履歴テスト", 200).run()
+
+    const update = await SELF.fetch(
+      `http://example.com/api/account-roles/${accountRoleId}`,
+      {
+        method: "PATCH",
+        headers: { Cookie: cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ priority: 50 }),
+      },
+    )
+    expect(update.status).toBe(200)
+
+    const log = await env.DB.prepare(`
+      SELECT setting_key, old_value, new_value, changed_by
+      FROM site_setting_logs
+      WHERE setting_key = ?
+      ORDER BY changed_at DESC
+      LIMIT 1
+    `).bind(`account_role_priority:${roleName}`).first<{
+      setting_key: string
+      old_value: string | null
+      new_value: string
+      changed_by: string | null
+    }>()
+
+    expect(log).toMatchObject({
+      setting_key: `account_role_priority:${roleName}`,
+      old_value: "200",
+      new_value: "50",
+    })
+    expect(log?.changed_by).toBeTruthy()
+
+    const noOpUpdate = await SELF.fetch(
+      `http://example.com/api/account-roles/${accountRoleId}`,
+      {
+        method: "PATCH",
+        headers: { Cookie: cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ priority: 50 }),
+      },
+    )
+    expect(noOpUpdate.status).toBe(200)
+
+    const logCount = await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM site_setting_logs WHERE setting_key = ?",
+    ).bind(`account_role_priority:${roleName}`).first<{ count: number }>()
+    expect(logCount?.count).toBe(1)
+  })
+})
