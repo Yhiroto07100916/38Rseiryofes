@@ -630,7 +630,7 @@ onBeforeUnmount(() => {
 
 <template>
   <v-container class="admin-settings-page py-8" max-width="1000">
-    <div class="d-flex align-center mb-2">
+    <div class="d-flex align-center mb-6">
       <LayoutBackButton />
     </div>
 
@@ -638,7 +638,7 @@ onBeforeUnmount(() => {
       <div class="page-eyebrow">SYSTEM CONFIGURATION</div>
       <h1 class="page-title">サイト設定</h1>
       <p class="page-description">
-        38Rサイト全体の基本情報と運用設定を管理します。
+        38Rサイト全体の基本情報と運用設定を管理します。変更内容は約0.7秒後に自動保存されます。
       </p>
     </div>
 
