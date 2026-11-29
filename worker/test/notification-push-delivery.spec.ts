@@ -34,7 +34,7 @@ beforeAll(async () => {
     VAPID_PUBLIC_KEY: toBase64Url(publicKey),
     VAPID_PRIVATE_KEY: JSON.stringify(privateKey),
   }) as Env
-}
+})
 
 afterEach(async () => {
   vi.unstubAllGlobals()
