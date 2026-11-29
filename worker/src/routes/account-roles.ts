@@ -590,6 +590,7 @@ export async function handleAccountRoles(
             ar.id,
             ar.name,
             ar.description,
+            ar.priority,
             ar.created_at,
             ar.updated_at
           ORDER BY ar.name ASC
@@ -673,12 +674,6 @@ export async function handleAccountRoles(
     }
 
     const name = body.name.trim()
-    if (body.priority !== undefined && (!Number.isInteger(body.priority) || (body.priority as number) < 0 || (body.priority as number) > 100000)) {
-      return Response.json({ error: "priority must be an integer between 0 and 100000" }, { status: 400 })
-    }
-
-    const priority = body.priority === undefined ? existing.priority : body.priority as number
-
     const description =
       body.description === undefined || body.description === null
         ? null
@@ -772,6 +767,11 @@ export async function handleAccountRoles(
       )
     }
 
+    if (body.priority !== undefined && (!Number.isInteger(body.priority) || (body.priority as number) < 0 || (body.priority as number) > 100000)) {
+      return Response.json({ error: "priority must be an integer between 0 and 100000" }, { status: 400 })
+    }
+    const priority = body.priority === undefined ? existing.priority : body.priority as number
+
     const name =
       body.name === undefined
         ? existing.name
@@ -846,6 +846,7 @@ export async function handleAccountRoles(
           id,
           name,
           description,
+          priority,
           created_at,
           updated_at
         FROM account_roles
