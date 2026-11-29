@@ -827,8 +827,8 @@ export async function handleAccountRoles(
       )
     }
 
-    await env.DB
-      .prepare(`
+    const statements = [
+      env.DB.prepare(`
         UPDATE account_roles
         SET
           name = ?,
@@ -836,9 +836,24 @@ export async function handleAccountRoles(
           priority = ?,
           updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
-      `)
-      .bind(name, description, priority, pathParts[0])
-      .run()
+      `).bind(name, description, priority, pathParts[0]),
+    ]
+
+    if (existing.priority !== priority) {
+      statements.push(env.DB.prepare(`
+        INSERT INTO site_setting_logs (
+          id, setting_key, old_value, new_value, changed_by
+        ) VALUES (?, ?, ?, ?, ?)
+      `).bind(
+        crypto.randomUUID(),
+        `account_role_priority:${existing.name}`,
+        JSON.stringify(existing.priority),
+        JSON.stringify(priority),
+        admin.userId,
+      ))
+    }
+
+    await env.DB.batch(statements)
 
     const accountRole = await env.DB
       .prepare(`
