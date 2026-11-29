@@ -397,6 +397,31 @@ describe("notification Push delivery account isolation", () => {
     expect(delivery?.last_error).toBe("Push service returned 503")
   })
 
+  it("marks a unified Push delivery failed after the fourth temporary failure", async () => {
+    const fixture = await createNewsDeliveryFixture()
+    const fetchMock = vi.fn(async () => new Response(null, { status: 503 }))
+    vi.stubGlobal("fetch", fetchMock)
+
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      if (attempt > 1) {
+        await env.DB.prepare(
+          "UPDATE notification_push_deliveries SET next_attempt_at = datetime('now', '-1 minute') WHERE notification_id = ?",
+        ).bind(fixture.notificationId).run()
+      }
+      await processDueNotificationPushDeliveries(pushEnv)
+    }
+
+    const delivery = await env.DB.prepare(
+      "SELECT status, attempt_count, last_error FROM notification_push_deliveries WHERE notification_id = ?",
+    ).bind(fixture.notificationId).first<{ status: string; attempt_count: number; last_error: string | null }>()
+    expect(delivery).toEqual({
+      status: "failed",
+      attempt_count: 4,
+      last_error: "Push service returned 503",
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+  })
+
   it.each([404, 410])("removes an expired subscription after Push service returns %i", async (status) => {
     const fixture = await createNewsDeliveryFixture()
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status })))
