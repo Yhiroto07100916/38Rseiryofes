@@ -230,7 +230,7 @@ const rolePriorityOptions = computed(() => Array.from(
 
 const hasUnsavedChanges = computed(() =>
   initialSnapshot.value !== JSON.stringify(settings) ||
-  initialRoleSnapshot.value !== JSON.stringify({ activity: activityRoles.value, account: accountRoles.value }),
+  (initialRoleSnapshot.value !== '' && initialRoleSnapshot.value !== JSON.stringify({ activity: activityRoles.value, account: accountRoles.value })),
 )
 const availableUsers = computed(() => {
   const assigned = new Set(importantAdmins.value.map((user) => user.id))
