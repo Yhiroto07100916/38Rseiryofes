@@ -841,7 +841,6 @@ const deletingRole = ref<Role | null>(null)
 const form = reactive({
   name: '',
   description: '',
-  priority: 100,
 })
 
 const formErrors = reactive({
