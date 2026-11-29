@@ -98,6 +98,9 @@
                 <v-card-subtitle>
                   {{ accountRole.description || '説明なし' }}
                 </v-card-subtitle>
+                <v-card-text class="pt-1 pb-0">
+                  <v-chip size="small" variant="outlined">優先度 {{ accountRole.priority }}</v-chip>
+                </v-card-text>
               </v-card-item>
 
               <v-card-actions>
@@ -213,6 +216,9 @@
             <v-card-subtitle>
               {{ role.description || '説明なし' }}
             </v-card-subtitle>
+            <v-card-text class="pt-1 pb-0">
+              <v-chip size="small" variant="outlined">優先度 {{ role.priority }}</v-chip>
+            </v-card-text>
           </v-card-item>
 
           <v-card-actions>
@@ -305,6 +311,17 @@
             variant="outlined"
             :error-messages="accountRoleFormError"
             class="mt-2"
+          />
+
+          <v-text-field
+            v-model.number="accountRoleForm.priority"
+            label="優先度（小さいほど高い）"
+            type="number"
+            min="0"
+            max="100000"
+            variant="outlined"
+            hint="活動ロールと共通の尺度です。同じ数値も設定できます。"
+            persistent-hint
           />
 
           <v-textarea
@@ -529,6 +546,17 @@
             class="mt-2"
           />
 
+          <v-text-field
+            v-model.number="form.priority"
+            label="優先度（小さいほど高い）"
+            type="number"
+            min="0"
+            max="100000"
+            variant="outlined"
+            hint="アカウントロールと共通の尺度です。同じ数値も設定できます。"
+            persistent-hint
+          />
+
           <v-textarea
             v-model="form.description"
             label="説明"
@@ -744,6 +772,7 @@ interface Role {
   id: string
   name: string
   description: string | null
+  priority: number
   created_at: string
   memberCount: number
 }
@@ -753,6 +782,7 @@ interface RoleResponse {
     id: string
     name: string
     description: string | null
+    priority: number
     created_at: string
     member_count: number
   }>
@@ -778,6 +808,7 @@ interface AccountRole {
   id: string
   name: string
   description: string | null
+  priority: number
   created_at: string
   updated_at: string
   memberCount: number
@@ -788,6 +819,7 @@ interface AccountRoleResponse {
     id: string
     name: string
     description: string | null
+    priority: number
     created_at: string
     updated_at: string
     member_count: number
@@ -813,6 +845,7 @@ const deletingAccountRole = ref<AccountRole | null>(null)
 const accountRoleForm = reactive({
   name: '',
   description: '',
+  priority: 100,
 })
 
 const accountRoleFormError = ref('')
@@ -839,6 +872,7 @@ const deletingRole = ref<Role | null>(null)
 const form = reactive({
   name: '',
   description: '',
+  priority: 100,
 })
 
 const formErrors = reactive({
@@ -902,6 +936,7 @@ const filteredMembers = computed(() => {
 const resetAccountRoleForm = () => {
   accountRoleForm.name = ''
   accountRoleForm.description = ''
+  accountRoleForm.priority = 100
   accountRoleFormError.value = ''
 }
 
@@ -933,6 +968,7 @@ const openEditAccountRoleDialog = (role: AccountRole) => {
   editingAccountRole.value = role
   accountRoleForm.name = role.name
   accountRoleForm.description = role.description || ''
+  accountRoleForm.priority = role.priority
   accountRoleFormError.value = ''
   accountRoleDialog.value = true
 }
@@ -956,6 +992,7 @@ const saveAccountRole = async () => {
     const body = {
       name: accountRoleForm.name.trim(),
       description: accountRoleForm.description.trim() || null,
+      priority: accountRoleForm.priority,
     }
 
     if (editingAccountRole.value) {
@@ -1094,6 +1131,7 @@ const toggleAccountRoleMember = async (
 const resetForm = () => {
   form.name = ''
   form.description = ''
+  form.priority = 100
   formErrors.name = ''
   formErrors.description = ''
 }
@@ -1127,6 +1165,7 @@ const openEditDialog = (role: Role) => {
   editingRole.value = role
   form.name = role.name
   form.description = role.description || ''
+  form.priority = role.priority
   formErrors.name = ''
   formErrors.description = ''
   dialog.value = true
@@ -1154,6 +1193,7 @@ const saveRole = async () => {
     const body = {
       name: form.name.trim(),
       description: form.description.trim() || null,
+      priority: form.priority,
     }
 
     if (editingRole.value) {
