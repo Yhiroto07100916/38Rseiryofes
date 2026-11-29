@@ -5,6 +5,7 @@ export interface AccountRole {
   id: string
   name: string
   description: string | null
+  priority: number
   created_at: string
   updated_at: string
   member_count?: number
@@ -13,11 +14,13 @@ export interface AccountRole {
 interface CreateAccountRoleBody {
   name?: unknown
   description?: unknown
+  priority?: unknown
 }
 
 interface UpdateAccountRoleBody {
   name?: unknown
   description?: unknown
+  priority?: unknown
 }
 
 function generateId(): string {
@@ -576,6 +579,7 @@ export async function handleAccountRoles(
             ar.id,
             ar.name,
             ar.description,
+            ar.priority,
             ar.created_at,
             ar.updated_at,
             COUNT(DISTINCT uar.user_id) AS member_count
@@ -604,6 +608,7 @@ export async function handleAccountRoles(
             id,
             name,
             description,
+            priority,
             created_at,
             updated_at
           FROM account_roles
@@ -663,7 +668,17 @@ export async function handleAccountRoles(
       )
     }
 
+    if (body.priority !== undefined && (!Number.isInteger(body.priority) || (body.priority as number) < 0 || (body.priority as number) > 100000)) {
+      return Response.json({ error: "priority must be an integer between 0 and 100000" }, { status: 400 })
+    }
+
     const name = body.name.trim()
+    if (body.priority !== undefined && (!Number.isInteger(body.priority) || (body.priority as number) < 0 || (body.priority as number) > 100000)) {
+      return Response.json({ error: "priority must be an integer between 0 and 100000" }, { status: 400 })
+    }
+
+    const priority = body.priority === undefined ? existing.priority : body.priority as number
+
     const description =
       body.description === undefined || body.description === null
         ? null
@@ -692,11 +707,12 @@ export async function handleAccountRoles(
         INSERT INTO account_roles (
           id,
           name,
-          description
+          description,
+          priority
         )
-        VALUES (?, ?, ?)
+        VALUES (?, ?, ?, ?)
       `)
-      .bind(id, name, description)
+      .bind(id, name, description, typeof body.priority === 'number' ? body.priority : 100)
       .run()
 
     const accountRole = await env.DB
@@ -705,6 +721,7 @@ export async function handleAccountRoles(
           id,
           name,
           description,
+          priority,
           created_at,
           updated_at
         FROM account_roles
@@ -739,6 +756,7 @@ export async function handleAccountRoles(
           id,
           name,
           description,
+          priority,
           created_at,
           updated_at
         FROM account_roles
@@ -815,10 +833,11 @@ export async function handleAccountRoles(
         SET
           name = ?,
           description = ?,
+          priority = ?,
           updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
       `)
-      .bind(name, description, pathParts[0])
+      .bind(name, description, priority, pathParts[0])
       .run()
 
     const accountRole = await env.DB
