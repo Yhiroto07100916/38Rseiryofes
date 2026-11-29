@@ -5,6 +5,7 @@ on:
     branches:
       - feature/notification-center
       - feature/ai-search
+      - fix/unify-news-push-renotification
   pull_request:
     paths:
       - "worker/**"
