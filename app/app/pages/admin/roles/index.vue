@@ -313,19 +313,7 @@
             class="mt-2"
           />
 
-          <v-text-field
-            v-model.number="accountRoleForm.priority"
-            label="優先度（小さいほど高い）"
-            type="number"
-            min="0"
-            max="100000"
-            variant="outlined"
-            hint="活動ロールと共通の尺度です。同じ数値も設定できます。"
-            persistent-hint
-          />
 
-          <v-textarea
-            v-model="accountRoleForm.description"
             label="説明"
             placeholder="この権限の説明を入力"
             variant="outlined"
@@ -546,19 +534,7 @@
             class="mt-2"
           />
 
-          <v-text-field
-            v-model.number="form.priority"
-            label="優先度（小さいほど高い）"
-            type="number"
-            min="0"
-            max="100000"
-            variant="outlined"
-            hint="アカウントロールと共通の尺度です。同じ数値も設定できます。"
-            persistent-hint
-          />
 
-          <v-textarea
-            v-model="form.description"
             label="説明"
             placeholder="このロールの役割を入力"
             variant="outlined"
@@ -845,7 +821,6 @@ const deletingAccountRole = ref<AccountRole | null>(null)
 const accountRoleForm = reactive({
   name: '',
   description: '',
-  priority: 100,
 })
 
 const accountRoleFormError = ref('')
@@ -936,7 +911,6 @@ const filteredMembers = computed(() => {
 const resetAccountRoleForm = () => {
   accountRoleForm.name = ''
   accountRoleForm.description = ''
-  accountRoleForm.priority = 100
   accountRoleFormError.value = ''
 }
 
@@ -968,7 +942,6 @@ const openEditAccountRoleDialog = (role: AccountRole) => {
   editingAccountRole.value = role
   accountRoleForm.name = role.name
   accountRoleForm.description = role.description || ''
-  accountRoleForm.priority = role.priority
   accountRoleFormError.value = ''
   accountRoleDialog.value = true
 }
@@ -992,7 +965,6 @@ const saveAccountRole = async () => {
     const body = {
       name: accountRoleForm.name.trim(),
       description: accountRoleForm.description.trim() || null,
-      priority: accountRoleForm.priority,
     }
 
     if (editingAccountRole.value) {
@@ -1131,7 +1103,6 @@ const toggleAccountRoleMember = async (
 const resetForm = () => {
   form.name = ''
   form.description = ''
-  form.priority = 100
   formErrors.name = ''
   formErrors.description = ''
 }
@@ -1165,7 +1136,6 @@ const openEditDialog = (role: Role) => {
   editingRole.value = role
   form.name = role.name
   form.description = role.description || ''
-  form.priority = role.priority
   formErrors.name = ''
   formErrors.description = ''
   dialog.value = true
@@ -1193,7 +1163,6 @@ const saveRole = async () => {
     const body = {
       name: form.name.trim(),
       description: form.description.trim() || null,
-      priority: form.priority,
     }
 
     if (editingRole.value) {
