@@ -4,6 +4,7 @@ export interface Role {
   id: string
   name: string
   description: string | null
+  priority: number
   created_at: string
   member_count?: number
 }
@@ -11,11 +12,13 @@ export interface Role {
 interface CreateRoleBody {
   name?: unknown
   description?: unknown
+  priority?: unknown
 }
 
 interface UpdateRoleBody {
   name?: unknown
   description?: unknown
+  priority?: unknown
 }
 
 function generateId(): string {
@@ -94,6 +97,7 @@ export async function handleRoles(
             r.id,
             r.name,
             r.description,
+            r.priority,
             r.created_at,
             COUNT(DISTINCT ur.user_id) AS member_count
           FROM roles r
@@ -103,7 +107,8 @@ export async function handleRoles(
             r.id,
             r.name,
             r.description,
-            r.created_at
+            r.created_at,
+            r.priority
           ORDER BY r.name
         `)
         .all<Role>()
@@ -122,6 +127,7 @@ export async function handleRoles(
             id,
             name,
             description,
+            priority,
             created_at
           FROM roles
           WHERE id = ?
@@ -173,6 +179,10 @@ export async function handleRoles(
       )
     }
 
+    if (body.priority !== undefined && (!Number.isInteger(body.priority) || (body.priority as number) < 0 || (body.priority as number) > 100000)) {
+      return Response.json({ error: "priority must be an integer between 0 and 100000" }, { status: 400 })
+    }
+
     const id = generateId()
     const name = body.name.trim()
     const description =
@@ -186,11 +196,12 @@ export async function handleRoles(
           INSERT INTO roles (
             id,
             name,
-            description
+            description,
+            priority
           )
-          VALUES (?, ?, ?)
+          VALUES (?, ?, ?, ?)
         `)
-        .bind(id, name, description)
+        .bind(id, name, description, typeof body.priority === 'number' && Number.isInteger(body.priority) && body.priority >= 0 && body.priority <= 100000 ? body.priority : 100)
         .run()
     } catch (error) {
       console.error("Failed to create role:", error)
@@ -217,6 +228,7 @@ export async function handleRoles(
           id,
           name,
           description,
+          priority,
           created_at
         FROM roles
         WHERE id = ?
@@ -254,7 +266,15 @@ export async function handleRoles(
     }
 
     const updates: string[] = []
-    const values: (string | null)[] = []
+    const values: (string | number | null)[] = []
+
+    if (body.priority !== undefined) {
+      if (!Number.isInteger(body.priority) || (body.priority as number) < 0 || (body.priority as number) > 100000) {
+        return Response.json({ error: "priority must be an integer between 0 and 100000" }, { status: 400 })
+      }
+      updates.push("priority = ?")
+      values.push(body.priority as number)
+    }
 
     if (body.name !== undefined) {
       if (
@@ -331,6 +351,7 @@ export async function handleRoles(
           id,
           name,
           description,
+          priority,
           created_at
         FROM roles
         WHERE id = ?
@@ -412,6 +433,7 @@ export async function handleUserRoles(
           r.id,
           r.name,
           r.description,
+          r.priority,
           r.created_at
         FROM roles r
         INNER JOIN user_roles ur
