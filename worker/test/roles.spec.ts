@@ -134,9 +134,9 @@ describe("role member endpoints", () => {
     )
     expect(roleListResponse.status).toBe(200)
     const roleList = await roleListResponse.json() as {
-      roles: Array<{ id: string; member_count: number }>
+      roles: Array<{ id: string; member_count: number; priority: number }>
     }
-    expect(roleList.roles.find(role => role.id === roleId)?.member_count).toBe(1)
+    expect(roleList.roles.find(role => role.id === roleId)?.member_count).toBe(1)\n    expect(roleList.roles.find(role => role.id === roleId)?.priority).toBe(100)
 
     const roleMembersResponse = await SELF.fetch(
       `http://example.com/api/roles/${roleId}/members`,
@@ -155,7 +155,7 @@ describe("role member endpoints", () => {
     )
     expect(accountRoleListResponse.status).toBe(200)
     const accountRoleList = await accountRoleListResponse.json() as {
-      account_roles: Array<{ id: string; member_count: number }>
+      account_roles: Array<{ id: string; member_count: number; priority: number }>
     }
     expect(
       accountRoleList.account_roles.find(role => role.id === accountRoleId)?.member_count,
