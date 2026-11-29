@@ -218,6 +218,7 @@ const activityRoles = ref<RolePriorityItem[]>([])
 const accountRoles = ref<RolePriorityItem[]>([])
 const rolePriorityLoading = ref(false)
 const rolePrioritySaving = ref(false)
+const initialRoleSnapshot = ref('')
 const rolePriorityItems = computed(() => [
   ...activityRoles.value,
   ...accountRoles.value,
@@ -227,7 +228,10 @@ const rolePriorityOptions = computed(() => Array.from(
   (_, index) => ({ title: `${index + 1}位`, value: index + 1 }),
 ))
 
-const hasUnsavedChanges = computed(() => initialSnapshot.value !== JSON.stringify(settings))
+const hasUnsavedChanges = computed(() =>
+  initialSnapshot.value !== JSON.stringify(settings) ||
+  initialRoleSnapshot.value !== JSON.stringify({ activity: activityRoles.value, account: accountRoles.value }),
+)
 const availableUsers = computed(() => {
   const assigned = new Set(importantAdmins.value.map((user) => user.id))
   return users.value.filter((user) => !assigned.has(user.id))
@@ -367,6 +371,7 @@ async function loadRolePriorities() {
     ])
     activityRoles.value = activityResponse.roles.map(role => ({ ...role, kind: 'activity' }))
     accountRoles.value = accountResponse.account_roles.map(role => ({ ...role, kind: 'account' }))
+    initialRoleSnapshot.value = JSON.stringify({ activity: activityRoles.value, account: accountRoles.value })
   } catch (error) {
     console.error(error)
     snackbar.error('ロールの優先順位を取得できませんでした。')
@@ -375,36 +380,13 @@ async function loadRolePriorities() {
   }
 }
 
-async function saveRolePriorities(items: RolePriorityItem[]) {
-  rolePrioritySaving.value = true
-  try {
-    for (const item of items) {
-      await api.apiFetch(
-        item.kind === 'activity' ? `/api/roles/${item.id}` : `/api/account-roles/${item.id}`,
-        { method: 'PATCH', body: { priority: item.priority } },
-      )
-    }
-    await loadRolePriorities()
-    snackbar.success('ロールの優先順位を更新しました。')
-  } catch (error) {
-    console.error(error)
-    snackbar.error('優先順位を保存できませんでした。最新の設定を再取得します。')
-    await loadRolePriorities()
-  } finally {
-    rolePrioritySaving.value = false
-  }
-}
-
-async function setRolePriority(item: RolePriorityItem, rank: unknown) {
+function setRolePriority(item: RolePriorityItem, rank: unknown) {
   const nextRank = Number(rank)
   if (!Number.isInteger(nextRank) || nextRank < 1 || rolePrioritySaving.value) return
-  if (item.priority === nextRank * 10) return
-
   item.priority = nextRank * 10
-  await saveRolePriorities([item])
 }
 
-async function moveRolePriority(index: number, direction: -1 | 1) {
+function moveRolePriority(index: number, direction: -1 | 1) {
   const ordered = [...rolePriorityItems.value]
   const targetIndex = index + direction
   if (targetIndex < 0 || targetIndex >= ordered.length || rolePrioritySaving.value) return
@@ -416,12 +398,22 @@ async function moveRolePriority(index: number, direction: -1 | 1) {
   const currentPriority = current.priority
   current.priority = target.priority
   target.priority = currentPriority
-  await saveRolePriorities([current, target])
 }
 
 async function saveSettings() {
   if (saving.value || !hasUnsavedChanges.value) return
   saving.value = true
+
+  const settingsChanged = initialSnapshot.value !== JSON.stringify(settings)
+  const roleSnapshot = initialRoleSnapshot.value
+    ? JSON.parse(initialRoleSnapshot.value) as { activity: RolePriorityItem[]; account: RolePriorityItem[] }
+    : { activity: [], account: [] }
+  const originalPriorities = new Map(
+    [...roleSnapshot.activity, ...roleSnapshot.account].map(item => [`${item.kind}:${item.id}`, item.priority]),
+  )
+  const changedRoles = rolePriorityItems.value.filter(
+    item => originalPriorities.get(`${item.kind}:${item.id}`) !== item.priority,
+  )
 
   const payload: Partial<SiteSettings> = {
     site_name: settings.site_name.trim(),
@@ -452,21 +444,36 @@ async function saveSettings() {
   }
 
   try {
-    await api.apiFetch('/api/admin/settings', {
-      method: 'PATCH',
-      body: { settings: payload },
-    })
-    try {
-      await refreshSiteStatus({ force: true })
-    } catch (statusError) {
-      console.warn('サイト表示設定の再取得に失敗しました。', statusError)
+    if (settingsChanged) {
+      await api.apiFetch('/api/admin/settings', {
+        method: 'PATCH',
+        body: { settings: payload },
+      })
+      initialSnapshot.value = JSON.stringify(settings)
+      try {
+        await refreshSiteStatus({ force: true })
+      } catch (statusError) {
+        console.warn('サイト表示設定の再取得に失敗しました。', statusError)
+      }
     }
-    initialSnapshot.value = JSON.stringify(settings)
+
+    if (changedRoles.length > 0) {
+      rolePrioritySaving.value = true
+      for (const item of changedRoles) {
+        await api.apiFetch(
+          item.kind === 'activity' ? `/api/roles/${item.id}` : `/api/account-roles/${item.id}`,
+          { method: 'PATCH', body: { priority: item.priority } },
+        )
+      }
+      initialRoleSnapshot.value = JSON.stringify({ activity: activityRoles.value, account: accountRoles.value })
+    }
+
     snackbar.success('サイト設定を保存しました。')
   } catch (error) {
     console.error(error)
-    snackbar.error('設定の保存に失敗しました。入力内容を確認してください。')
+    snackbar.error('設定の保存に失敗しました。未保存の変更は画面に保持されています。')
   } finally {
+    rolePrioritySaving.value = false
     saving.value = false
   }
 }
@@ -541,8 +548,17 @@ async function removeImportantAdmin(user: UserOption) {
 
 
 function resetSettings() {
-  if (!initialSnapshot.value) return
-  Object.assign(settings, JSON.parse(initialSnapshot.value) as SiteSettings)
+  if (initialSnapshot.value) {
+    Object.assign(settings, JSON.parse(initialSnapshot.value) as SiteSettings)
+  }
+  if (initialRoleSnapshot.value) {
+    const snapshot = JSON.parse(initialRoleSnapshot.value) as {
+      activity: RolePriorityItem[]
+      account: RolePriorityItem[]
+    }
+    activityRoles.value = snapshot.activity.map(item => ({ ...item }))
+    accountRoles.value = snapshot.account.map(item => ({ ...item }))
+  }
 }
 
 async function forceLogoutAllSessions() {
