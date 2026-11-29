@@ -209,6 +209,8 @@ const selectedUserId = ref('')
 const assignDialogOpen = ref(false)
 const loading = ref(true)
 const saving = ref(false)
+const saveStatus = ref<'saved' | 'pending' | 'saving' | 'error'>('saved')
+const autosaveTimer = ref<ReturnType<typeof setTimeout> | null>(null)
 const assigning = ref(false)
 const isImportantSettingsAdmin = ref(false)
 const snackbar = useSnackbar()
@@ -232,6 +234,20 @@ const availableUsers = computed(() => {
   const assigned = new Set(importantAdmins.value.map((user) => user.id))
   return users.value.filter((user) => !assigned.has(user.id))
 })
+
+function scheduleSettingsSave(delay = 700) {
+  if (loading.value) return
+  if (autosaveTimer.value) clearTimeout(autosaveTimer.value)
+  saveStatus.value = 'pending'
+  autosaveTimer.value = setTimeout(() => {
+    autosaveTimer.value = null
+    void saveSettings()
+  }, delay)
+}
+
+watch(settings, () => {
+  if (!loading.value) scheduleSettingsSave()
+}, { deep: true })
 
 function displayUser(user: UserOption) {
   const displayName = user.nickname || user.name
@@ -308,6 +324,7 @@ async function loadSettings() {
       ...(response.settings.security_settings ?? {}),
     }
     initialSnapshot.value = JSON.stringify(settings)
+    saveStatus.value = 'saved'
     const logResponse = await api.apiFetch<{ logs: SettingLog[] }>(
       '/api/admin/settings/logs',
     )
@@ -419,53 +436,68 @@ async function moveRolePriority(index: number, direction: -1 | 1) {
 }
 
 async function saveSettings() {
-  saving.value = true
+  if (loading.value || saving.value || !hasUnsavedChanges.value) return
+  if (autosaveTimer.value) {
+    clearTimeout(autosaveTimer.value)
+    autosaveTimer.value = null
+  }
 
+  saving.value = true
+  saveStatus.value = 'saving'
+
+  // 保存開始時点の内容を固定し、通信中の追加変更を未保存扱いのまま残す
+  const snapshot = JSON.stringify(settings)
+  const current = JSON.parse(snapshot) as SiteSettings
   const payload: Partial<SiteSettings> = {
-    site_name: settings.site_name.trim(),
-    site_description: settings.site_description.trim(),
-    event_name: settings.event_name.trim(),
-    event_year: Number(settings.event_year),
-    app_version: settings.app_version.trim(),
-    release_notes: settings.release_notes.trim(),
-    timezone: settings.timezone,
-    logo_url: settings.logo_url.trim(),
-    favicon_url: settings.favicon_url.trim(),
-    social_links: settings.social_links,
-    feature_settings: settings.feature_settings,
+    site_name: current.site_name.trim(),
+    site_description: current.site_description.trim(),
+    event_name: current.event_name.trim(),
+    event_year: Number(current.event_year),
+    app_version: current.app_version.trim(),
+    release_notes: current.release_notes.trim(),
+    timezone: current.timezone,
+    logo_url: current.logo_url.trim(),
+    favicon_url: current.favicon_url.trim(),
+    social_links: current.social_links,
+    feature_settings: current.feature_settings,
     notification_settings: {
-      ...settings.notification_settings,
+      ...current.notification_settings,
       return_due_all_users: true,
     },
-    operation_settings: settings.operation_settings,
+    operation_settings: current.operation_settings,
   }
 
   if (isImportantSettingsAdmin.value) {
-    payload.site_visibility = settings.site_visibility
-    payload.maintenance_mode = settings.maintenance_mode
-    payload.maintenance_message = settings.maintenance_message
-    payload.login_enabled = settings.login_enabled
-    payload.require_login = settings.require_login
-    payload.security_settings = settings.security_settings
+    payload.site_visibility = current.site_visibility
+    payload.maintenance_mode = current.maintenance_mode
+    payload.maintenance_message = current.maintenance_message
+    payload.login_enabled = current.login_enabled
+    payload.require_login = current.require_login
+    payload.security_settings = current.security_settings
   }
 
+  let saved = false
   try {
     await api.apiFetch('/api/admin/settings', {
       method: 'PATCH',
       body: { settings: payload },
     })
+    saved = true
+    initialSnapshot.value = snapshot
     try {
       await refreshSiteStatus({ force: true })
     } catch (statusError) {
       console.warn('サイト表示設定の再取得に失敗しました。', statusError)
     }
-    initialSnapshot.value = JSON.stringify(settings)
-    snackbar.success('サイト設定を保存しました。')
+    saveStatus.value = hasUnsavedChanges.value ? 'pending' : 'saved'
   } catch (error) {
     console.error(error)
-    snackbar.error('設定の保存に失敗しました。入力内容を確認してください。')
+    saveStatus.value = 'error'
+    snackbar.error('設定の自動保存に失敗しました。入力内容を確認して、もう一度変更してください。')
   } finally {
     saving.value = false
+    // 保存中に変更された分だけ、続けてもう一度保存する
+    if (saved && hasUnsavedChanges.value) scheduleSettingsSave(250)
   }
 }
 
@@ -537,10 +569,6 @@ async function removeImportantAdmin(user: UserOption) {
   }
 }
 
-function resetSettings() {
-  if (!initialSnapshot.value) return
-  Object.assign(settings, JSON.parse(initialSnapshot.value) as SiteSettings)
-}
 
 async function forceLogoutAllSessions() {
   const confirmed = window.confirm('全ユーザーのログインセッションを無効化します。続行しますか？')
@@ -564,14 +592,19 @@ async function loadImportantAdmins() {
   importantAdmins.value = response.users
 }
 
-onBeforeRouteLeave(() => {
-  if (hasUnsavedChanges.value && !window.confirm('未保存の変更があります。ページを移動しますか？')) {
-    return false
+onBeforeRouteLeave(async () => {
+  if (autosaveTimer.value) {
+    clearTimeout(autosaveTimer.value)
+    autosaveTimer.value = null
   }
+  if (hasUnsavedChanges.value) {
+    await saveSettings()
+  }
+  return !hasUnsavedChanges.value
 })
 
 const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-  if (!hasUnsavedChanges.value) return
+  if (!hasUnsavedChanges.value && !saving.value && !autosaveTimer.value) return
   event.preventDefault()
   event.returnValue = ''
 }
@@ -583,6 +616,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (autosaveTimer.value) clearTimeout(autosaveTimer.value)
   window.removeEventListener('beforeunload', handleBeforeUnload)
 })
 </script>
@@ -596,7 +630,7 @@ onBeforeUnmount(() => {
 
 <template>
   <v-container class="admin-settings-page py-8" max-width="1000">
-    <div class="d-flex align-center mb-6">
+    <div class="d-flex align-center mb-2">
       <LayoutBackButton />
     </div>
 
@@ -1225,19 +1259,15 @@ onBeforeUnmount(() => {
         </v-card-item>
       </v-card>
 
-      <div class="d-flex justify-end mt-6 ga-2">
-        <v-btn variant="text" :disabled="saving || !hasUnsavedChanges" @click="resetSettings">変更を破棄</v-btn>
-        <v-btn
-          color="primary"
-          size="large"
-          rounded="xl"
-          prepend-icon="mdi-content-save"
-          :loading="saving"
-          :disabled="!hasUnsavedChanges"
-          @click="saveSettings"
+      <div class="d-flex justify-end align-center mt-6">
+        <v-chip
+          size="small"
+          variant="tonal"
+          :color="saveStatus === 'error' ? 'error' : saveStatus === 'saved' ? 'success' : 'info'"
+          :prepend-icon="saveStatus === 'saved' ? 'mdi-check-circle-outline' : saveStatus === 'saving' ? 'mdi-sync' : saveStatus === 'error' ? 'mdi-alert-circle-outline' : 'mdi-cloud-upload-outline'"
         >
-          設定を保存
-        </v-btn>
+          {{ saveStatus === 'saved' ? 'すべて保存済み' : saveStatus === 'saving' ? '保存中…' : saveStatus === 'error' ? '保存に失敗しました' : '変更を保存待ち' }}
+        </v-chip>
       </div>
     </template>
   </v-container>
