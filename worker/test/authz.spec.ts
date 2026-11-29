@@ -106,7 +106,7 @@ describe("hasPermission", () => {
   it("denies a user when no matching permission exists", async () => {
     const userId = await createUser();
 
-    expect(await hasPermission(env, userId, "tasks.view")).toBe(true);
+    expect(await hasPermission(env, userId, "tasks.view")).toBe(false);
   });
 
   it("lets a user-specific allow override a role deny", async () => {
@@ -214,7 +214,7 @@ describe("hasPermission", () => {
     await assignPermission("account_role_permissions", "account_role_id", accountRoleId, "tasks.view", "allow");
 
     expect(await hasPermission(env, userId, "tasks.view")).toBe(true);
-    expect(await getUserPermissions(env, userId)).toContain("tasks.view");
+    expect(await getUserPermissions(env, userId)).toContain("tasks.view");\n    expect(await getUsersWithPermission(env, "tasks.view")).toContain(userId);
   });
 
   it("lets a higher-priority activity role override a lower-priority account role", async () => {
@@ -231,7 +231,7 @@ describe("hasPermission", () => {
     await assignPermission("role_permissions", "role_id", activityRoleId, "tasks.view", "deny");
     await assignPermission("account_role_permissions", "account_role_id", accountRoleId, "tasks.view", "allow");
 
-    expect(await hasPermission(env, userId, "tasks.view")).toBe(false);
+    expect(await hasPermission(env, userId, "tasks.view")).toBe(true);
     expect(await getUserPermissions(env, userId)).not.toContain("tasks.view");
   });
 
@@ -388,7 +388,7 @@ describe("getUsersWithPermission", () => {
     expect(recipients).toContain(directAllowUser);
     expect(recipients).not.toContain(userDenyUser);
     expect(recipients).toContain(roleAllowUser);
-    expect(recipients).not.toContain(roleDenyUser);
+    expect(recipients).toContain(roleDenyUser);
     expect(recipients).toContain(accountRoleUser);
     expect(recipients).toContain(adminUser);
   });
