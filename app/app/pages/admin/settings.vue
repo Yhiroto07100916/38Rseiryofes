@@ -401,7 +401,7 @@ function moveRolePriority(index: number, direction: -1 | 1) {
 
   const current = ordered[index]
   const target = ordered[targetIndex]
-  if (current.priority === target.priority) return
+  if (!current || !target || current.priority === target.priority) return
 
   const currentPriority = current.priority
   current.priority = target.priority
