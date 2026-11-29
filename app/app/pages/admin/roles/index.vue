@@ -306,7 +306,6 @@
             :error-messages="accountRoleFormError"
             class="mt-2"
           />
-
           <v-textarea
             v-model="accountRoleForm.description"
             label="説明"
@@ -529,8 +528,7 @@
             class="mt-2"
           />
 
-          <v-textarea
-            v-model="form.description"
+
             label="説明"
             placeholder="このロールの役割を入力"
             variant="outlined"
@@ -744,6 +742,7 @@ interface Role {
   id: string
   name: string
   description: string | null
+  priority: number
   created_at: string
   memberCount: number
 }
@@ -753,6 +752,7 @@ interface RoleResponse {
     id: string
     name: string
     description: string | null
+    priority: number
     created_at: string
     member_count: number
   }>
@@ -778,6 +778,7 @@ interface AccountRole {
   id: string
   name: string
   description: string | null
+  priority: number
   created_at: string
   updated_at: string
   memberCount: number
@@ -788,6 +789,7 @@ interface AccountRoleResponse {
     id: string
     name: string
     description: string | null
+    priority: number
     created_at: string
     updated_at: string
     member_count: number

@@ -6,6 +6,14 @@ definePageMeta({
   middleware: ['admin'],
 })
 
+interface RolePriorityItem {
+  id: string
+  name: string
+  description: string | null
+  priority: number
+  kind: 'activity' | 'account'
+}
+
 interface FeatureConfig {
   enabled: boolean
   view: boolean
@@ -206,16 +214,41 @@ const isImportantSettingsAdmin = ref(false)
 const snackbar = useSnackbar()
 const receiptStorageFolders = ref<Array<{ id: string; path: string; name: string }>>([])
 const receiptStorageCategories = ref<Array<{ slug: string; name: string }>>([])
+const activityRoles = ref<RolePriorityItem[]>([])
+const accountRoles = ref<RolePriorityItem[]>([])
+const rolePriorityLoading = ref(false)
+const rolePrioritySaving = ref(false)
+const initialRoleSnapshot = ref('')
+const rolePriorityItems = computed(() => [
+  ...activityRoles.value,
+  ...accountRoles.value,
+].sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name, 'ja') || a.kind.localeCompare(b.kind)))
+const rolePriorityOptions = computed(() => Array.from(
+  { length: Math.max(20, rolePriorityItems.value.length) },
+  (_, index) => ({ title: `${index + 1}位`, value: index + 1 }),
+))
 
-const hasUnsavedChanges = computed(() => initialSnapshot.value !== JSON.stringify(settings))
+const hasUnsavedChanges = computed(() =>
+  initialSnapshot.value !== JSON.stringify(settings) ||
+  (initialRoleSnapshot.value !== '' && initialRoleSnapshot.value !== JSON.stringify({ activity: activityRoles.value, account: accountRoles.value })),
+)
 const availableUsers = computed(() => {
   const assigned = new Set(importantAdmins.value.map((user) => user.id))
   return users.value.filter((user) => !assigned.has(user.id))
 })
 
+
 function displayUser(user: UserOption) {
   const displayName = user.nickname || user.name
   return `${displayName}（${user.student_number}）`
+}
+
+function formatSettingLogKey(key: string) {
+  const accountRolePriorityPrefix = 'account_role_priority:'
+  if (key.startsWith(accountRolePriorityPrefix)) {
+    return `アカウントロール優先順位：${key.slice(accountRolePriorityPrefix.length)}`
+  }
+  return key
 }
 
 async function loadSettings() {
@@ -336,8 +369,59 @@ async function loadSettings() {
   }
 }
 
+
+async function loadRolePriorities() {
+  rolePriorityLoading.value = true
+  try {
+    const [activityResponse, accountResponse] = await Promise.all([
+      api.apiFetch<{ roles: Array<Omit<RolePriorityItem, 'kind'>> }>('/api/roles'),
+      api.apiFetch<{ account_roles: Array<Omit<RolePriorityItem, 'kind'>> }>('/api/account-roles'),
+    ])
+    activityRoles.value = activityResponse.roles.map(role => ({ ...role, kind: 'activity' }))
+    accountRoles.value = accountResponse.account_roles.map(role => ({ ...role, kind: 'account' }))
+    initialRoleSnapshot.value = JSON.stringify({ activity: activityRoles.value, account: accountRoles.value })
+  } catch (error) {
+    console.error(error)
+    snackbar.error('ロールの優先順位を取得できませんでした。')
+  } finally {
+    rolePriorityLoading.value = false
+  }
+}
+
+function setRolePriority(item: RolePriorityItem, rank: unknown) {
+  const nextRank = Number(rank)
+  if (!Number.isInteger(nextRank) || nextRank < 1 || rolePrioritySaving.value) return
+  item.priority = nextRank * 10
+}
+
+function moveRolePriority(index: number, direction: -1 | 1) {
+  const ordered = [...rolePriorityItems.value]
+  const targetIndex = index + direction
+  if (targetIndex < 0 || targetIndex >= ordered.length || rolePrioritySaving.value) return
+
+  const current = ordered[index]
+  const target = ordered[targetIndex]
+  if (!current || !target || current.priority === target.priority) return
+
+  const currentPriority = current.priority
+  current.priority = target.priority
+  target.priority = currentPriority
+}
+
 async function saveSettings() {
+  if (saving.value || !hasUnsavedChanges.value) return
   saving.value = true
+
+  const settingsChanged = initialSnapshot.value !== JSON.stringify(settings)
+  const roleSnapshot = initialRoleSnapshot.value
+    ? JSON.parse(initialRoleSnapshot.value) as { activity: RolePriorityItem[]; account: RolePriorityItem[] }
+    : { activity: [], account: [] }
+  const originalPriorities = new Map(
+    [...roleSnapshot.activity, ...roleSnapshot.account].map(item => [`${item.kind}:${item.id}`, item.priority]),
+  )
+  const changedRoles = rolePriorityItems.value.filter(
+    item => originalPriorities.get(`${item.kind}:${item.id}`) !== item.priority,
+  )
 
   const payload: Partial<SiteSettings> = {
     site_name: settings.site_name.trim(),
@@ -368,21 +452,36 @@ async function saveSettings() {
   }
 
   try {
-    await api.apiFetch('/api/admin/settings', {
-      method: 'PATCH',
-      body: { settings: payload },
-    })
-    try {
-      await refreshSiteStatus({ force: true })
-    } catch (statusError) {
-      console.warn('サイト表示設定の再取得に失敗しました。', statusError)
+    if (settingsChanged) {
+      await api.apiFetch('/api/admin/settings', {
+        method: 'PATCH',
+        body: { settings: payload },
+      })
+      initialSnapshot.value = JSON.stringify(settings)
+      try {
+        await refreshSiteStatus({ force: true })
+      } catch (statusError) {
+        console.warn('サイト表示設定の再取得に失敗しました。', statusError)
+      }
     }
-    initialSnapshot.value = JSON.stringify(settings)
+
+    if (changedRoles.length > 0) {
+      rolePrioritySaving.value = true
+      for (const item of changedRoles) {
+        await api.apiFetch(
+          item.kind === 'activity' ? `/api/roles/${item.id}` : `/api/account-roles/${item.id}`,
+          { method: 'PATCH', body: { priority: item.priority } },
+        )
+      }
+      initialRoleSnapshot.value = JSON.stringify({ activity: activityRoles.value, account: accountRoles.value })
+    }
+
     snackbar.success('サイト設定を保存しました。')
   } catch (error) {
     console.error(error)
-    snackbar.error('設定の保存に失敗しました。入力内容を確認してください。')
+    snackbar.error('設定の保存に失敗しました。未保存の変更は画面に保持されています。')
   } finally {
+    rolePrioritySaving.value = false
     saving.value = false
   }
 }
@@ -455,9 +554,19 @@ async function removeImportantAdmin(user: UserOption) {
   }
 }
 
+
 function resetSettings() {
-  if (!initialSnapshot.value) return
-  Object.assign(settings, JSON.parse(initialSnapshot.value) as SiteSettings)
+  if (initialSnapshot.value) {
+    Object.assign(settings, JSON.parse(initialSnapshot.value) as SiteSettings)
+  }
+  if (initialRoleSnapshot.value) {
+    const snapshot = JSON.parse(initialRoleSnapshot.value) as {
+      activity: RolePriorityItem[]
+      account: RolePriorityItem[]
+    }
+    activityRoles.value = snapshot.activity.map(item => ({ ...item }))
+    accountRoles.value = snapshot.account.map(item => ({ ...item }))
+  }
 }
 
 async function forceLogoutAllSessions() {
@@ -496,6 +605,7 @@ const handleBeforeUnload = (event: BeforeUnloadEvent) => {
 
 onMounted(() => {
   loadSettings()
+  loadRolePriorities()
   window.addEventListener('beforeunload', handleBeforeUnload)
 })
 
@@ -503,6 +613,13 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', handleBeforeUnload)
 })
 </script>
+
+<style scoped>
+.role-priority-select {
+  width: 104px;
+  min-width: 104px;
+}
+</style>
 
 <template>
   <v-container class="admin-settings-page py-8" max-width="1000">
@@ -596,6 +713,67 @@ onBeforeUnmount(() => {
               </svg>
             </template>
           </v-text-field>
+        </v-card-text>
+      </v-card>
+
+      <v-card rounded="xl" variant="outlined" class="mt-5">
+        <v-card-item>
+          <template #prepend><v-icon icon="mdi-sort-numeric-ascending" size="30" color="primary" /></template>
+          <v-card-title>ロールの優先順位</v-card-title>
+          <v-card-subtitle>活動ロールとアカウントロールをまとめて設定します。同じ順位に複数のロールを設定できます。</v-card-subtitle>
+        </v-card-item>
+        <v-divider />
+        <v-card-text class="pa-5">
+          <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-4">
+            <div class="text-body-2 text-medium-emphasis">
+              順位が小さいほど優先されます。同じ順位のロール間で権限が競合した場合は allow が優先されます。順位欄から直接指定するか、矢印で順位を入れ替えられます。
+            </div>
+            <v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="rolePriorityLoading" :disabled="rolePrioritySaving" @click="loadRolePriorities">
+              再読み込み
+            </v-btn>
+          </div>
+          <div v-if="rolePriorityLoading && rolePriorityItems.length === 0" class="d-flex justify-center py-8">
+            <v-progress-circular indeterminate color="primary" />
+          </div>
+          <div v-else-if="rolePriorityItems.length === 0" class="text-center text-medium-emphasis py-8">
+            ロールがありません。
+          </div>
+          <v-list v-else lines="two" rounded="lg" border>
+            <v-list-item
+              v-for="(item, index) in rolePriorityItems"
+              :key="`${item.kind}-${item.id}`"
+              :title="item.name"
+              :subtitle="item.description || (item.kind === 'activity' ? '活動ロール' : 'アカウントロール')"
+            >
+              <template #prepend>
+                <v-avatar color="primary" variant="tonal" size="38">
+                  <span class="font-weight-bold">{{ Math.round(item.priority / 10) }}</span>
+                </v-avatar>
+              </template>
+              <template #append>
+                <div class="d-flex align-center ga-1">
+                  <v-chip size="small" variant="tonal" class="mr-1">{{ item.kind === 'activity' ? '活動' : 'アカウント' }}</v-chip>
+                  <v-select
+                    :model-value="Math.round(item.priority / 10)"
+                    :items="rolePriorityOptions"
+                    label="順位"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    class="role-priority-select"
+                    :disabled="rolePrioritySaving || rolePriorityLoading"
+                    @update:model-value="setRolePriority(item, $event)"
+                  />
+                  <v-btn icon="mdi-chevron-up" size="small" variant="text" :disabled="index === 0 || rolePrioritySaving || rolePriorityItems[index - 1]?.priority === item.priority" :aria-label="`${item.name}を上へ`" @click="moveRolePriority(index, -1)" />
+                  <v-btn icon="mdi-chevron-down" size="small" variant="text" :disabled="index === rolePriorityItems.length - 1 || rolePrioritySaving || rolePriorityItems[index + 1]?.priority === item.priority" :aria-label="`${item.name}を下へ`" @click="moveRolePriority(index, 1)" />
+                </div>
+              </template>
+            </v-list-item>
+          </v-list>
+          <div v-if="rolePrioritySaving" class="d-flex align-center justify-center ga-2 mt-3 text-body-2 text-medium-emphasis">
+            <v-progress-circular indeterminate size="16" width="2" />
+            優先順位を保存しています…
+          </div>
         </v-card-text>
       </v-card>
 
@@ -1036,7 +1214,7 @@ onBeforeUnmount(() => {
             <tbody>
               <tr v-for="log in settingLogs" :key="log.id">
                 <td class="text-no-wrap">{{ new Date(log.changed_at + 'Z').toLocaleString('ja-JP') }}</td>
-                <td><code>{{ log.setting_key }}</code></td>
+                <td><code>{{ formatSettingLogKey(log.setting_key) }}</code></td>
                 <td>{{ log.changed_by_nickname || log.changed_by_name || '不明' }}</td>
                 <td>
                   <div class="setting-log-value">{{ log.new_value }}</div>

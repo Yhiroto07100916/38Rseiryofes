@@ -557,7 +557,12 @@ export async function handleSurveys(
 
     const responseId = id()
     const respondentId = survey.is_anonymous ? null : userId
-    const submittedAt = new Date().toISOString()
+    // Anonymous responses deliberately do not retain a precise submission
+    // timestamp or a response_id link to the participant record.
+    const responseSubmittedAt = survey.is_anonymous
+      ? "1970-01-01T00:00:00.000Z"
+      : new Date().toISOString()
+    const participationSubmittedAt = new Date().toISOString()
 
     try {
       await env.DB.batch([
@@ -566,13 +571,18 @@ export async function handleSurveys(
             (id, survey_id, respondent_id, text_answer, submitted_at)
           VALUES (?, ?, ?, ?, ?)
         `).bind(
-          responseId, surveyId, respondentId, textAnswer, submittedAt,
+          responseId, surveyId, respondentId, textAnswer, responseSubmittedAt,
         ),
         env.DB.prepare(`
           INSERT INTO survey_participation
             (survey_id, user_id, submitted_at, response_id)
           VALUES (?, ?, ?, ?)
-        `).bind(surveyId, userId, submittedAt, responseId),
+        `).bind(
+          surveyId,
+          userId,
+          participationSubmittedAt,
+          survey.is_anonymous ? null : responseId,
+        ),
         ...optionIds.map((optionId: string) =>
           env.DB.prepare(`
             INSERT INTO survey_response_options (response_id, option_id)
