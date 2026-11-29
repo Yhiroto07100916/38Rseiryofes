@@ -218,7 +218,7 @@ describe("hasPermission", () => {
     expect(await getUsersWithPermission(env, "tasks.view")).toContain(userId);
   });
 
-  it("lets a higher-priority activity role override a lower-priority account role", async () => {
+  it("lets a higher-priority activity role deny override a lower-priority account role allow", async () => {
     const userId = await createUser();
     const activityRoleId = await createRole();
     const accountRoleId = await createAccountRole();
@@ -232,8 +232,9 @@ describe("hasPermission", () => {
     await assignPermission("role_permissions", "role_id", activityRoleId, "tasks.view", "deny");
     await assignPermission("account_role_permissions", "account_role_id", accountRoleId, "tasks.view", "allow");
 
-    expect(await hasPermission(env, userId, "tasks.view")).toBe(true);
+    expect(await hasPermission(env, userId, "tasks.view")).toBe(false);
     expect(await getUserPermissions(env, userId)).not.toContain("tasks.view");
+    expect(await getUsersWithPermission(env, "tasks.view")).not.toContain(userId);
   });
 
   it("allows administrators even for an unregistered permission key", async () => {
