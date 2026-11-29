@@ -307,7 +307,7 @@ describe("getUserPermissions", () => {
     try {
       const permissions = await getUserPermissions(env, userId);
       expect(permissions).toContain("news.view");
-      expect(permissions).toContain("calendar.view");
+      expect(permissions).toContain("schedule.view");
       expect(permissions).not.toContain("tasks.view");
     } finally {
       if (previous) {
