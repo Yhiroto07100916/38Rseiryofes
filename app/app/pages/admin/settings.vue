@@ -222,6 +222,10 @@ const rolePriorityItems = computed(() => [
   ...activityRoles.value,
   ...accountRoles.value,
 ].sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name, 'ja') || a.kind.localeCompare(b.kind)))
+const rolePriorityOptions = computed(() => Array.from(
+  { length: Math.max(20, rolePriorityItems.value.length) },
+  (_, index) => ({ title: `${index + 1}位`, value: index + 1 }),
+))
 
 const hasUnsavedChanges = computed(() => initialSnapshot.value !== JSON.stringify(settings))
 const availableUsers = computed(() => {
@@ -370,21 +374,10 @@ async function loadRolePriorities() {
   }
 }
 
-async function moveRolePriority(index: number, direction: -1 | 1) {
-  const ordered = [...rolePriorityItems.value]
-  const targetIndex = index + direction
-  if (targetIndex < 0 || targetIndex >= ordered.length || rolePrioritySaving.value) return
-
-  const current = ordered[index]
-  ordered[index] = ordered[targetIndex]
-  ordered[targetIndex] = current
-  ordered.forEach((item, position) => {
-    item.priority = (position + 1) * 10
-  })
-
+async function saveRolePriorities(items: RolePriorityItem[]) {
   rolePrioritySaving.value = true
   try {
-    for (const item of ordered) {
+    for (const item of items) {
       await api.apiFetch(
         item.kind === 'activity' ? `/api/roles/${item.id}` : `/api/account-roles/${item.id}`,
         { method: 'PATCH', body: { priority: item.priority } },
@@ -399,6 +392,30 @@ async function moveRolePriority(index: number, direction: -1 | 1) {
   } finally {
     rolePrioritySaving.value = false
   }
+}
+
+async function setRolePriority(item: RolePriorityItem, rank: unknown) {
+  const nextRank = Number(rank)
+  if (!Number.isInteger(nextRank) || nextRank < 1 || rolePrioritySaving.value) return
+  if (item.priority === nextRank * 10) return
+
+  item.priority = nextRank * 10
+  await saveRolePriorities([item])
+}
+
+async function moveRolePriority(index: number, direction: -1 | 1) {
+  const ordered = [...rolePriorityItems.value]
+  const targetIndex = index + direction
+  if (targetIndex < 0 || targetIndex >= ordered.length || rolePrioritySaving.value) return
+
+  const current = ordered[index]
+  const target = ordered[targetIndex]
+  if (current.priority === target.priority) return
+
+  const currentPriority = current.priority
+  current.priority = target.priority
+  target.priority = currentPriority
+  await saveRolePriorities([current, target])
 }
 
 async function saveSettings() {
@@ -570,6 +587,13 @@ onBeforeUnmount(() => {
 })
 </script>
 
+<style scoped>
+.role-priority-select {
+  width: 104px;
+  min-width: 104px;
+}
+</style>
+
 <template>
   <v-container class="admin-settings-page py-8" max-width="1000">
     <div class="d-flex align-center mb-6">
@@ -669,13 +693,13 @@ onBeforeUnmount(() => {
         <v-card-item>
           <template #prepend><v-icon icon="mdi-sort-numeric-ascending" size="30" color="primary" /></template>
           <v-card-title>ロールの優先順位</v-card-title>
-          <v-card-subtitle>活動ロールとアカウントロールをまとめて並べ替えます。上にあるロールほど優先されます。</v-card-subtitle>
+          <v-card-subtitle>活動ロールとアカウントロールをまとめて設定します。同じ順位に複数のロールを設定できます。</v-card-subtitle>
         </v-card-item>
         <v-divider />
         <v-card-text class="pa-5">
           <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-4">
             <div class="text-body-2 text-medium-emphasis">
-              権限が競合した場合、上位ロールの設定を採用します。同じ順位の場合は allow が優先されます。
+              順位が小さいほど優先されます。同じ順位のロール間で権限が競合した場合は allow が優先されます。順位欄から直接指定するか、矢印で順位を入れ替えられます。
             </div>
             <v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="rolePriorityLoading" :disabled="rolePrioritySaving" @click="loadRolePriorities">
               再読み込み
@@ -696,14 +720,25 @@ onBeforeUnmount(() => {
             >
               <template #prepend>
                 <v-avatar color="primary" variant="tonal" size="38">
-                  <span class="font-weight-bold">{{ index + 1 }}</span>
+                  <span class="font-weight-bold">{{ Math.round(item.priority / 10) }}</span>
                 </v-avatar>
               </template>
               <template #append>
                 <div class="d-flex align-center ga-1">
                   <v-chip size="small" variant="tonal" class="mr-1">{{ item.kind === 'activity' ? '活動' : 'アカウント' }}</v-chip>
-                  <v-btn icon="mdi-chevron-up" size="small" variant="text" :disabled="index === 0 || rolePrioritySaving" :aria-label="`${item.name}を上へ`" @click="moveRolePriority(index, -1)" />
-                  <v-btn icon="mdi-chevron-down" size="small" variant="text" :disabled="index === rolePriorityItems.length - 1 || rolePrioritySaving" :aria-label="`${item.name}を下へ`" @click="moveRolePriority(index, 1)" />
+                  <v-select
+                    :model-value="Math.round(item.priority / 10)"
+                    :items="rolePriorityOptions"
+                    label="順位"
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    class="role-priority-select"
+                    :disabled="rolePrioritySaving || rolePriorityLoading"
+                    @update:model-value="setRolePriority(item, $event)"
+                  />
+                  <v-btn icon="mdi-chevron-up" size="small" variant="text" :disabled="index === 0 || rolePrioritySaving || rolePriorityItems[index - 1]?.priority === item.priority" :aria-label="`${item.name}を上へ`" @click="moveRolePriority(index, -1)" />
+                  <v-btn icon="mdi-chevron-down" size="small" variant="text" :disabled="index === rolePriorityItems.length - 1 || rolePrioritySaving || rolePriorityItems[index + 1]?.priority === item.priority" :aria-label="`${item.name}を下へ`" @click="moveRolePriority(index, 1)" />
                 </div>
               </template>
             </v-list-item>
