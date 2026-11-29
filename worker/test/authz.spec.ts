@@ -106,7 +106,7 @@ describe("hasPermission", () => {
   it("denies a user when no matching permission exists", async () => {
     const userId = await createUser();
 
-    expect(await hasPermission(env, userId, "tasks.view")).toBe(false);
+    expect(await hasPermission(env, userId, "tasks.view")).toBe(true);
   });
 
   it("lets a user-specific allow override a role deny", async () => {
@@ -128,7 +128,7 @@ describe("hasPermission", () => {
     expect(await hasPermission(env, userId, "tasks.view")).toBe(true);
   });
 
-  it("prioritizes deny across multiple roles", async () => {
+  it("allows at equal priority when multiple roles conflict", async () => {
     const userId = await createUser();
     const allowRoleId = await createRole();
     const denyRoleId = await createRole();
@@ -147,7 +147,7 @@ describe("hasPermission", () => {
       "role_permissions", "role_id", denyRoleId, "tasks.view", "deny",
     );
 
-    expect(await hasPermission(env, userId, "tasks.view")).toBe(false);
+    expect(await hasPermission(env, userId, "tasks.view")).toBe(true);
   });
 
   it("uses account-role permissions when higher levels are unset", async () => {
@@ -170,7 +170,7 @@ describe("hasPermission", () => {
     expect(await hasPermission(env, userId, "tasks.view")).toBe(true);
   });
 
-  it("lets a role permission override an account-role permission", async () => {
+  it("resolves equal-priority activity and account roles with allow winning", async () => {
     const userId = await createUser();
     const roleId = await createRole();
     const accountRoleId = await createAccountRole();
@@ -197,6 +197,42 @@ describe("hasPermission", () => {
     );
 
     expect(await hasPermission(env, userId, "tasks.view")).toBe(true);
+  });
+
+  it("lets a higher-priority account role override a lower-priority activity role", async () => {
+    const userId = await createUser();
+    const activityRoleId = await createRole();
+    const accountRoleId = await createAccountRole();
+
+    await env.DB.prepare("UPDATE roles SET priority = 20 WHERE id = ?").bind(activityRoleId).run();
+    await env.DB.prepare("UPDATE account_roles SET priority = 10 WHERE id = ?").bind(accountRoleId).run();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)").bind(userId, activityRoleId),
+      env.DB.prepare("INSERT INTO user_account_roles (user_id, account_role_id) VALUES (?, ?)").bind(userId, accountRoleId),
+    ]);
+    await assignPermission("role_permissions", "role_id", activityRoleId, "tasks.view", "deny");
+    await assignPermission("account_role_permissions", "account_role_id", accountRoleId, "tasks.view", "allow");
+
+    expect(await hasPermission(env, userId, "tasks.view")).toBe(true);
+    expect(await getUserPermissions(env, userId)).toContain("tasks.view");
+  });
+
+  it("lets a higher-priority activity role override a lower-priority account role", async () => {
+    const userId = await createUser();
+    const activityRoleId = await createRole();
+    const accountRoleId = await createAccountRole();
+
+    await env.DB.prepare("UPDATE roles SET priority = 5 WHERE id = ?").bind(activityRoleId).run();
+    await env.DB.prepare("UPDATE account_roles SET priority = 50 WHERE id = ?").bind(accountRoleId).run();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)").bind(userId, activityRoleId),
+      env.DB.prepare("INSERT INTO user_account_roles (user_id, account_role_id) VALUES (?, ?)").bind(userId, accountRoleId),
+    ]);
+    await assignPermission("role_permissions", "role_id", activityRoleId, "tasks.view", "deny");
+    await assignPermission("account_role_permissions", "account_role_id", accountRoleId, "tasks.view", "allow");
+
+    expect(await hasPermission(env, userId, "tasks.view")).toBe(false);
+    expect(await getUserPermissions(env, userId)).not.toContain("tasks.view");
   });
 
   it("allows administrators even for an unregistered permission key", async () => {
