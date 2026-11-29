@@ -98,9 +98,6 @@
                 <v-card-subtitle>
                   {{ accountRole.description || '説明なし' }}
                 </v-card-subtitle>
-                <v-card-text class="pt-1 pb-0">
-                  <v-chip size="small" variant="outlined">優先度 {{ accountRole.priority }}</v-chip>
-                </v-card-text>
               </v-card-item>
 
               <v-card-actions>
@@ -216,9 +213,6 @@
             <v-card-subtitle>
               {{ role.description || '説明なし' }}
             </v-card-subtitle>
-            <v-card-text class="pt-1 pb-0">
-              <v-chip size="small" variant="outlined">優先度 {{ role.priority }}</v-chip>
-            </v-card-text>
           </v-card-item>
 
           <v-card-actions>
