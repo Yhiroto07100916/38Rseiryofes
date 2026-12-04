@@ -1,0 +1,69 @@
+type ShareResult = 'shared' | 'copied' | 'cancelled' | 'failed'
+
+/**
+ * Share the current detail page. Uses the native share sheet when available,
+ * then falls back to copying a title + URL pair.
+ */
+export const usePageShare = () => {
+  const copyText = async (value: string) => {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value)
+      return
+    }
+
+    const textarea = document.createElement('textarea')
+    textarea.value = value
+    textarea.setAttribute('readonly', '')
+    textarea.style.position = 'fixed'
+    textarea.style.opacity = '0'
+    document.body.appendChild(textarea)
+    textarea.select()
+
+    const copied = document.execCommand('copy')
+    textarea.remove()
+
+    if (!copied) {
+      throw new Error('Clipboard copy was rejected')
+    }
+  }
+
+  const sharePage = async (title: string): Promise<ShareResult> => {
+    if (typeof window === 'undefined') {
+      return 'failed'
+    }
+
+    const url = window.location.href
+    const normalizedTitle = title.trim() || document.title || 'ページを共有'
+    const copyValue = `${normalizedTitle}\n${url}`
+
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: normalizedTitle,
+          text: normalizedTitle,
+          url,
+        })
+        return 'shared'
+      } catch (error) {
+        if (
+          error instanceof DOMException &&
+          error.name === 'AbortError'
+        ) {
+          return 'cancelled'
+        }
+        // Fall through to clipboard for browsers where native sharing fails.
+        console.warn('Native page sharing failed; falling back to copy:', error)
+      }
+    }
+
+    try {
+      await copyText(copyValue)
+      return 'copied'
+    } catch (error) {
+      console.error('Failed to copy page link:', error)
+      return 'failed'
+    }
+  }
+
+  return { sharePage }
+}
