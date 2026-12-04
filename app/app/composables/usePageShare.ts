@@ -36,7 +36,8 @@ export const usePageShare = () => {
     const normalizedTitle = title.trim() || document.title || 'ページを共有'
     const message = [normalizedTitle, details.trim(), '▼詳細はこちら', url]
       .filter(Boolean)
-      .join('\n\n')\n    const copyValue = message
+      .join('\n\n')
+    const copyValue = message
 
     if (typeof navigator.share === 'function') {
       try {
