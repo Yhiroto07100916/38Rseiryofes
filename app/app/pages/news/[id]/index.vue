@@ -19,6 +19,14 @@
       <v-spacer />
 
       <v-btn
+        icon="mdi-share-variant"
+        variant="text"
+        aria-label="共有"
+        :disabled="!news"
+        @click="shareNewsPage"
+      />
+
+      <v-btn
         icon="mdi-refresh"
         variant="text"
         :loading="loading"
@@ -391,6 +399,7 @@ import {
 } from '~/composables/useApi'
 import { useConfirmDialog } from '~/composables/useConfirmDialog'
 import { useSnackbar } from '~/composables/useSnackbar'
+import { usePageShare } from '~/composables/usePageShare'
 import { useAuthStore } from '~/stores/auth'
 
 definePageMeta({
@@ -403,6 +412,7 @@ const auth = useAuthStore()
 const { getNewsById, deleteNews, renotifyNews, markNewsAsRead, getNewsReadStats, getNewsUnreadUsers } = useApi()
 const { confirm } = useConfirmDialog()
 const snackbar = useSnackbar()
+const { sharePage } = usePageShare()
 
 const news = ref<NewsWithCalendarEvents | null>(null)
 const loading = ref(false)
@@ -417,6 +427,14 @@ const canViewReadStats = computed(() => auth.hasPermission('news.read_stats.view
 const canViewUnreadUsers = computed(() => auth.hasPermission('news.unread_users.view'))
 
 const newsId = computed(() => String(route.params.id))
+
+const shareNewsPage = async () => {
+  if (!news.value) return
+
+  const result = await sharePage(news.value.title)
+  if (result === 'copied') snackbar.success('共有リンクをコピーしました')
+  else if (result === 'failed') snackbar.error('共有リンクをコピーできませんでした')
+}
 
 const formatDateTime = (value: string) => {
   const date = new Date(value)
