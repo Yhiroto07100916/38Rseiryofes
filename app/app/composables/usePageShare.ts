@@ -27,14 +27,14 @@ export const usePageShare = () => {
     }
   }
 
-  const sharePage = async (title: string, details = ''): Promise<ShareResult> => {
+  const sharePage = async (title: string, details = '', prefix = ''): Promise<ShareResult> => {
     if (typeof window === 'undefined') {
       return 'failed'
     }
 
     const url = window.location.href
     const normalizedTitle = title.trim() || document.title || 'ページを共有'
-    const message = [normalizedTitle, details.trim(), '▼詳細はこちら', url]
+    const message = [prefix.trim(), normalizedTitle, details.trim(), '▼詳細はこちら', url]
       .filter(Boolean)
       .join('\n\n')
     const copyValue = message
