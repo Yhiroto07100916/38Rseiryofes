@@ -2,7 +2,7 @@ type ShareResult = 'shared' | 'copied' | 'cancelled' | 'failed'
 
 /**
  * Share the current detail page. Uses the native share sheet when available,
- * then falls back to copying a title + URL pair.
+ * then falls back to copying the complete message + URL.
  */
 export const usePageShare = () => {
   const copyText = async (value: string) => {
@@ -27,14 +27,14 @@ export const usePageShare = () => {
     }
   }
 
-  const sharePage = async (title: string): Promise<ShareResult> => {
+  const sharePage = async (title: string, details = ''): Promise<ShareResult> => {
     if (typeof window === 'undefined') {
       return 'failed'
     }
 
     const url = window.location.href
     const normalizedTitle = title.trim() || document.title || 'ページを共有'
-    const copyValue = `${normalizedTitle}\n${url}`
+    const message = [normalizedTitle, details.trim(), '▼詳細はこちら', url]\n      .filter(Boolean)\n      .join('\\n\\n')\n    const copyValue = message
 
     if (typeof navigator.share === 'function') {
       try {
