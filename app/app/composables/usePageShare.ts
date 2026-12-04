@@ -34,14 +34,15 @@ export const usePageShare = () => {
 
     const url = window.location.href
     const normalizedTitle = title.trim() || document.title || 'ページを共有'
-    const message = [normalizedTitle, details.trim(), '▼詳細はこちら', url]\n      .filter(Boolean)\n      .join('\\n\\n')\n    const copyValue = message
+    const message = [normalizedTitle, details.trim(), '▼詳細はこちら', url]
+      .filter(Boolean)
+      .join('\n\n')\n    const copyValue = message
 
     if (typeof navigator.share === 'function') {
       try {
         await navigator.share({
           title: normalizedTitle,
-          text: normalizedTitle,
-          url,
+          text: message,
         })
         return 'shared'
       } catch (error) {
