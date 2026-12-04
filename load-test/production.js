@@ -110,7 +110,7 @@ function get(url, session, name) {
       `server=${response.headers.Server || 'unknown'} ` +
       `cf-ray=${response.headers['Cf-Ray'] || 'unknown'} ` +
       `content-type=${response.headers['Content-Type'] || 'unknown'} ` +
-      `body=${String(response.body || '').slice(0, 300)}`
+      `body=${String(response.body || '').slice(0, 2000)}`
     );
   }
 

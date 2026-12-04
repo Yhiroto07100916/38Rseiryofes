@@ -17,6 +17,14 @@
       <v-spacer />
 
       <v-btn
+        icon="mdi-share"
+        variant="text"
+        aria-label="共有"
+        :disabled="!hasTask"
+        @click="shareTaskPage"
+      />
+
+      <v-btn
         icon="mdi-refresh"
         variant="text"
         :loading="loading"
@@ -581,6 +589,7 @@ import BackButton from '~/components/layout/BackButton.vue'
 import TaskLinksEditor from '~/components/tasks/TaskLinksEditor.vue'
 import { useConfirmDialog } from '~/composables/useConfirmDialog'
 import { useSnackbar } from '~/composables/useSnackbar'
+import { usePageShare } from '~/composables/usePageShare'
 import {
   type CalendarEvent,
   type Task,
@@ -599,6 +608,7 @@ const route = useRoute()
 const auth = useAuthStore()
 const { confirm } = useConfirmDialog()
 const snackbar = useSnackbar()
+const { sharePage } = usePageShare()
 
 const {
   getTask,
@@ -625,6 +635,14 @@ const createEmptyTask = (): Task => ({
 })
 const task = ref<Task>(createEmptyTask())
 const hasTask = ref(false)
+
+const shareTaskPage = async () => {
+  if (!hasTask.value) return
+
+  const result = await sharePage(task.value.title)
+  if (result === 'copied') snackbar.success('共有リンクをコピーしました。')
+  else if (result === 'failed') snackbar.error('共有リンクをコピーできませんでした。')
+}
 const comments = ref<TaskComment[]>([])
 
 const loading = ref(false)
