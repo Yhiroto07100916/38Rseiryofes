@@ -431,7 +431,23 @@ const newsId = computed(() => String(route.params.id))
 const shareNewsPage = async () => {
   if (!news.value) return
 
-  const result = await sharePage(news.value.title)
+  const detail = news.value.detail?.trim() ?? ''
+  const excerpt = detail.length > 240
+    ? `${detail.slice(0, 240).trimEnd()}…`
+    : detail
+  const lines = [
+    news.value.is_important === 1 ? '【重要なお知らせ】' : '【お知らせ】',
+    `投稿日：${formatDateTime(news.value.created_at)}`,
+    news.value.author ? `投稿者：${news.value.author}` : '',
+    excerpt ? `内容：\\n${excerpt}` : '',
+    news.value.calendar_events.length
+      ? `関連する予定：${news.value.calendar_events.map(event => event.title).join('、')}`
+      : '',
+    news.value.tasks.length
+      ? `関連するタスク：${news.value.tasks.map(task => task.title).join('、')}`
+      : '',
+  ].filter(Boolean)
+  const result = await sharePage(news.value.title, lines.join('\\n\\n'))
   if (result === 'copied') snackbar.success('共有リンクをコピーしました')
   else if (result === 'failed') snackbar.error('共有リンクをコピーできませんでした')
 }
