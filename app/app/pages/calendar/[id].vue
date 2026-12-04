@@ -9,6 +9,16 @@
           予定詳細
         </h1>
       </div>
+
+      <v-spacer />
+
+      <v-btn
+        icon="mdi-share-variant"
+        variant="text"
+        aria-label="共有"
+        :disabled="!event"
+        @click="shareEventPage"
+      />
     </div>
 
     <v-progress-linear
@@ -504,6 +514,7 @@ definePageMeta({
 import { useDisplay } from 'vuetify'
 import { useConfirmDialog } from '~/composables/useConfirmDialog'
 import { useSnackbar } from '~/composables/useSnackbar'
+import { usePageShare } from '~/composables/usePageShare'
 import type {
   CalendarAttendanceStatus,
   CalendarCategory,
@@ -518,6 +529,7 @@ const auth = useAuthStore()
 const { mobile } = useDisplay()
 const { confirm } = useConfirmDialog()
 const snackbar = useSnackbar()
+const { sharePage } = usePageShare()
 
 const {
   getCalendarEvent,
@@ -531,6 +543,14 @@ const {
 } = useApi()
 
 const event = ref<CalendarEvent | null>(null)
+
+async function shareEventPage() {
+  if (!event.value) return
+
+  const result = await sharePage(event.value.title)
+  if (result === 'copied') snackbar.success('共有リンクをコピーしました。')
+  else if (result === 'failed') snackbar.error('共有リンクをコピーできませんでした。')
+}
 const categories = ref<CalendarCategory[]>([])
 const loading = ref(true)
 const saving = ref(false)
