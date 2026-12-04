@@ -436,7 +436,6 @@ const shareNewsPage = async () => {
     ? `${detail.slice(0, 240).trimEnd()}…`
     : detail
   const lines = [
-    news.value.is_important === 1 ? '【重要なお知らせ】' : '【お知らせ】',
     `投稿日：${formatDateTime(news.value.created_at)}`,
     news.value.author ? `投稿者：${news.value.author}` : '',
     excerpt ? `内容：\n${excerpt}` : '',
@@ -447,7 +446,8 @@ const shareNewsPage = async () => {
       ? `関連するタスク：${news.value.tasks.map(task => task.title).join('、')}`
       : '',
   ].filter(Boolean)
-  const result = await sharePage(news.value.title, lines.join('\n\n'))
+  const label = news.value.is_important === 1 ? '【重要なお知らせ】' : '【お知らせ】'
+  const result = await sharePage(news.value.title, lines.join('\n\n'), label)
   if (result === 'copied') snackbar.success('共有リンクをコピーしました')
   else if (result === 'failed') snackbar.error('共有リンクをコピーできませんでした')
 }
