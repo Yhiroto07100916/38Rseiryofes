@@ -639,7 +639,17 @@ const hasTask = ref(false)
 const shareTaskPage = async () => {
   if (!hasTask.value) return
 
-  const result = await sharePage(task.value.title)
+  const description = task.value.description?.trim() ?? ''
+  const lines = [
+    `対象：${task.value.scope === 'class_representative' ? '代表タスク' : 'クラス全体'}`,
+    description
+      ? `内容：\n${description.slice(0, 240)}${description.length > 240 ? '…' : ''}`
+      : '',
+    task.value.due_at ? `期限：${formatDueDate(task.value.due_at)}` : '期限：未設定',
+    `状態：${statusLabel(task.value.status)}`,
+    `優先度：${priorityLabel(task.value.priority)}`,
+  ].filter(Boolean)
+  const result = await sharePage(task.value.title, lines.join('\n\n'))
   if (result === 'copied') snackbar.success('共有リンクをコピーしました。')
   else if (result === 'failed') snackbar.error('共有リンクをコピーできませんでした。')
 }
