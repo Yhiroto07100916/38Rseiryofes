@@ -551,10 +551,10 @@ async function shareEventPage() {
     `日時：${formatEventRange(event.value)}`,
     event.value.location ? `場所：${event.value.location}` : '',
     event.value.description?.trim()
-      ? `内容：\\n${event.value.description.trim().slice(0, 240)}${event.value.description.trim().length > 240 ? '…' : ''}`
+      ? `内容：\n${event.value.description.trim().slice(0, 240)}${event.value.description.trim().length > 240 ? '…' : ''}`
       : '',
   ].filter(Boolean)
-  const result = await sharePage(event.value.title, lines.join('\\n\\n'))
+  const result = await sharePage(event.value.title, lines.join('\n\n'))
   if (result === 'copied') snackbar.success('共有リンクをコピーしました。')
   else if (result === 'failed') snackbar.error('共有リンクをコピーできませんでした。')
 }
