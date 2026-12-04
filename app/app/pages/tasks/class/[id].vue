@@ -649,7 +649,7 @@ const shareTaskPage = async () => {
     `状態：${statusLabel(task.value.status)}`,
     `優先度：${priorityLabel(task.value.priority)}`,
   ].filter(Boolean)
-  const result = await sharePage(task.value.title, lines.join('\n\n'))
+  const result = await sharePage(task.value.title, lines.join('\n\n'), '【タスク】')
   if (result === 'copied') snackbar.success('共有リンクをコピーしました。')
   else if (result === 'failed') snackbar.error('共有リンクをコピーできませんでした。')
 }

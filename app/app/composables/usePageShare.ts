@@ -42,7 +42,9 @@ export const usePageShare = () => {
     if (typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: normalizedTitle,
+          // 一部の共有先は title を本文より先に表示するため、
+          // 重要ラベルを含めた先頭行を共有タイトルにも設定する。
+          title: [prefix.trim(), normalizedTitle].filter(Boolean).join(' '),
           text: message,
         })
         return 'shared'
