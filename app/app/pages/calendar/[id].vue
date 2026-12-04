@@ -13,7 +13,7 @@
       <v-spacer />
 
       <v-btn
-        icon="mdi-share-variant"
+        icon="mdi-share"
         variant="text"
         aria-label="共有"
         :disabled="!event"
