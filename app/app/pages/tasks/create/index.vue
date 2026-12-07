@@ -181,10 +181,19 @@
         </v-card-text>
         <v-card-actions class="px-5 pb-5">
           <v-spacer />
-          <v-btn variant="text" @click="dueDateConfirmDialog = false">
+          <v-btn
+            variant="text"
+            :disabled="submitting"
+            @click="dueDateConfirmDialog = false"
+          >
             戻って設定する
           </v-btn>
-          <v-btn color="primary" @click="confirmCreateTask">
+          <v-btn
+            color="primary"
+            :loading="submitting"
+            :disabled="submitting"
+            @click="confirmCreateTask"
+          >
             このまま登録する
           </v-btn>
         </v-card-actions>
@@ -410,6 +419,8 @@ const confirmCreateTask = async () => {
 }
 
 const submitTask = async () => {
+  if (submitting.value) return
+
   titleError.value = ''
 
   const title = form.value.title.trim()
