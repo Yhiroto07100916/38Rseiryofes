@@ -247,6 +247,26 @@
         </v-card-actions>
       </v-card>
     </v-dialog>
+
+    <v-dialog v-model="dueDateConfirmDialog" max-width="420">
+      <v-card rounded="xl">
+        <v-card-title class="text-h6 pa-5">
+          提出期限が未設定です
+        </v-card-title>
+        <v-card-text class="px-5">
+          提出期限が設定されていません。このまま登録しますか？
+        </v-card-text>
+        <v-card-actions class="px-5 pb-5">
+          <v-spacer />
+          <v-btn variant="text" @click="dueDateConfirmDialog = false">
+            戻って設定する
+          </v-btn>
+          <v-btn color="primary" @click="confirmCreate">
+            このまま登録する
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </v-container>
 </template>
 
@@ -273,6 +293,7 @@ const submissions = ref<Submission[]>([])
 const loading = ref(false)
 const creating = ref(false)
 const createDialog = ref(false)
+const dueDateConfirmDialog = ref(false)
 const keyword = ref('')
 const statusFilter = ref<SubmissionStatus | null>(null)
 
@@ -415,6 +436,22 @@ const openCreateDialog = async () => {
 }
 
 const create = async () => {
+  if (!form.title.trim() || !form.destination.trim()) return
+
+  if (!form.dueAt) {
+    dueDateConfirmDialog.value = true
+    return
+  }
+
+  await submitCreate()
+}
+
+const confirmCreate = async () => {
+  dueDateConfirmDialog.value = false
+  await submitCreate()
+}
+
+const submitCreate = async () => {
   creating.value = true
   try {
     const result = await api.createSubmission({
