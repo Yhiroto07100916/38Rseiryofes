@@ -258,10 +258,19 @@
         </v-card-text>
         <v-card-actions class="px-5 pb-5">
           <v-spacer />
-          <v-btn variant="text" @click="dueDateConfirmDialog = false">
+          <v-btn
+            variant="text"
+            :disabled="creating"
+            @click="dueDateConfirmDialog = false"
+          >
             戻って設定する
           </v-btn>
-          <v-btn color="primary" @click="confirmCreate">
+          <v-btn
+            color="primary"
+            :loading="creating"
+            :disabled="creating"
+            @click="confirmCreate"
+          >
             このまま登録する
           </v-btn>
         </v-card-actions>
@@ -452,6 +461,8 @@ const confirmCreate = async () => {
 }
 
 const submitCreate = async () => {
+  if (creating.value) return
+
   creating.value = true
   try {
     const result = await api.createSubmission({
