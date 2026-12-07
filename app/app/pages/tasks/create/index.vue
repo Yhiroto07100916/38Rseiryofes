@@ -170,6 +170,26 @@
         </div>
       </v-card-text>
     </v-card>
+
+    <v-dialog v-model="dueDateConfirmDialog" max-width="420">
+      <v-card rounded="xl">
+        <v-card-title class="text-h6 pa-5">
+          期限が未設定です
+        </v-card-title>
+        <v-card-text class="px-5">
+          タスクの期限が設定されていません。このまま登録しますか？
+        </v-card-text>
+        <v-card-actions class="px-5 pb-5">
+          <v-spacer />
+          <v-btn variant="text" @click="dueDateConfirmDialog = false">
+            戻って設定する
+          </v-btn>
+          <v-btn color="primary" @click="confirmCreateTask">
+            このまま登録する
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </v-container>
 </template>
 
@@ -232,6 +252,7 @@ const filesLoading = ref(false)
 const submitting = ref(false)
 
 const titleError = ref('')
+const dueDateConfirmDialog = ref(false)
 
 const scopeItems = [
   {
@@ -368,6 +389,27 @@ const loadLinkOptions = async () => {
 }
 
 const createTask = async () => {
+  titleError.value = ''
+
+  if (!form.value.title.trim()) {
+    titleError.value = 'タスク名を入力してください。'
+    return
+  }
+
+  if (!form.value.dueAt) {
+    dueDateConfirmDialog.value = true
+    return
+  }
+
+  await submitTask()
+}
+
+const confirmCreateTask = async () => {
+  dueDateConfirmDialog.value = false
+  await submitTask()
+}
+
+const submitTask = async () => {
   titleError.value = ''
 
   const title = form.value.title.trim()
