@@ -55,4 +55,4 @@ jobs:
         run: npm run build
         working-directory: app
         env:
-          NUXT_PUBLIC_API_BASE_URL: https://api.38r-seiryofes.com
+          NUXT_PUBLIC_API_BASE_URL: https://34r-api.38r-seiryofes.com
