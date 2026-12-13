@@ -5,7 +5,7 @@
 	"main": "src/index.ts",
 	"compatibility_date": "2026-09-16",
 	"vars": {
-		"API_BASE_URL": "https://34r-api.38r-seiryofes.com",
+		"API_BASE_URL": "https://api.38r-seiryofes.com",
 		"SCHOOL_GEOFENCE_RADIUS_METERS": "500",
 		"SCHOOL_LATITUDE": "35.67627",
 		"SCHOOL_LONGITUDE": "139.739724"
@@ -47,7 +47,7 @@
 	],
 	"routes": [
 		{
-			"pattern": "34r-api.38r-seiryofes.com",
+			"pattern": "api.38r-seiryofes.com",
 			"zone_name": "38r-seiryofes.com",
 			"custom_domain": true,
 			"enabled": true,
