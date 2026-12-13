@@ -52,7 +52,7 @@ export function getSessionId(request: Request): string | null {
 export function getSessionCookieDomain(request: Request): string | undefined {
   const hostname = new URL(request.url).hostname.toLowerCase()
 
-  if (hostname === "api.38r-seiryofes.com" || hostname === "34r-api.38r-seiryofes.com") {
+  if (hostname === "api.38r-seiryofes.com") {
     return PRODUCTION_COOKIE_DOMAIN
   }
 
