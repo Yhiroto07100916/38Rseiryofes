@@ -15,10 +15,10 @@ describe("CORS response headers", () => {
     )
 
     const request = new Request(
-      "https://api.38r-seiryofes.com/api/auth/login",
+      "https://34r-api.38r-seiryofes.com/api/auth/login",
       {
         headers: {
-          Origin: "https://38r-seiryofes.com",
+          Origin: "https://34r.38r-seiryofes.com",
         },
       },
     )
@@ -36,7 +36,7 @@ describe("CORS response headers", () => {
     expect(cookies[1]).toContain("Domain=.38r-seiryofes.com")
 
     expect(response.headers.get("Access-Control-Allow-Origin")).toBe(
-      "https://38r-seiryofes.com",
+      "https://34r.38r-seiryofes.com",
     )
     expect(response.headers.get("Access-Control-Allow-Credentials")).toBe("true")
   })
