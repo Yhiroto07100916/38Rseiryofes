@@ -41,7 +41,7 @@ describe("Malformed session cookie handling", () => {
 
 describe("Session cookie domain", () => {
   it("shares production API session cookies with the frontend subdomain", () => {
-    const request = new Request("https://api.38r-seiryofes.com/api/auth/login");
+    const request = new Request("https://34r-api.38r-seiryofes.com/api/auth/login");
     const domain = getSessionCookieDomain(request);
 
     expect(domain).toBe(".38r-seiryofes.com");
