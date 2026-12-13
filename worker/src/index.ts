@@ -286,7 +286,8 @@ function getCorsHeaders(request: Request): Headers {
     origin === "https://5d3f213d.38r-seiryofes.pages.dev" ||
     origin === "https://38r-seiryofes.pages.dev" ||
     origin === "https://production.38r-seiryofes.pages.dev" ||
-    origin === "https://38r-seiryofes.com"
+    origin === "https://38r-seiryofes.com" ||
+    origin === "https://34r.38r-seiryofes.com"
   ) {
     headers.set("Access-Control-Allow-Origin", origin)
     headers.set("Access-Control-Allow-Credentials", "true")
