@@ -89,8 +89,6 @@
                 class="mb-3"
               />
 
-              <TaskLinksEditor v-model="editForm.links" />
-
               <v-row>
                 <v-col
                   cols="12"
@@ -124,6 +122,11 @@
                 </v-col>
               </v-row>
             </template>
+
+            <TaskLinksEditor
+              v-if="canEdit || canAssign"
+              v-model="editForm.links"
+            />
 
             <template v-if="canEdit">
               <v-select
@@ -1033,6 +1036,9 @@ const saveEdit = async () => {
       body.calendar_event_id = editForm.value.calendarEventId
     }
     body.file_ids = editForm.value.fileIds
+  }
+
+  if (canEdit.value || canAssign.value) {
     body.links = editForm.value.links
       .filter((link) => link.title.trim() || link.url.trim())
       .map((link) => ({

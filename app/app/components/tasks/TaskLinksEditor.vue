@@ -1,5 +1,6 @@
 <script lang="ts">
-import { defineComponent, h, resolveComponent, type PropType } from "vue"
+import { defineComponent, h, type PropType } from "vue"
+import { VBtn, VTextField } from "vuetify/components"
 
 interface TaskLink {
   title: string
@@ -45,8 +46,7 @@ export default defineComponent({
     }
 
     return () => {
-      const VBtn = resolveComponent("v-btn")
-      const VTextField = resolveComponent("v-text-field")
+
 
       return h("div", { class: "mb-4" }, [
         h("div", { class: "d-flex align-center justify-space-between mb-2" }, [
