@@ -239,8 +239,10 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
   if (operation.status === "executed") {
     return Response.json({ operation: { id: operation.id, status: "executed" } })
   }
-  if (operation.status !== "pending" && operation.status !== "approved") {
-    return jsonError("Operation is not awaiting approval or execution", 409)
+  // An approved operation is already being executed by the request that claimed it.
+  // Reject retries so two requests cannot execute the same approved operation concurrently.
+  if (operation.status !== "pending") {
+    return jsonError("Operation is already approved or has been handled", 409)
   }
 
   const now = new Date().toISOString()
