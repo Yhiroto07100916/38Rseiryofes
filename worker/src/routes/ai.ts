@@ -177,7 +177,7 @@ function buildOperationalRecommendations(
   }
 
   const order: Record<AiRecommendationPriority, number> = { high: 0, medium: 1, low: 2 }
-  return recommendations.sort((a, b) => order[a.priority] - order[b.priority]).slice(0, 5)
+  return recommendations.sort((a, b) => order[a.priority] - order[b.priority]).slice(0, 8)
 }
 
 function createId(): string {
