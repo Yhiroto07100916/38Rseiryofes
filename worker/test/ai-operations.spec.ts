@@ -175,7 +175,7 @@ describe("AI approval-gated operations", () => {
     );
     expect(approved.status).toBe(200);
     expect(await env.DB.prepare("SELECT due_at FROM tasks WHERE id = ?")
-      .bind(fixture.taskId).first<{ due_at: string | null }>()).toMatchObject({ due_at: "2027-01-15" });
+      .bind(fixture.taskId).first<{ due_at: string | null }>()).toMatchObject({ due_at: "2027-01-15T14:59:00.000Z" });
   });
 
   it("changes direct assignees only after approval and preserves role assignments", async () => {
