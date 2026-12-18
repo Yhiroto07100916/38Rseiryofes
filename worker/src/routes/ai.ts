@@ -54,6 +54,102 @@ interface AiSource {
   count: number
 }
 
+type AiRecommendationPriority = "high" | "medium" | "low"
+
+interface AiRecommendation {
+  id: string
+  priority: AiRecommendationPriority
+  title: string
+  reason: string
+  evidence: string
+  action: string
+  source_types: AiSource["type"][]
+}
+
+function buildOperationalRecommendations(
+  signals: Array<{ key: string; count: number }>,
+): AiRecommendation[] {
+  const recommendations: AiRecommendation[] = []
+
+  for (const signal of signals) {
+    switch (signal.key) {
+      case "overdue_tasks":
+        recommendations.push({
+          id: signal.key, priority: "high",
+          title: "期限を過ぎたタスクを確認する",
+          reason: "未完了のまま期限を過ぎているタスクがあるため、現在の状況を先に確認する価値があります。",
+          evidence: `期限超過の未完了タスク：${signal.count}件`,
+          action: "タスク一覧で対象を確認し、担当者・進捗・必要なら新しい期限を整理する。",
+          source_types: ["tasks"],
+        })
+        break
+      case "overdue_submissions":
+        recommendations.push({
+          id: signal.key, priority: "high",
+          title: "期限超過の提出物を確認する",
+          reason: "提出期限を過ぎた未完了の提出物があるため、提出状況と次の対応を確認する必要があります。",
+          evidence: `期限超過の未完了提出物：${signal.count}件`,
+          action: "提出物管理で対象・提出先・担当ロールを確認し、提出または提出先への連絡が必要か判断する。",
+          source_types: ["submissions"],
+        })
+        break
+      case "tasks_due_soon":
+        recommendations.push({
+          id: signal.key, priority: "medium",
+          title: "近日締切のタスクを先に整理する",
+          reason: "7日以内に期限を迎える未完了タスクがあるため、着手状況と担当を確認すると進行の遅れを防ぎやすくなります。",
+          evidence: `7日以内が期限の未完了タスク：${signal.count}件`,
+          action: "対象タスクの進捗と担当を確認し、必要な作業を小さく分けて予定に置く。",
+          source_types: ["tasks"],
+        })
+        break
+      case "submissions_due_soon":
+        recommendations.push({
+          id: signal.key, priority: "medium",
+          title: "近日締切の提出物を確認する",
+          reason: "7日以内に期限を迎える未完了の提出物があるため、必要書類と提出準備の状況を確認するとよさそうです。",
+          evidence: `7日以内が期限の未完了提出物：${signal.count}件`,
+          action: "提出物管理で提出先・担当ロール・準備状況を確認する。",
+          source_types: ["submissions"],
+        })
+        break
+      case "unassigned_tasks":
+        recommendations.push({
+          id: signal.key, priority: "medium",
+          title: "担当未設定のタスクに担当を割り当てる",
+          reason: "担当者と担当ロールのどちらも設定されていない未完了タスクがあり、対応の抜けにつながる可能性があります。",
+          evidence: `担当未設定の未完了タスク：${signal.count}件`,
+          action: "タスク一覧で内容を確認し、担当者または担当ロールを決める。",
+          source_types: ["tasks"],
+        })
+        break
+      case "tasks_without_deadline":
+        recommendations.push({
+          id: signal.key, priority: "low",
+          title: "期限未設定のタスクを見直す",
+          reason: "期限が設定されていない未完了タスクがあり、優先順位を判断しにくい可能性があります。",
+          evidence: `期限未設定の未完了タスク：${signal.count}件`,
+          action: "期限が必要なタスクを確認し、必要なものだけ期限を設定する。",
+          source_types: ["tasks"],
+        })
+        break
+      case "upcoming_events":
+        recommendations.push({
+          id: signal.key, priority: "low",
+          title: "直近の予定とタスクを照合する",
+          reason: "今後7日間に開始する予定があるため、準備タスクや参加確認に漏れがないか確認するとよさそうです。",
+          evidence: `今後7日間に開始する予定：${signal.count}件`,
+          action: "カレンダーを確認し、関連する準備タスクと参加状況を照合する。",
+          source_types: ["calendar", "tasks"],
+        })
+        break
+    }
+  }
+
+  const order: Record<AiRecommendationPriority, number> = { high: 0, medium: 1, low: 2 }
+  return recommendations.sort((a, b) => order[a.priority] - order[b.priority]).slice(0, 5)
+}
+
 function createId(): string {
   return crypto.randomUUID()
 }
@@ -546,7 +642,8 @@ export async function getAuthorizedContext(
     }
   }
 
-  return { context, sources }
+  const recommendations = buildOperationalRecommendations(crossDomainSignals)
+  return { context, sources, recommendations }
 }
 
 async function runModel(
@@ -705,6 +802,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
         created_at: completedAt,
       },
       sources: authorized.sources,
+      recommendations: authorized.recommendations,
       usage: {
         model: MODEL,
         daily_limit: DAILY_USER_REQUEST_LIMIT,
