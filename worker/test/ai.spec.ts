@@ -45,15 +45,26 @@ async function createContextFixture() {
     env.DB.prepare(
       "INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)",
     ).bind(actorId, fixture.roleId),
-    ...fixture.taskIds.map((taskId, index) =>
-      env.DB.prepare(
-        "INSERT INTO tasks (id, title, scope, created_by) VALUES (?, ?, 'class', ?)",
+    ...fixture.taskIds.map((taskId, index) => {
+      const status = index === 1 ? "done" : "todo";
+      const priority = index === 4 ? "high" : "medium";
+      const dueAt = index === 2
+        ? new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+        : index === 3
+          ? new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString()
+          : null;
+      return env.DB.prepare(
+        "INSERT INTO tasks (id, title, scope, status, priority, due_at, created_by) " +
+        "VALUES (?, ?, 'class', ?, ?, ?, ?)",
       ).bind(
         taskId,
         index === 0 ? "AIコンテキスト確認タスク" : `AIテスト対象外タスク-${index}`,
+        status,
+        priority,
+        dueAt,
         actorId,
-      ),
-    ),
+      );
+    }),
     env.DB.prepare(
       "INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?), (?, ?)",
     ).bind(fixture.taskId, actorId, fixture.taskId, otherUserId),
@@ -198,10 +209,12 @@ describe("AI authorized context", () => {
     expect(task?.assigned_to_current_user_role).toBe(true);
 
     const taskAnalysis = context.tasks.operational_analysis;
-    expect(taskAnalysis.deadline_risks.open_count).toBe(41);
-    expect(taskAnalysis.deadline_risks.overdue_open_count).toBe(0);
-    expect(taskAnalysis.deadline_risks.no_deadline_open_count).toBe(41);
-    expect(taskAnalysis.unassigned_open_task_count).toBe(40);
+    expect(taskAnalysis.deadline_risks.open_count).toBe(40);
+    expect(taskAnalysis.deadline_risks.overdue_open_count).toBe(1);
+    expect(taskAnalysis.deadline_risks.due_next_7_days_open_count).toBe(1);
+    expect(taskAnalysis.deadline_risks.no_deadline_open_count).toBe(38);
+    expect(taskAnalysis.deadline_risks.high_priority_open_count).toBe(1);
+    expect(taskAnalysis.unassigned_open_task_count).toBe(39);
     expect(taskAnalysis.assignment_distribution).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
