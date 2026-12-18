@@ -11,6 +11,7 @@ beforeAll(async () => {
 const fixtures: Array<{
   userId: string;
   assigneeUserId: string;
+  roleId: string;
   sessionId: string;
   taskId: string;
   conversationId: string;
@@ -21,6 +22,7 @@ async function createFixture() {
   const fixture = {
     userId: crypto.randomUUID(),
     assigneeUserId: crypto.randomUUID(),
+    roleId: crypto.randomUUID(),
     sessionId: crypto.randomUUID(),
     taskId: crypto.randomUUID(),
     conversationId: crypto.randomUUID(),
@@ -35,6 +37,10 @@ async function createFixture() {
   await env.DB.prepare(
     "INSERT INTO users (id, student_number, name) VALUES (?, ?, ?)",
   ).bind(fixture.assigneeUserId, `assignee-${fixture.assigneeUserId}`, "変更先担当者").run();
+
+  await env.DB.prepare(
+    "INSERT INTO roles (id, name) VALUES (?, ?)",
+  ).bind(fixture.roleId, `operation-role-${fixture.roleId}`).run();
 
   await env.DB.prepare(
     "INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, datetime('now', '+1 day'))",
@@ -68,6 +74,7 @@ afterEach(async () => {
   for (const fixture of fixtures.splice(0)) {
     await env.DB.prepare("DELETE FROM ai_operations WHERE user_id = ?").bind(fixture.userId).run();
     await env.DB.prepare("DELETE FROM tasks WHERE id = ?").bind(fixture.taskId).run();
+    await env.DB.prepare("DELETE FROM roles WHERE id = ?").bind(fixture.roleId).run();
     await env.DB.prepare("DELETE FROM ai_conversations WHERE id = ?").bind(fixture.conversationId).run();
     await env.DB.prepare("DELETE FROM user_permissions WHERE user_id = ?").bind(fixture.userId).run();
     await env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(fixture.sessionId).run();
