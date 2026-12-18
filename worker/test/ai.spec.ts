@@ -234,6 +234,16 @@ describe("AI authorized context", () => {
 
     const event = context.calendar.events.find(item => item.id === fixture.eventId);
     expect(event?.current_user_attendance).toBe("attending");
+    expect(context.calendar.operational_analysis.upcoming_7_days_count).toBe(1);
     expect(context.calendar.operational_analysis.upcoming_30_days_count).toBe(1);
+  });
+
+  it("does not expose task or calendar analysis without the matching view permissions", async () => {
+    const fixture = await createContextFixture();
+    const result = await getAuthorizedContext(env, fixture.userIds[1]);
+
+    expect(result.context).not.toHaveProperty("tasks");
+    expect(result.context).not.toHaveProperty("calendar");
+    expect(result.sources).toEqual([]);
   });
 });
