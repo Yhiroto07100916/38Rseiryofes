@@ -388,6 +388,17 @@ describe("AI authorized context", () => {
     expect(event?.current_user_attendance).toBe("attending");
     expect(context.calendar.operational_analysis.upcoming_7_days_count).toBe(1);
     expect(context.calendar.operational_analysis.upcoming_30_days_count).toBe(1);
+    expect(context.calendar.operational_analysis.task_relationships.event_count).toBe(1);
+    expect(context.calendar.operational_analysis.task_relationships.truncated).toBe(false);
+    expect(context.calendar.operational_analysis.task_relationships.events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          event_id: fixture.eventId,
+          linked_task_count: 1,
+          open_linked_task_count: 1,
+        }),
+      ]),
+    );
     expect(context.calendar.operational_analysis.task_relationships).toEqual(
       expect.objectContaining({
         event_count: 1,
