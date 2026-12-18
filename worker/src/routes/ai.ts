@@ -67,7 +67,7 @@ interface AiRecommendation {
 }
 
 function buildOperationalRecommendations(
-  signals: Array<{ key: string; count: number }>,
+  signals: Array<{ key: string; count: number; description: string }>,
 ): AiRecommendation[] {
   const recommendations: AiRecommendation[] = []
 
@@ -680,7 +680,7 @@ export async function getAuthorizedContext(
     const overBudgetItems = budgetItems.results.filter(item => Number(item.remaining_amount) < 0)
     const remainingBudget = budgetAmount - purchaseAmount
 
-    if (remainingBudget < 0) {
+    if (budgetAmount > 0 && remainingBudget < 0) {
       crossDomainSignals.push({
         key: "budget_overrun", domain: "accounting", severity: "attention", count: 1,
         description: `登録予算 ${budgetAmount.toLocaleString("ja-JP")}円に対し購入記録 ${purchaseAmount.toLocaleString("ja-JP")}円（差額 ${Math.abs(remainingBudget).toLocaleString("ja-JP")}円）`,
