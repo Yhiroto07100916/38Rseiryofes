@@ -634,6 +634,29 @@ export async function getAuthorizedContext(
     }
     const currentUserRoleIds = new Set(currentUserRoles.results.map(role => role.id))
 
+    for (const role of roleProgressSummary.results) {
+      const roleOverdue = Number(role.overdue_open_task_count)
+      const roleDueSoon = Number(role.due_next_7_days_open_task_count)
+      if (roleOverdue > 0) {
+        crossDomainSignals.push({
+          key: "role_overdue_tasks",
+          domain: "tasks",
+          severity: "attention",
+          count: roleOverdue,
+          description: `ロール「${role.name}」に割り当てられた期限超過の未完了タスク`,
+        })
+      }
+      if (roleDueSoon > 0) {
+        crossDomainSignals.push({
+          key: "role_tasks_due_soon",
+          domain: "tasks",
+          severity: "notice",
+          count: roleDueSoon,
+          description: `ロール「${role.name}」に割り当てられた7日以内期限の未完了タスク`,
+        })
+      }
+    }
+
     const taskMetrics = {
       overdue: Number(deadlineSummary?.overdue_open_count ?? 0),
       dueNext7Days: Number(deadlineSummary?.due_next_7_days_open_count ?? 0),
@@ -1183,7 +1206,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "データにない事実を推測で補わず、不明な点は不明と伝えてください。",
       "準備状況を分析するときは、事実・懸念点・提案を分けてください。operational_analysisの数値はWorkerが全件を集計した値です。itemsは最大40件、assignment_distributionは最大10人の抜粋なので、一覧の件数から全体数を推測しないでください。",
       "期限超過・7日以内期限・期限未設定・高優先度・未割当の件数は、Workerが計算した値をそのまま使ってください。担当タスク件数は作業量や負荷そのものを示すとは限らないため、担当者の能力・負担を断定せず、件数上の偏りの可能性として表現してください。",
-      "tasks.operational_analysis.role_progress は活動ロールに割り当てられたタスクの進捗集計です。活動ロールが班と明示的に確認できない限り班と呼ばず、ロール別の傾向として説明してください。複数ロールに割り当てられたタスクは各ロールに重複計上されるため、ロール別件数を合算して全体件数にしてはいけません。完了率の分母はそのロールに割り当てられた全タスク数です。ロール別の件数だけで班や担当者の能力・負担を断定しないでください。",
+      "tasks.operational_analysis.role_progress は活動ロールに割り当てられたタスクの進捗集計です。活動ロールが班と明示的に確認できない限り班と呼ばず、ロール別の傾向として説明してください。複数ロールに割り当てられたタスクは各ロールに重複計上されるため、ロール別件数を合算して全体件数にしてはいけません。完了率の分母はそのロールに割り当てられた全タスク数です。ロール別の件数だけで班や担当者の能力・負担を断定しないでください。role_overdue_tasks と role_tasks_due_soon は同じタスクが複数ロールに属すると重複して通知される場合があります。",
       "カレンダーの件数は予定の開始日時が今から7日・30日以内のものです。予定の重複や参加可能性を、この件数だけから断定しないでください。tasks.view と schedule.view の両方がある場合、calendar.operational_analysis.task_relationships に予定ごとの関連タスク数が含まれます。予定に関連タスクがないことだけで準備漏れと断定せず、必要性を確認する提案にとどめてください。",
       "提出物の未完了はcompleted・cancelled以外の状態です。提出物一覧は最大20件、議事録一覧は最大10件の抜粋なので、抜粋だけから全体件数を推測しないでください。",
       "cross_domain_analysis.signals は複数領域の集計から抽出した確認候補です。異なる領域の件数を単純合算せず、同じ案件の重複や因果関係を推測しないでください。各シグナルの根拠となる領域の情報を照合し、確認できる事実・可能性・提案を分けてください。権限がない領域は情報が存在しないのではなく、参照できない可能性があります。",
