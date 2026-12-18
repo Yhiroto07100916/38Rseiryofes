@@ -489,17 +489,19 @@ export async function handleAiOperations(
     ).bind(userId).all<Pick<OperationRow, "id" | "user_id" | "operation_type" | "resource_id" | "source_message_id" | "payload_json" | "expected_state_json" | "status" | "created_at" | "expires_at" | "approved_at" | "executed_at" | "failure_reason">>()
     const visibleOperations = []
     for (const item of result.results) {
+      const important = await isImportantOperation(env, item as OperationRow)
       if (item.user_id !== userId) {
         const requiredPermission = item.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
-        if (!(await isImportantOperation(env, item as OperationRow)) ||
+        if (!important ||
             !(await hasPermission(env, userId, requiredPermission)) ||
             !(await canAccessTask(env, userId, item.resource_id))) continue
       }
-      visibleOperations.push(item)
+      visibleOperations.push({ ...item, can_approve: item.user_id === userId ? !important : important })
     }
     return Response.json({ operations: visibleOperations.map(item => ({
       id: item.id,
       is_mine: item.user_id === userId,
+      can_approve: item.can_approve,
       type: item.operation_type,
       task_id: item.resource_id,
       source_message_id: item.source_message_id,
