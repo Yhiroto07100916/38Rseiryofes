@@ -331,17 +331,19 @@ const statusOptions = [
 const filteredSubmissions = computed(() => {
   const query = keyword.value.trim().toLowerCase()
 
-  return submissions.value.filter((submission) => {
-    const matchesKeyword =
-      !query ||
-      submission.title.toLowerCase().includes(query) ||
-      submission.destination.toLowerCase().includes(query)
+  return submissions.value
+    .filter((submission) => {
+      const matchesKeyword =
+        !query ||
+        submission.title.toLowerCase().includes(query) ||
+        submission.destination.toLowerCase().includes(query)
 
-    const matchesStatus =
-      !statusFilter.value || submission.status === statusFilter.value
+      const matchesStatus =
+        !statusFilter.value || submission.status === statusFilter.value
 
-    return matchesKeyword && matchesStatus
-  })
+      return matchesKeyword && matchesStatus
+    })
+    .sort((a, b) => Number(a.status === 'completed') - Number(b.status === 'completed'))
 })
 
 const summaryStats = computed(() => {
