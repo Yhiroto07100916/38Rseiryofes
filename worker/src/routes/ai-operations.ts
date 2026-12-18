@@ -42,7 +42,27 @@ function jsonError(error: string, status: number): Response {
 }
 
 async function isImportantOperation(env: Env, operation: OperationRow): Promise<boolean> {
-  const category = operation.operation_type.startsWith("task.") ? "tasks" : null
+  const categoryPrefixes: Array<[string, string]> = [
+    ["task.", "tasks"],
+    ["calendar.", "calendar"],
+    ["script.", "scripts"],
+    ["minutes.", "minutes"],
+    ["ai.analysis.", "ai_analysis"],
+    ["news.", "news"],
+    ["accounting.", "accounting"],
+    ["equipment.", "equipment"],
+    ["attendance.", "attendance"],
+    ["survey.", "surveys"],
+    ["file.", "files"],
+    ["submission.", "submissions"],
+    ["decision.", "decisions"],
+    ["tool_rental.", "tool_rental"],
+    ["wishlist.", "wishlist"],
+    ["milk_collection.", "milk_collection"],
+    ["member.", "members"],
+    ["account_admin.", "account_admin"],
+  ]
+  const category = categoryPrefixes.find(([prefix]) => operation.operation_type.startsWith(prefix))?.[1]
   if (!category) return true
   const row = await env.DB.prepare(
     "SELECT value FROM site_settings WHERE key = 'ai_approval_settings'",
