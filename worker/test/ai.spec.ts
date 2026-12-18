@@ -95,6 +95,9 @@ async function createContextFixture() {
       "INSERT INTO calendar_event_attendance (event_id, user_id, status) VALUES (?, ?, 'attending')",
     ).bind(fixture.eventId, actorId),
     env.DB.prepare(
+      "INSERT INTO task_calendar_events (task_id, event_id) VALUES (?, ?)",
+    ).bind(fixture.taskId, fixture.eventId),
+    env.DB.prepare(
       "INSERT INTO minutes (id, title, meeting_at, agenda, discussion, decisions, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
     ).bind(
       fixture.minuteId,
@@ -153,6 +156,7 @@ afterEach(async () => {
       env.DB.prepare("DELETE FROM budget_items WHERE id = ?").bind(fixture.budgetItemId),
       env.DB.prepare("DELETE FROM budget_sources WHERE budget_id = ?").bind(fixture.budgetId),
       env.DB.prepare("DELETE FROM budgets WHERE id = ?").bind(fixture.budgetId),
+      env.DB.prepare("DELETE FROM task_calendar_events WHERE task_id = ?").bind(fixture.taskId),
       env.DB.prepare("DELETE FROM task_assignees WHERE task_id = ?").bind(fixture.taskId),
       env.DB.prepare("DELETE FROM task_roles WHERE task_id = ?").bind(fixture.taskId),
       env.DB.prepare(
@@ -243,6 +247,19 @@ describe("AI authorized context", () => {
         operational_analysis: {
           upcoming_7_days_count: number;
           upcoming_30_days_count: number;
+          task_relationships: {
+            event_count: number;
+            events_with_tasks_count: number;
+            events_without_tasks_count: number;
+            linked_task_count: number;
+            events: Array<{
+              event_id: string;
+              linked_task_count: number;
+              open_linked_task_count: number;
+              completed_linked_task_count: number;
+            }>;
+            truncated: boolean;
+          };
         };
         events: Array<{
           id: string;
@@ -344,6 +361,22 @@ describe("AI authorized context", () => {
     expect(event?.current_user_attendance).toBe("attending");
     expect(context.calendar.operational_analysis.upcoming_7_days_count).toBe(1);
     expect(context.calendar.operational_analysis.upcoming_30_days_count).toBe(1);
+    expect(context.calendar.operational_analysis.task_relationships).toEqual(
+      expect.objectContaining({
+        event_count: 1,
+        events_with_tasks_count: 1,
+        events_without_tasks_count: 0,
+        linked_task_count: 1,
+        events: [
+          expect.objectContaining({
+            event_id: fixture.eventId,
+            linked_task_count: 1,
+            open_linked_task_count: 1,
+            completed_linked_task_count: 0,
+          }),
+        ],
+      }),
+    );
 
     expect(context.minutes.items).toEqual([
       expect.objectContaining({
