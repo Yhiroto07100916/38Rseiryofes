@@ -1,43 +1,164 @@
-import { SELF } from "cloudflare:test"
-import { describe, expect, it } from "vitest"
+declare const __D1_MIGRATIONS__: string;
+
+import { applyD1Migrations, env, SELF } from "cloudflare:test";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { getAuthorizedContext } from "../src/routes/ai";
+
+beforeAll(async () => {
+  const migrations = JSON.parse(__D1_MIGRATIONS__);
+  await applyD1Migrations(env.DB, migrations);
+});
+
+const fixtures: Array<{
+  userIds: string[];
+  roleId: string;
+  taskId: string;
+  eventId: string;
+}> = [];
+
+async function createContextFixture() {
+  const fixture = {
+    userIds: [crypto.randomUUID(), crypto.randomUUID()],
+    roleId: crypto.randomUUID(),
+    taskId: crypto.randomUUID(),
+    eventId: crypto.randomUUID(),
+  };
+  fixtures.push(fixture);
+
+  const [actorId, otherUserId] = fixture.userIds;
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO users (id, student_number, name, nickname) VALUES (?, ?, ?, ?)",
+    ).bind(actorId, `ai-test-${actorId}`, "AIテスト利用者", "テスト"),
+    env.DB.prepare(
+      "INSERT INTO users (id, student_number, name, nickname) VALUES (?, ?, ?, ?)",
+    ).bind(otherUserId, `ai-test-${otherUserId}`, "別の担当者", null),
+    env.DB.prepare(
+      "INSERT INTO roles (id, name, description) VALUES (?, ?, ?)",
+    ).bind(fixture.roleId, `AIテストロール-${fixture.roleId}`, "AIコンテキストテスト"),
+    env.DB.prepare(
+      "INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)",
+    ).bind(actorId, fixture.roleId),
+    env.DB.prepare(
+      "INSERT INTO tasks (id, title, scope, created_by) VALUES (?, ?, 'class', ?)",
+    ).bind(fixture.taskId, "AIコンテキスト確認タスク", actorId),
+    env.DB.prepare(
+      "INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?), (?, ?)",
+    ).bind(fixture.taskId, actorId, fixture.taskId, otherUserId),
+    env.DB.prepare(
+      "INSERT INTO task_roles (task_id, role_id) VALUES (?, ?)",
+    ).bind(fixture.taskId, fixture.roleId),
+    env.DB.prepare(
+      "INSERT INTO calendar_events (id, title, starts_at, created_by) VALUES (?, ?, ?, ?)",
+    ).bind(
+      fixture.eventId,
+      "AIコンテキスト確認予定",
+      new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+      actorId,
+    ),
+    env.DB.prepare(
+      "INSERT INTO calendar_event_attendance (event_id, user_id, status) VALUES (?, ?, 'attending')",
+    ).bind(fixture.eventId, actorId),
+  ]);
+
+  for (const permission of ["tasks.view", "schedule.view"]) {
+    await env.DB.prepare(
+      "INSERT INTO user_permissions (user_id, permission_id, effect) " +
+      "SELECT ?, id, 'allow' FROM permissions WHERE key = ?",
+    ).bind(actorId, permission).run();
+  }
+
+  return fixture;
+}
+
+afterEach(async () => {
+  for (const fixture of fixtures.splice(0)) {
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM calendar_event_attendance WHERE event_id = ?").bind(fixture.eventId),
+      env.DB.prepare("DELETE FROM calendar_events WHERE id = ?").bind(fixture.eventId),
+      env.DB.prepare("DELETE FROM task_assignees WHERE task_id = ?").bind(fixture.taskId),
+      env.DB.prepare("DELETE FROM task_roles WHERE task_id = ?").bind(fixture.taskId),
+      env.DB.prepare("DELETE FROM tasks WHERE id = ?").bind(fixture.taskId),
+      env.DB.prepare("DELETE FROM user_roles WHERE role_id = ?").bind(fixture.roleId),
+      env.DB.prepare("DELETE FROM roles WHERE id = ?").bind(fixture.roleId),
+      env.DB.prepare("DELETE FROM user_permissions WHERE user_id = ?").bind(fixture.userIds[0]),
+      env.DB.prepare("DELETE FROM users WHERE id = ?").bind(fixture.userIds[0]),
+      env.DB.prepare("DELETE FROM users WHERE id = ?").bind(fixture.userIds[1]),
+    ]);
+  }
+});
 
 describe("AI assistant API authentication", () => {
   it("requires authentication to start a conversation", async () => {
     const response = await SELF.fetch("http://example.com/api/ai/chat", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        message: "今の準備状況を教えて",
-      }),
-    })
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "今の準備状況を教えて" }),
+    });
 
-    expect(response.status).toBe(401)
-    expect(await response.json()).toEqual({
-      error: "Unauthorized",
-    })
-  })
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "Unauthorized" });
+  });
 
   it("requires authentication to list conversations", async () => {
-    const response = await SELF.fetch(
-      "http://example.com/api/ai/conversations",
-    )
+    const response = await SELF.fetch("http://example.com/api/ai/conversations");
 
-    expect(response.status).toBe(401)
-    expect(await response.json()).toEqual({
-      error: "Unauthorized",
-    })
-  })
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "Unauthorized" });
+  });
 
   it("requires authentication to read a conversation", async () => {
     const response = await SELF.fetch(
       "http://example.com/api/ai/conversations/not-a-real-id",
-    )
+    );
 
-    expect(response.status).toBe(401)
-    expect(await response.json()).toEqual({
-      error: "Unauthorized",
-    })
-  })
-})
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "Unauthorized" });
+  });
+});
+
+describe("AI authorized context", () => {
+  it("includes the current user's direct and role-based tasks and event attendance", async () => {
+    const fixture = await createContextFixture();
+    const result = await getAuthorizedContext(env, fixture.userIds[0]);
+    const context = result.context as {
+      current_user: { id: string; roles: Array<{ id: string }> };
+      tasks: {
+        items: Array<{
+          id: string;
+          assignees: Array<{ id: string }>;
+          assigned_roles: Array<{ id: string }>;
+          assigned_to_current_user: boolean;
+          assigned_to_current_user_role: boolean;
+        }>;
+      };
+      calendar: {
+        events: Array<{
+          id: string;
+          current_user_attendance: string | null;
+        }>;
+      };
+    };
+
+    expect(context.current_user.id).toBe(fixture.userIds[0]);
+    expect(context.current_user.roles).toEqual([
+      expect.objectContaining({ id: fixture.roleId }),
+    ]);
+
+    const task = context.tasks.items.find(item => item.id === fixture.taskId);
+    expect(task?.assignees).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: fixture.userIds[0] }),
+        expect.objectContaining({ id: fixture.userIds[1] }),
+      ]),
+    );
+    expect(task?.assigned_roles).toEqual([
+      expect.objectContaining({ id: fixture.roleId }),
+    ]);
+    expect(task?.assigned_to_current_user).toBe(true);
+    expect(task?.assigned_to_current_user_role).toBe(true);
+
+    const event = context.calendar.events.find(item => item.id === fixture.eventId);
+    expect(event?.current_user_attendance).toBe("attending");
+  });
+});
