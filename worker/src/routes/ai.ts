@@ -123,6 +123,21 @@ async function getAuthorizedContext(
     timezone: "Asia/Tokyo",
   }
 
+  const currentUser = await env.DB.prepare(
+    "SELECT id, name, nickname FROM users WHERE id = ?",
+  ).bind(userId).first<{
+    id: string
+    name: string
+    nickname: string | null
+  }>()
+  if (currentUser) {
+    context.current_user = {
+      id: currentUser.id,
+      name: currentUser.name,
+      nickname: currentUser.nickname,
+    }
+  }
+
   const [canViewTasks, canViewCalendar, canViewNews] = await Promise.all([
     hasPermission(env, userId, "tasks.view"),
     hasPermission(env, userId, "schedule.view"),
@@ -135,24 +150,57 @@ async function getAuthorizedContext(
         "SELECT status, COUNT(*) AS count FROM tasks GROUP BY status ORDER BY status",
       ).all<{ status: string; count: number }>(),
       env.DB.prepare(
-        "SELECT id, title, description, status, priority, due_at, updated_at " +
+        "SELECT id, title, description, scope, status, priority, due_at, updated_at " +
         "FROM tasks ORDER BY CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, due_at ASC, updated_at DESC LIMIT 40",
       ).all<{
         id: string
         title: string
         description: string | null
+        scope: string
         status: string
         priority: string
         due_at: string | null
         updated_at: string
       }>(),
     ])
+
+    const taskIds = tasks.results.map(task => task.id)
+    const assignees = taskIds.length
+      ? await env.DB.prepare(
+          "SELECT ta.task_id, u.id, u.name, u.nickname " +
+          "FROM task_assignees ta INNER JOIN users u ON u.id = ta.user_id " +
+          "WHERE ta.task_id IN (${taskIds.map(() => "?").join(", ")}) " +
+          "ORDER BY ta.task_id, u.name",
+        ).bind(...taskIds).all<{
+          task_id: string
+          id: string
+          name: string
+          nickname: string | null
+        }>()
+      : { results: [] as Array<{ task_id: string; id: string; name: string; nickname: string | null }> }
+
+    const assigneesByTask = new Map<string, Array<{ id: string; name: string; nickname: string | null }>>()
+    for (const assignee of assignees.results) {
+      const list = assigneesByTask.get(assignee.task_id) ?? []
+      list.push({
+        id: assignee.id,
+        name: assignee.name,
+        nickname: assignee.nickname,
+      })
+      assigneesByTask.set(assignee.task_id, list)
+    }
+
     context.tasks = {
       status_counts: summary.results,
-      items: tasks.results.map(task => ({
-        ...task,
-        description: task.description?.slice(0, 240) ?? null,
-      })),
+      items: tasks.results.map(task => {
+        const assignedUsers = assigneesByTask.get(task.id) ?? []
+        return {
+          ...task,
+          description: task.description?.slice(0, 240) ?? null,
+          assignees: assignedUsers,
+          assigned_to_current_user: assignedUsers.some(user => user.id === userId),
+        }
+      }),
       truncated: tasks.results.length === 40,
     }
     sources.push({
@@ -165,10 +213,13 @@ async function getAuthorizedContext(
 
   if (canViewCalendar) {
     const events = await env.DB.prepare(
-      "SELECT id, title, description, starts_at, ends_at, is_all_day, location " +
-      "FROM calendar_events WHERE starts_at < ? AND (ends_at IS NULL OR ends_at >= ?) " +
-      "ORDER BY starts_at ASC LIMIT 30",
-    ).bind(futureIso, nowIso).all<{
+      "SELECT e.id, e.title, e.description, e.starts_at, e.ends_at, e.is_all_day, e.location, " +
+      "a.status AS current_user_attendance " +
+      "FROM calendar_events e " +
+      "LEFT JOIN calendar_event_attendance a ON a.event_id = e.id AND a.user_id = ? " +
+      "WHERE e.starts_at < ? AND (e.ends_at IS NULL OR e.ends_at >= ?) " +
+      "ORDER BY e.starts_at ASC LIMIT 30",
+    ).bind(userId, futureIso, nowIso).all<{
       id: string
       title: string
       description: string | null
@@ -176,6 +227,7 @@ async function getAuthorizedContext(
       ends_at: string | null
       is_all_day: number
       location: string | null
+      current_user_attendance: "attending" | "not_attending" | "undecided" | null
     }>()
     context.calendar = {
       range: { from: nowIso, to: futureIso },
