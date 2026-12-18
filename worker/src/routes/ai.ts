@@ -196,6 +196,18 @@ function createId(): string {
   return crypto.randomUUID()
 }
 
+export function getExplicitTaskStatusTarget(message: string): TaskStatus | null {
+  const suffix = String.raw`\\s*(?:にして|に変更(?:して)?|へ変更(?:して)?|に更新(?:して)?|に設定(?:して)?|して(?:ください|ほしい|くれ))`
+  const patterns: Array<[TaskStatus, RegExp]> = [
+    ["todo", new RegExp(String.raw`(?:未着手|未対応|todo)${suffix}`, "i")],
+    ["in_progress", new RegExp(String.raw`(?:進行中|作業中|着手|開始|in_progress)${suffix}`, "i")],
+    ["review", new RegExp(String.raw`(?:確認待ち|レビュー待ち|review)${suffix}`, "i")],
+    ["done", new RegExp(String.raw`(?:完了|終了|done)${suffix}`, "i")],
+  ]
+  const matches = patterns.filter(([, pattern]) => pattern.test(message))
+  return matches.length === 1 ? matches[0][0] : null
+}
+
 export function extractOperationProposal(
   answer: string,
   allowedTasks: Array<{ id: string; title: string; status: string }>,
@@ -955,6 +967,10 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       throw new Error("AI_EMPTY_RESPONSE")
     }
     const extracted = extractOperationProposal(rawAnswer, allowedProposalTasks)
+    const explicitTargetStatus = getExplicitTaskStatusTarget(message)
+    const operationProposal = explicitTargetStatus === extracted.proposal?.target_status
+      ? extracted.proposal
+      : null
     const answer = extracted.answer || "操作提案を確認してください。"
 
     const assistantMessageId = createId()
@@ -985,7 +1001,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
         role: "assistant",
         content: answer,
         created_at: completedAt,
-        operation_proposal: extracted.proposal,
+        operation_proposal: operationProposal,
       },
       sources: authorized.sources,
       recommendations: authorized.recommendations,
