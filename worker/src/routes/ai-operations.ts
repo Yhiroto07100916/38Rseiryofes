@@ -162,17 +162,22 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
 
   if (update.meta.changes !== 1) {
     const reason = "Task changed after proposal; review the latest task state and create a new proposal"
-    await env.DB.prepare(
+    const failed = await env.DB.prepare(
       "UPDATE ai_operations SET status = 'failed', failure_reason = ? WHERE id = ? AND status = 'approved'",
     ).bind(reason, operation.id).run()
-    await addEvent(env, operation.id, userId, "failed", { reason })
+    if (failed.meta.changes === 1) {
+      await addEvent(env, operation.id, userId, "failed", { reason })
+    }
     return jsonError(reason, 409)
   }
 
   const result = { task_id: operation.resource_id, from_status: expected.status, to_status: payload.status }
-  await env.DB.prepare(
+  const finalized = await env.DB.prepare(
     "UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved'",
   ).bind(now, JSON.stringify(result), operation.id).run()
+  if (finalized.meta.changes !== 1) {
+    return jsonError("Operation state changed during execution; refresh the operation history", 409)
+  }
   await addEvent(env, operation.id, userId, "executed", result)
 
   return Response.json({ operation: { id: operation.id, status: "executed", result } })
@@ -210,8 +215,8 @@ export async function handleAiOperations(
     })) })
   }
 
-  if (pathParts.length === 3 && pathParts[0] === "operations" && pathParts[2] === "approve" && request.method === "POST") {
-    const operationId = pathParts[1]
+  if (pathParts.length === 2 && pathParts[1] === "approve" && request.method === "POST") {
+    const operationId = pathParts[0]
     const operation = await env.DB.prepare(
       "SELECT * FROM ai_operations WHERE id = ? AND user_id = ?",
     ).bind(operationId, userId).first<OperationRow>()
@@ -219,8 +224,8 @@ export async function handleAiOperations(
     return approveOperation(env, userId, operation)
   }
 
-  if (pathParts.length === 3 && pathParts[0] === "operations" && pathParts[2] === "reject" && request.method === "POST") {
-    const operationId = pathParts[1]
+  if (pathParts.length === 2 && pathParts[1] === "reject" && request.method === "POST") {
+    const operationId = pathParts[0]
     const operation = await env.DB.prepare(
       "SELECT id, status FROM ai_operations WHERE id = ? AND user_id = ?",
     ).bind(operationId, userId).first<{ id: string; status: OperationStatus }>()
@@ -235,10 +240,10 @@ export async function handleAiOperations(
     return Response.json({ operation: { id: operationId, status: "rejected" } })
   }
 
-  if (pathParts.length === 3 && pathParts[0] === "operations" && pathParts[2] === "events" && request.method === "GET") {
+  if (pathParts.length === 2 && pathParts[1] === "events" && request.method === "GET") {
     const operation = await env.DB.prepare(
       "SELECT id FROM ai_operations WHERE id = ? AND user_id = ?",
-    ).bind(pathParts[1], userId).first<{ id: string }>()
+    ).bind(pathParts[0], userId).first<{ id: string }>()
     if (!operation) return jsonError("Operation not found", 404)
     const events = await env.DB.prepare(
       "SELECT id, actor_id, event_type, details_json, created_at FROM ai_operation_events WHERE operation_id = ? ORDER BY created_at ASC",
@@ -252,10 +257,10 @@ export async function handleAiOperations(
     })) })
   }
 
-  if (pathParts.length === 2 && pathParts[0] === "operations" && request.method === "GET") {
+  if (pathParts.length === 1 && request.method === "GET") {
     const operation = await env.DB.prepare(
       "SELECT id, operation_type, resource_id, status FROM ai_operations WHERE id = ? AND user_id = ?",
-    ).bind(pathParts[1], userId).first<{ id: string; operation_type: string; resource_id: string; status: string }>()
+    ).bind(pathParts[0], userId).first<{ id: string; operation_type: string; resource_id: string; status: string }>()
     if (!operation) return jsonError("Operation not found", 404)
     return Response.json({ operation })
   }
