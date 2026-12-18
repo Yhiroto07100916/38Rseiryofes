@@ -209,7 +209,11 @@ async function releaseDailyUsage(env: Env, userId: string, date: string): Promis
 export async function getAuthorizedContext(
   env: Env,
   userId: string,
-): Promise<{ context: Record<string, unknown>; sources: AiSource[] }> {
+): Promise<{
+  context: Record<string, unknown>
+  sources: AiSource[]
+  recommendations: AiRecommendation[]
+}> {
   const now = new Date()
   const nowIso = now.toISOString()
   const sevenDaysIso = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString()
