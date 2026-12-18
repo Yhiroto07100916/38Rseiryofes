@@ -209,6 +209,10 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       task_title: task.title,
       payload,
       expected_state: expected,
+      ...(operationType === "task.status.update" ? {
+        from_status: expected.status,
+        to_status: payload.status,
+      } : {}),
       status: "pending",
       expires_at: expiresAt,
     },
