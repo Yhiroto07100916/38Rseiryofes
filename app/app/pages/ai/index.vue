@@ -85,7 +85,7 @@
                 何から確認しよう？
               </div>
               <p class="text-body-2 text-medium-emphasis mt-2">
-                タスク・予定・お知らせ・議事録・提出物のうち、閲覧権限がある情報をもとに回答します。
+                タスク・予定・お知らせ・議事録・提出物・会計のうち、閲覧権限がある情報をもとに回答します。
               </p>
               <div class="d-flex flex-wrap justify-center ga-2 mt-4">
                 <v-chip
@@ -160,7 +160,7 @@
                 v-for="source in sources"
                 :key="source.type"
                 :to="source.href"
-                :prepend-icon="source.type === 'tasks' ? 'mdi-format-list-checks' : source.type === 'calendar' ? 'mdi-calendar-month' : source.type === 'minutes' ? 'mdi-notebook-outline' : source.type === 'submissions' ? 'mdi-file-document-check-outline' : 'mdi-bullhorn'"
+                :prepend-icon="source.type === 'tasks' ? 'mdi-format-list-checks' : source.type === 'calendar' ? 'mdi-calendar-month' : source.type === 'minutes' ? 'mdi-notebook-outline' : source.type === 'submissions' ? 'mdi-file-document-check-outline' : source.type === 'accounting' ? 'mdi-cash-multiple' : 'mdi-bullhorn'"
                 variant="outlined"
                 size="small"
               >
@@ -303,7 +303,7 @@ interface AiConversation {
 }
 
 interface AiSource {
-  type: 'tasks' | 'calendar' | 'news' | 'minutes' | 'submissions'
+  type: 'tasks' | 'calendar' | 'news' | 'minutes' | 'submissions' | 'accounting'
   label: string
   href: string
   count: number
@@ -342,6 +342,7 @@ const suggestedPrompts = [
   '議事録から決定事項と未対応事項を整理して',
   '提出物の期限・進捗を確認して',
   'タスク・予定・提出物を横断して、今優先すべきことを整理して',
+  '会計の収支・予算超過・未精算の立替を確認して',
 ]
 
 async function loadConversations() {
