@@ -218,7 +218,7 @@ const isclassrepresentative = computed(() =>
 )
 
 const items: NavigationItem[] = [
-{ title: "AI運営パートナー", icon: "mdi-robot-outline", to: "/ai", loginRequired: true },
+{ title: "AI運営パートナー", icon: "mdi-robot-outline", to: "/ai", loginRequired: true, feature: "ai_assistant" },
 { icon: "mdi-bullhorn", title: "NEWS", to: "/news", feature: "news" },
 { icon: "mdi-clipboard-check-outline", title: "提出物管理", to: "/submissions", permission: "submissions.view", feature: "submissions" },
 { icon: "mdi-cart-outline", title: "ほしい物リスト", to: "/wishlist", feature: "wishlist" },
