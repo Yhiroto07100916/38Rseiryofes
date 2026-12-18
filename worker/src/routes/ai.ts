@@ -123,6 +123,13 @@ export async function getAuthorizedContext(
     generated_at: nowIso,
     timezone: "Asia/Tokyo",
   }
+  const crossDomainSignals: Array<{
+    key: string
+    domain: "tasks" | "calendar" | "submissions"
+    severity: "attention" | "notice"
+    count: number
+    description: string
+  }> = []
 
   const currentUser = await env.DB.prepare(
     "SELECT id, name, nickname FROM users WHERE id = ?",
@@ -265,6 +272,49 @@ export async function getAuthorizedContext(
     }
     const currentUserRoleIds = new Set(currentUserRoles.results.map(role => role.id))
 
+    const taskMetrics = {
+      overdue: Number(deadlineSummary?.overdue_open_count ?? 0),
+      dueNext7Days: Number(deadlineSummary?.due_next_7_days_open_count ?? 0),
+      noDeadline: Number(deadlineSummary?.no_deadline_open_count ?? 0),
+      unassigned: Number(unassignedSummary?.count ?? 0),
+    }
+    if (taskMetrics.overdue > 0) {
+      crossDomainSignals.push({
+        key: "overdue_tasks",
+        domain: "tasks",
+        severity: "attention",
+        count: taskMetrics.overdue,
+        description: "期限を過ぎた未完了タスク",
+      })
+    }
+    if (taskMetrics.dueNext7Days > 0) {
+      crossDomainSignals.push({
+        key: "tasks_due_soon",
+        domain: "tasks",
+        severity: "notice",
+        count: taskMetrics.dueNext7Days,
+        description: "7日以内が期限の未完了タスク",
+      })
+    }
+    if (taskMetrics.unassigned > 0) {
+      crossDomainSignals.push({
+        key: "unassigned_tasks",
+        domain: "tasks",
+        severity: "notice",
+        count: taskMetrics.unassigned,
+        description: "担当者・担当ロールが設定されていない未完了タスク",
+      })
+    }
+    if (taskMetrics.noDeadline > 0) {
+      crossDomainSignals.push({
+        key: "tasks_without_deadline",
+        domain: "tasks",
+        severity: "notice",
+        count: taskMetrics.noDeadline,
+        description: "期限が設定されていない未完了タスク",
+      })
+    }
+
     context.tasks = {
       status_counts: summary.results,
       operational_analysis: {
@@ -335,6 +385,16 @@ export async function getAuthorizedContext(
       next_7_days_count: number
       next_30_days_count: number
     }>()
+    const upcomingEvents = Number(calendarLoad?.next_7_days_count ?? 0)
+    if (upcomingEvents > 0) {
+      crossDomainSignals.push({
+        key: "upcoming_events",
+        domain: "calendar",
+        severity: "notice",
+        count: upcomingEvents,
+        description: "今後7日間に開始する予定",
+      })
+    }
     context.calendar = {
       range: { from: nowIso, to: futureIso },
       operational_analysis: {
@@ -417,6 +477,26 @@ export async function getAuthorizedContext(
         assigned_role_name: string | null
       }>(),
     ])
+    const submissionOverdue = Number(overdue?.overdue_open_count ?? 0)
+    const submissionsDueSoon = Number(overdue?.due_next_7_days_open_count ?? 0)
+    if (submissionOverdue > 0) {
+      crossDomainSignals.push({
+        key: "overdue_submissions",
+        domain: "submissions",
+        severity: "attention",
+        count: submissionOverdue,
+        description: "期限を過ぎた未完了の提出物",
+      })
+    }
+    if (submissionsDueSoon > 0) {
+      crossDomainSignals.push({
+        key: "submissions_due_soon",
+        domain: "submissions",
+        severity: "notice",
+        count: submissionsDueSoon,
+        description: "7日以内が期限の未完了提出物",
+      })
+    }
     context.submissions = {
       status_counts: summary.results.map(item => ({
         status: item.status,
@@ -456,6 +536,14 @@ export async function getAuthorizedContext(
       href: "/news",
       count: news.results.length,
     })
+  }
+
+  if (crossDomainSignals.length > 0) {
+    context.cross_domain_analysis = {
+      generated_at: nowIso,
+      signals: crossDomainSignals,
+      interpretation_note: "各シグナルは権限のある領域の集計値から抽出した確認候補です。件数だけで原因・深刻度・担当者の負荷を断定せず、関連する領域の情報を照合して説明してください。",
+    }
   }
 
   return { context, sources }
@@ -569,6 +657,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "期限超過・7日以内期限・期限未設定・高優先度・未割当の件数は、Workerが計算した値をそのまま使ってください。担当タスク件数は作業量や負荷そのものを示すとは限らないため、担当者の能力・負担を断定せず、件数上の偏りの可能性として表現してください。",
       "カレンダーの件数は予定の開始日時が今から7日・30日以内のものです。予定の重複や参加可能性を、この件数だけから断定しないでください。",
       "提出物の未完了はcompleted・cancelled以外の状態です。提出物一覧は最大20件、議事録一覧は最大10件の抜粋なので、抜粋だけから全体件数を推測しないでください。",
+      "cross_domain_analysis.signals は複数領域の集計から抽出した確認候補です。異なる領域の件数を単純合算せず、同じ案件の重複や因果関係を推測しないでください。各シグナルの根拠となる領域の情報を照合し、確認できる事実・可能性・提案を分けてください。権限がない領域は情報が存在しないのではなく、参照できない可能性があります。",
       "あなたは読み取り専用です。タスク・予定・お知らせ・会計などのデータを作成、変更、削除したと主張してはいけません。",
       "参照可能なデータがない場合は、その旨を伝えてください。",
       "現在の情報:",

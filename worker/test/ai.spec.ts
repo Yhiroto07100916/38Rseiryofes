@@ -224,6 +224,15 @@ describe("AI authorized context", () => {
         };
         items: Array<{ id: string; assigned_role_name: string | null }>;
       };
+      cross_domain_analysis: {
+        signals: Array<{
+          key: string;
+          domain: string;
+          severity: string;
+          count: number;
+          description: string;
+        }>;
+      };
     };
 
     expect(context.current_user.id).toBe(fixture.userIds[0]);
@@ -296,6 +305,41 @@ describe("AI authorized context", () => {
         assigned_role_name: expect.stringContaining("AIテストロール-"),
       }),
     ]);
+
+    expect(context.cross_domain_analysis.signals).toEqual([
+      expect.objectContaining({
+        key: "overdue_tasks",
+        domain: "tasks",
+        severity: "attention",
+        count: 1,
+      }),
+      expect.objectContaining({
+        key: "tasks_due_soon",
+        domain: "tasks",
+        count: 1,
+      }),
+      expect.objectContaining({
+        key: "unassigned_tasks",
+        domain: "tasks",
+        count: 39,
+      }),
+      expect.objectContaining({
+        key: "tasks_without_deadline",
+        domain: "tasks",
+        count: 38,
+      }),
+      expect.objectContaining({
+        key: "upcoming_events",
+        domain: "calendar",
+        count: 1,
+      }),
+      expect.objectContaining({
+        key: "overdue_submissions",
+        domain: "submissions",
+        severity: "attention",
+        count: 1,
+      }),
+    ]);
   });
 
   it("does not expose task or calendar analysis without the matching view permissions", async () => {
@@ -306,6 +350,7 @@ describe("AI authorized context", () => {
     expect(result.context).not.toHaveProperty("calendar");
     expect(result.context).not.toHaveProperty("minutes");
     expect(result.context).not.toHaveProperty("submissions");
+    expect(result.context).not.toHaveProperty("cross_domain_analysis");
     expect(result.sources).toEqual([]);
   });
 });

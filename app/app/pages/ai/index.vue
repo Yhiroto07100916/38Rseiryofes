@@ -289,6 +289,7 @@ const suggestedPrompts = [
   '今後30日間の予定を整理して',
   '議事録から決定事項と未対応事項を整理して',
   '提出物の期限・進捗を確認して',
+  'タスク・予定・提出物を横断して、今優先すべきことを整理して',
 ]
 
 async function loadConversations() {
