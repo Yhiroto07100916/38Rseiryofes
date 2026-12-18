@@ -118,6 +118,17 @@
               <div v-if="operation.status === 'pending'" class="text-caption text-medium-emphasis mt-1">
                 有効期限：{{ formatOperationExpiry(operation.expires_at) }}
               </div>
+              <v-btn
+                class="mt-2"
+                size="small"
+                variant="text"
+                color="primary"
+                :prepend-icon="expandedOperationId === operation.id ? 'mdi-chevron-up' : 'mdi-history'"
+                :loading="operationEventsLoading[operation.id]"
+                @click="toggleOperationEvents(operation)"
+              >
+                {{ expandedOperationId === operation.id ? '履歴を閉じる' : '操作履歴を見る' }}
+              </v-btn>
             </div>
             <div v-if="operation.status === 'pending'" class="d-flex ga-2">
               <v-btn size="small" color="primary" variant="flat" :disabled="operationBusy" @click="requestApproveOperation(operation)">
@@ -128,6 +139,35 @@
               </v-btn>
             </div>
           </v-card-text>
+          <v-expand-transition>
+            <div v-if="expandedOperationId === operation.id">
+              <v-divider />
+              <v-card-text class="pt-3">
+                <div v-if="!operationEvents[operation.id]?.length" class="text-caption text-medium-emphasis">
+                  履歴はまだありません。
+                </div>
+                <v-timeline v-else density="compact" side="end" truncate-line="both">
+                  <v-timeline-item
+                    v-for="event in operationEvents[operation.id]"
+                    :key="event.id"
+                    :dot-color="operationEventColor(event.event_type)"
+                    size="x-small"
+                  >
+                    <div class="text-body-2 font-weight-medium">
+                      {{ operationEventLabel(event.event_type) }}
+                    </div>
+                    <div class="text-caption text-medium-emphasis">
+                      {{ event.actor_nickname || event.actor_name || 'システム' }}
+                      · {{ formatOperationExpiry(event.created_at) }}
+                    </div>
+                    <div v-if="operationEventDetail(event)" class="text-caption mt-1">
+                      {{ operationEventDetail(event) }}
+                    </div>
+                  </v-timeline-item>
+                </v-timeline>
+              </v-card-text>
+            </div>
+          </v-expand-transition>
         </v-card>
       </v-card-text>
     </v-card>
@@ -535,6 +575,16 @@ interface AiOperation {
   failure_reason: string | null
 }
 
+interface AiOperationEvent {
+  id: string
+  actor_id: string | null
+  actor_name: string | null
+  actor_nickname: string | null
+  event_type: 'proposed' | 'approved' | 'executed' | 'rejected' | 'expired' | 'failed'
+  details: Record<string, unknown>
+  created_at: string
+}
+
 const { apiFetch } = useApi()
 const conversations = ref<AiConversation[]>([])
 const activeConversationId = ref<string | null>(null)
@@ -550,6 +600,9 @@ const deleting = ref(false)
 const conversationToDelete = ref<AiConversation | null>(null)
 const tasks = ref<AiTaskOption[]>([])
 const operations = ref<AiOperation[]>([])
+const operationEvents = ref<Record<string, AiOperationEvent[]>>({})
+const operationEventsLoading = ref<Record<string, boolean>>({})
+const expandedOperationId = ref<string | null>(null)
 const operationTaskId = ref<string | null>(null)
 const operationTargetStatus = ref('in_progress')
 const tasksLoading = ref(false)
@@ -610,6 +663,57 @@ function taskTitle(taskId: string) {
 function formatOperationExpiry(value: string) {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('ja-JP')
+}
+
+function operationEventLabel(type: AiOperationEvent['event_type']) {
+  return ({
+    proposed: '操作提案を作成',
+    approved: '承認',
+    executed: '変更を実行',
+    rejected: '提案を却下',
+    expired: '承認期限切れ',
+    failed: '実行失敗',
+  })[type]
+}
+
+function operationEventColor(type: AiOperationEvent['event_type']) {
+  return ({
+    proposed: 'info',
+    approved: 'primary',
+    executed: 'success',
+    rejected: 'secondary',
+    expired: 'warning',
+    failed: 'error',
+  })[type]
+}
+
+function operationEventDetail(event: AiOperationEvent) {
+  const details = event.details
+  if (event.event_type === 'proposed' || event.event_type === 'executed') {
+    const from = typeof details.from_status === 'string' ? statusLabel(details.from_status) : ''
+    const to = typeof details.to_status === 'string' ? statusLabel(details.to_status) : ''
+    return from && to ? `${from} → ${to}` : ''
+  }
+  if (event.event_type === 'failed' && typeof details.reason === 'string') return details.reason
+  return ''
+}
+
+async function toggleOperationEvents(operation: AiOperation) {
+  if (expandedOperationId.value === operation.id) {
+    expandedOperationId.value = null
+    return
+  }
+  expandedOperationId.value = operation.id
+  if (operationEvents.value[operation.id]) return
+  operationEventsLoading.value[operation.id] = true
+  try {
+    const response = await apiFetch<{ events: AiOperationEvent[] }>(`/api/ai/operations/${operation.id}/events`)
+    operationEvents.value[operation.id] = response.events
+  } catch {
+    operationError.value = '操作履歴を取得できませんでした。'
+  } finally {
+    operationEventsLoading.value[operation.id] = false
+  }
 }
 
 async function loadTasks() {
