@@ -2,7 +2,7 @@ declare const __D1_MIGRATIONS__: string;
 
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { extractOperationProposal, getAuthorizedContext } from "../src/routes/ai";
+import { extractOperationProposal, getAuthorizedContext, getExplicitTaskStatusTarget } from "../src/routes/ai";
 
 beforeAll(async () => {
   const migrations = JSON.parse(__D1_MIGRATIONS__);
@@ -479,5 +479,21 @@ describe("AI operation proposal extraction", () => {
     );
     expect(result.answer).toBe("回答です。");
     expect(result.proposal).toBeNull();
+  });
+});
+
+
+describe("AI explicit task status intent", () => {
+  it("recognizes an explicit requested target status", () => {
+    expect(getExplicitTaskStatusTarget("このタスクを完了にして")).toBe("done");
+    expect(getExplicitTaskStatusTarget("衣装資料を進行中に変更して")).toBe("in_progress");
+    expect(getExplicitTaskStatusTarget("この作業を確認待ちにして")).toBe("review");
+    expect(getExplicitTaskStatusTarget("未着手に戻して")).toBe("todo");
+  });
+
+  it("does not infer a target status from a question or an ambiguous request", () => {
+    expect(getExplicitTaskStatusTarget("完了したタスクを一覧にして")).toBeNull();
+    expect(getExplicitTaskStatusTarget("タスクの進捗を更新して")).toBeNull();
+    expect(getExplicitTaskStatusTarget("完了にして、確認待ちにもして")).toBeNull();
   });
 });
