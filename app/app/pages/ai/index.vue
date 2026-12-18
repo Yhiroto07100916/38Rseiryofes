@@ -176,7 +176,7 @@
               </v-btn>
             </div>
             <div v-if="operation.status === 'pending'" class="d-flex ga-2">
-              <v-btn size="small" color="primary" variant="flat" :disabled="operationBusy" @click="requestApproveOperation(operation)">
+              <v-btn v-if="operation.can_approve !== false" size="small" color="primary" variant="flat" :disabled="operationBusy" @click="requestApproveOperation(operation)">
                 承認して実行
               </v-btn>
               <v-btn v-if="operation.is_mine !== false" size="small" color="secondary" variant="text" :disabled="operationBusy" @click="rejectOperation(operation)">
@@ -641,6 +641,7 @@ interface AiOperation {
   source_message_id: string | null
   failure_reason: string | null
   is_mine?: boolean
+  can_approve?: boolean
 }
 
 interface AiOperationEvent {
