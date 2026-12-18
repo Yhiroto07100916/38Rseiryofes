@@ -225,6 +225,17 @@ describe("AI authorized context", () => {
             direct_open_task_count: number;
             role_open_task_count: number;
           }>;
+          role_progress: Array<{
+            role_id: string;
+            role_name: string;
+            task_count: number;
+            completed_task_count: number;
+            open_task_count: number;
+            completion_rate: number;
+            overdue_open_task_count: number;
+            due_next_7_days_open_task_count: number;
+          }>;
+          role_progress_truncated: boolean;
           unassigned_open_task_count: number;
         };
       };
@@ -316,6 +327,18 @@ describe("AI authorized context", () => {
         }),
       ]),
     );
+    expect(taskAnalysis.role_progress).toEqual([
+      expect.objectContaining({
+        role_id: fixture.roleId,
+        task_count: 1,
+        completed_task_count: 0,
+        open_task_count: 1,
+        completion_rate: 0,
+        overdue_open_task_count: 0,
+        due_next_7_days_open_task_count: 0,
+      }),
+    ]);
+    expect(taskAnalysis.role_progress_truncated).toBe(false);
 
     const event = context.calendar.events.find(item => item.id === fixture.eventId);
     expect(event?.current_user_attendance).toBe("attending");
