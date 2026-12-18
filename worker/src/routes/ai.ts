@@ -1,4 +1,5 @@
 import { hasPermission, requireAuth } from "../lib/authz"
+import { handleAiOperations } from "./ai-operations"
 
 const MODEL = "@cf/zai-org/glm-4.7-flash"
 const DAILY_USER_REQUEST_LIMIT = 5
@@ -947,6 +948,10 @@ export async function handleAi(
   env: Env,
   pathParts: string[],
 ): Promise<Response> {
+  if (pathParts[0] === "operations") {
+    return handleAiOperations(request, env, pathParts)
+  }
+
   const auth = await requireAuth(request, env)
   if (auth instanceof Response) return auth
 
