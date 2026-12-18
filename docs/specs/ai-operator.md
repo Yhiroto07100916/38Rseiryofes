@@ -1,0 +1,234 @@
+# 38R AI運営パートナー 仕様・実装計画
+
+## 1. 目的
+
+38R星陵祭準備サイトに、クラス全体の準備状況を理解し、情報を整理・分析して、次に取るべき行動を提案するAI運営パートナーを追加する。
+
+単なる質問応答ではなく、既存のタスク・予定・お知らせ・台本・会計・提出物などを、利用者本人の権限の範囲で横断的に参照できることを目指す。
+
+初期段階は読み取り専用とし、AIが既存データを直接変更する機能は実装しない。
+
+## 2. 開発方針
+
+- 既存のNuxtアプリとCloudflare Workerを拡張する。
+- 認証は既存のHttpOnly Cookieセッションを再利用する。
+- 権限判定は `worker/src/lib/authz.ts` の `requireAuth` / `hasPermission` を利用する。
+- D1を会話履歴の保存先とし、既存の業務データを複製しない。
+- AIモデルにはCloudflare Workers AIを利用する。
+- モデルへの入力は、利用者が閲覧可能なデータだけに限定する。
+- AIからD1へ直接SQLを実行させない。固定された読み取りツールをWorker側で実行する。
+- AIの回答には、参照した情報の種類・対象・更新時刻などの根拠を含める。
+- 作成・更新・削除などの変更操作は初期MVPの対象外とする。
+- 有料プランへの自動変更、従量課金への自動移行、別プロバイダーへの自動フォールバックは行わない。
+
+## 3. モデルと費用
+
+### 第一候補
+
+`@cf/zai-org/glm-4.7-flash`
+
+採用理由:
+- 日本語を含む多言語対話に対応する。
+- Function callingと複数ターンのTool callingに対応する。
+- Cloudflare Workers AI上で動作し、Workerの既存AI binding `env.AI` を利用できる。
+- 2026-07-28時点のCloudflare公式告知では、Workers Freeで利用可能なモデルとして明記されている。
+
+公式資料:
+- モデル仕様: https://developers.cloudflare.com/workers-ai/models/glm-4.7-flash/
+- Function calling: https://developers.cloudflare.com/workers-ai/features/function-calling/
+- 無料枠・料金: https://developers.cloudflare.com/workers-ai/platform/pricing/
+- 無料枠対象モデルの告知: https://developers.cloudflare.com/changelog/post/2026-07-28-models-require-workers-paid/
+
+### 無料枠の扱い
+
+Cloudflare Workers AIにはアカウント合計で1日10,000 Neuronsの無料割当がある。日次上限を超えた場合、Workers Freeでは推論が失敗する。Workers Paidでは無料割当を超えた分が課金対象となる。
+
+したがって、次の制御を実装する。
+- Workers Freeのまま運用する。
+- 課金プランへの変更を前提にしない。
+- 利用回数とトークン使用量を記録する。
+- 会話履歴を必要最小限だけモデルに渡す。
+- 1回の入力文字数・履歴件数・出力長に上限を設ける。
+- 無料枠超過やモデル利用不可時は、エラーを表示して停止する。
+- 自動的に有料モデルや外部APIへ切り替えない。
+- 実際のNeurons消費量は試験運用で計測し、利用上限を調整する。
+
+「完全無料・無制限」ではない。無料枠の範囲内で使う設計とする。
+
+## 4. アーキテクチャ
+
+```text
+Nuxt Web UI
+  └─ POST /api/ai/chat
+       └─ Cloudflare Worker
+            ├─ 既存セッション認証
+            ├─ 会話所有者チェック
+            ├─ 日次利用上限チェック
+            ├─ 会話履歴の取得
+            ├─ 利用者権限に応じたTool定義
+            ├─ Workers AI (env.AI)
+            ├─ 固定Toolの実行
+            │    ├─ タスク一覧・進捗
+            │    ├─ 予定一覧
+            │    ├─ お知らせ
+            │    ├─ 台本の進捗
+            │    └─ 権限がある場合のみ会計概要など
+            ├─ 回答・参照根拠の保存
+            └─ D1
+                 ├─ ai_conversations
+                 ├─ ai_messages
+                 └─ ai_usage_daily
+```
+
+既存の `worker/src/index.ts` にあるルーティングとCORS処理を利用する。新しいAPIは `/api/ai/chat` とする。
+
+## 5. 初期API仕様
+
+### POST /api/ai/chat
+
+リクエスト:
+
+```json
+{
+  "conversation_id": null,
+  "message": "今の準備状況と、優先して進めるべきことを教えて"
+}
+```
+
+レスポンス案:
+
+```json
+{
+  "conversation_id": "uuid",
+  "message": {
+    "id": "uuid",
+    "role": "assistant",
+    "content": "回答本文",
+    "created_at": "ISO-8601"
+  },
+  "sources": [
+    {
+      "type": "tasks",
+      "label": "タスク一覧",
+      "updated_at": "ISO-8601"
+    }
+  ],
+  "usage": {
+    "model": "@cf/zai-org/glm-4.7-flash"
+  }
+}
+```
+
+仕様:
+- POST以外は405。
+- 未ログインは401。
+- 他人のconversation_idは404として扱う。
+- messageは空文字不可、最大文字数を設定する。
+- 会話履歴は直近の一定件数に制限する。
+- Tool呼び出しはWorker側のallowlistに一致するものだけ実行する。
+- Tool引数はサーバー側で再検証する。
+- モデルのTool呼び出し結果をそのまま信頼しない。
+- エラー応答に内部例外、SQL、Cookie、セッションID、秘密情報を含めない。
+
+## 6. 権限とデータ範囲
+
+Toolごとに既存の権限キーを再確認し、呼び出し直前に `hasPermission` で判定する。
+
+候補:
+- タスク: `tasks.view`
+- 予定: `schedule.view`
+- お知らせ: `news.view`
+- 台本: 実際の台本閲覧権限キーをコードから確認して設定する。
+- 会計: 実際の会計閲覧権限キーをコードから確認して設定する。
+
+権限がないToolはモデルに提示しない。Tool実行時にも再度権限を確認する。クライアントから渡されたuser_idを認可判断に使わず、必ずセッション利用者を使う。
+
+全体の進捗分析は、必要な個別権限をすべて満たす場合だけ実行する。閲覧権限のない会計情報や個人情報を、集計値に変換して迂回表示することも禁止する。
+
+## 7. D1テーブル案
+
+### ai_conversations
+- id TEXT PRIMARY KEY
+- user_id TEXT NOT NULL
+- title TEXT
+- created_at TEXT NOT NULL
+- updated_at TEXT NOT NULL
+
+### ai_messages
+- id TEXT PRIMARY KEY
+- conversation_id TEXT NOT NULL
+- role TEXT NOT NULL
+- content TEXT NOT NULL
+- model TEXT
+- created_at TEXT NOT NULL
+- FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE CASCADE
+
+### ai_usage_daily
+- user_id TEXT NOT NULL
+- usage_date TEXT NOT NULL
+- request_count INTEGER NOT NULL DEFAULT 0
+- input_tokens INTEGER NOT NULL DEFAULT 0
+- output_tokens INTEGER NOT NULL DEFAULT 0
+- updated_at TEXT NOT NULL
+- PRIMARY KEY (user_id, usage_date)
+
+会話は作成者本人のみ参照・削除できる。会話の削除は会話とメッセージを同時に削除する。利用量は監査・上限管理に必要な最小限を保持する。
+
+※マイグレーション番号は実装開始時に対象ブランチの最新番号を確認する。2026-12-18に確認したブランチでは `0066_add_role_priority.sql` まで存在していた。
+
+## 8. 初期MVPの範囲
+
+実装する:
+1. AI会話ページ
+2. 会話の新規作成・継続
+3. 会話履歴の保存
+4. Workers AIとの接続
+5. 利用者本人の権限に応じた読み取りTool
+6. タスク・予定・お知らせの状況分析
+7. 回答に参照根拠を表示
+8. 利用上限・エラー表示
+9. APIテストと権限テスト
+
+初期MVPでは実装しない:
+- タスクや予定などの作成・更新・削除
+- 会計処理・承認・支払い
+- 権限変更
+- 自動通知・自発的な連絡
+- Siri/App Intents
+- 音声入出力
+- Androidネイティブアプリ
+
+## 9. 次段階
+
+MVPの精度・利用量・権限テストを確認してから追加する。
+1. 操作提案をカードで表示
+2. 利用者の明示的な確認後に限り、許可された操作を実行
+3. 操作前後の権限再確認と監査ログ
+4. iOS App IntentsによるSiri連携
+5. アプリ内音声入出力
+
+Siri連携では既存のWebセッションCookieを端末にコピーしない。ネイティブ側の認証方式を別途設計し、Keychainで保護する。
+
+## 10. 実装前に確認する既存コード
+
+- `worker/src/index.ts`: APIルーティング、CORS、サイトアクセス制御
+- `worker/src/lib/session.ts`: 既存Cookieセッション
+- `worker/src/lib/authz.ts`: `requireAuth` / `hasPermission`
+- `worker/src/lib/ai-search.ts`: 既存AI Searchとの責務分離
+- `worker/src/routes/tasks.ts`: タスク取得と権限
+- `worker/src/routes/calendar.ts`: 予定取得と権限
+- `worker/src/routes/news.ts`: お知らせ取得と権限
+- `worker/wrangler.jsonc`: 本番AI binding
+- `worker/wrangler.test.jsonc`: テストAI binding
+- `worker/wrangler.local.jsonc`: 現状AI bindingがないため、ローカル実行時の設定追加が必要
+
+## 11. 完了条件
+
+- ログイン済みユーザーが会話を開始・継続できる。
+- 会話履歴が他ユーザーから見えない。
+- 権限のない情報をTool経由で取得できない。
+- AIは読み取り専用であり、業務データを変更できない。
+- 参照元のない内容を事実として断定しない。
+- 利用上限到達時に追加課金なしで停止する。
+- Workerテストで認証・認可・会話所有者・入力検証を確認する。
+- 本番データベースに対する未確認のマイグレーション適用やデプロイを行わない。
