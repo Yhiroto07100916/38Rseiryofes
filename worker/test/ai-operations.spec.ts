@@ -291,6 +291,26 @@ describe("AI approval-gated operations", () => {
     expect(denied.status).toBe(403);
   });
 
+  it("does not execute an operation that has already been claimed for approval", async () => {
+    const fixture = await createFixture();
+    const response = await propose(fixture.cookie, fixture.taskId);
+    const body = await response.json() as { operation: { id: string } };
+
+    await env.DB.prepare(
+      "UPDATE ai_operations SET status = 'approved', approved_by = ?, approved_at = datetime('now') WHERE id = ?",
+    ).bind(fixture.userId, body.operation.id).run();
+
+    const retry = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: fixture.cookie } },
+    );
+    expect(retry.status).toBe(409);
+    expect(await env.DB.prepare("SELECT status FROM tasks WHERE id = ?")
+      .bind(fixture.taskId).first<{ status: string }>()).toMatchObject({ status: "todo" });
+    expect(await env.DB.prepare("SELECT status FROM ai_operations WHERE id = ?")
+      .bind(body.operation.id).first<{ status: string }>()).toMatchObject({ status: "approved" });
+  });
+
   it("rejects a proposal without changing the task", async () => {
     const fixture = await createFixture();
     const response = await propose(fixture.cookie, fixture.taskId);
