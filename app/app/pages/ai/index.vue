@@ -698,22 +698,30 @@ function operationEventDetail(event: AiOperationEvent) {
   return ''
 }
 
+async function loadOperationEvents(operationId: string) {
+  operationEventsLoading.value[operationId] = true
+  try {
+    const response = await apiFetch<{ events: AiOperationEvent[] }>(`/api/ai/operations/${operationId}/events`)
+    operationEvents.value[operationId] = response.events
+  } catch {
+    operationError.value = '操作履歴を取得できませんでした。'
+  } finally {
+    operationEventsLoading.value[operationId] = false
+  }
+}
+
 async function toggleOperationEvents(operation: AiOperation) {
   if (expandedOperationId.value === operation.id) {
     expandedOperationId.value = null
     return
   }
   expandedOperationId.value = operation.id
-  if (operationEvents.value[operation.id]) return
-  operationEventsLoading.value[operation.id] = true
-  try {
-    const response = await apiFetch<{ events: AiOperationEvent[] }>(`/api/ai/operations/${operation.id}/events`)
-    operationEvents.value[operation.id] = response.events
-  } catch {
-    operationError.value = '操作履歴を取得できませんでした。'
-  } finally {
-    operationEventsLoading.value[operation.id] = false
-  }
+  if (!operationEvents.value[operation.id]) await loadOperationEvents(operation.id)
+}
+
+async function refreshOperationEvents(operationId: string) {
+  delete operationEvents.value[operationId]
+  if (expandedOperationId.value === operationId) await loadOperationEvents(operationId)
 }
 
 async function loadTasks() {
@@ -833,6 +841,7 @@ async function approveOperation() {
     approveOperationDialog.value = false
     selectedOperation.value = null
     await Promise.all([loadOperations(), loadTasks()])
+    await refreshOperationEvents(operation.id)
   } catch (error: unknown) {
     operationError.value = error instanceof Error ? error.message : '承認・実行に失敗しました。最新のタスク状態を確認してください。'
   } finally {
@@ -847,6 +856,7 @@ async function rejectOperation(operation: AiOperation) {
   try {
     await apiFetch(`/api/ai/operations/${operation.id}/reject`, { method: 'POST' })
     await loadOperations()
+    await refreshOperationEvents(operation.id)
   } catch (error: unknown) {
     operationError.value = error instanceof Error ? error.message : '提案を却下できませんでした。'
   } finally {
