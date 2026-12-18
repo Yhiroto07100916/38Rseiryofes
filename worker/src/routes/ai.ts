@@ -115,6 +115,26 @@ function buildOperationalRecommendations(
           source_types: ["tasks"],
         })
         break
+      case "role_overdue_tasks":
+        recommendations.push({
+          id: signal.key, priority: "high",
+          title: "ロール別の期限超過タスクを確認する",
+          reason: "担当ロールに期限超過の未完了タスクがあるため、該当タスクと現在の進行状況を確認する必要があります。",
+          evidence: signal.description + `：${signal.count}件（ロール間で同一タスクが重複する場合があります）`,
+          action: "タスク一覧で対象タスクを確認し、担当ロールと進捗、期限の見直しが必要かを担当者と確認する。",
+          source_types: ["tasks"],
+        })
+        break
+      case "role_tasks_due_soon":
+        recommendations.push({
+          id: signal.key, priority: "medium",
+          title: "ロール別の近日締切タスクを確認する",
+          reason: "担当ロールに7日以内が期限の未完了タスクがあるため、着手状況を先に確認すると進行を整理しやすくなります。",
+          evidence: signal.description + `：${signal.count}件（ロール間で同一タスクが重複する場合があります）`,
+          action: "タスク一覧で対象タスクの進捗と担当を確認し、必要な準備を整理する。",
+          source_types: ["tasks"],
+        })
+        break
       case "overdue_submissions":
         recommendations.push({
           id: signal.key, priority: "high",
