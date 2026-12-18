@@ -306,6 +306,24 @@ describe("AI authorized context", () => {
       }),
     ]);
 
+    expect(result.recommendations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "overdue_tasks",
+          priority: "high",
+          evidence: "期限超過の未完了タスク：1件",
+        }),
+        expect.objectContaining({
+          id: "overdue_submissions",
+          priority: "high",
+          evidence: "期限超過の未完了提出物：1件",
+        }),
+        expect.objectContaining({ id: "unassigned_tasks", priority: "medium" }),
+      ]),
+    );
+    expect(result.recommendations[0]?.priority).toBe("high");
+    expect(result.recommendations.length).toBeLessThanOrEqual(5);
+
     expect(context.cross_domain_analysis.signals).toEqual([
       expect.objectContaining({
         key: "overdue_tasks",
@@ -352,5 +370,6 @@ describe("AI authorized context", () => {
     expect(result.context).not.toHaveProperty("submissions");
     expect(result.context).not.toHaveProperty("cross_domain_analysis");
     expect(result.sources).toEqual([]);
+    expect(result.recommendations).toEqual([]);
   });
 });
