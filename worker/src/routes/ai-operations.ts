@@ -322,15 +322,39 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     if (users.results.length !== targetUserIds.length) {
       return failOperation(env, userId, operation.id, "One or more assignees are no longer available", 409)
     }
-    const statements: D1PreparedStatement[] = [
-      env.DB.prepare("DELETE FROM task_assignees WHERE task_id = ?").bind(operation.resource_id),
-      env.DB.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").bind(now, operation.resource_id),
-      ...targetUserIds.map(targetUserId =>
-        env.DB.prepare("INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)").bind(operation.resource_id, targetUserId),
-      ),
-    ]
     const previousRecipients = await getTaskNotificationRecipientIds(env, operation.resource_id)
-    await env.DB.batch(statements)
+    const guardToken = `${now}#${operation.id}`
+    const expectedAssignmentCondition = expectedUserIds.length > 0
+      ? `NOT EXISTS (
+          SELECT 1 FROM task_assignees ta
+          WHERE ta.task_id = tasks.id AND ta.user_id NOT IN (${expectedUserIds.map(() => "?").join(", ")})
+        ) AND (
+          SELECT COUNT(*) FROM task_assignees ta WHERE ta.task_id = tasks.id
+        ) = ?`
+      : "NOT EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = tasks.id)"
+    const guardBindings = expectedUserIds.length > 0
+      ? [guardToken, operation.resource_id, ...expectedUserIds, expectedUserIds.length]
+      : [guardToken, operation.resource_id]
+    const statements: D1PreparedStatement[] = [
+      env.DB.prepare(
+        `UPDATE tasks SET updated_at = ? WHERE id = ? AND ${expectedAssignmentCondition}`,
+      ).bind(...guardBindings),
+      env.DB.prepare(
+        "DELETE FROM task_assignees WHERE task_id = ? AND EXISTS (SELECT 1 FROM tasks WHERE id = ? AND updated_at = ?)",
+      ).bind(operation.resource_id, operation.resource_id, guardToken),
+      ...targetUserIds.map(targetUserId =>
+        env.DB.prepare(
+          "INSERT INTO task_assignees (task_id, user_id) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM tasks WHERE id = ? AND updated_at = ?)",
+        ).bind(operation.resource_id, targetUserId, operation.resource_id, guardToken),
+      ),
+      env.DB.prepare(
+        "UPDATE tasks SET updated_at = ? WHERE id = ? AND updated_at = ?",
+      ).bind(now, operation.resource_id, guardToken),
+    ]
+    const assignmentResults = await env.DB.batch(statements)
+    if (assignmentResults[0]?.meta.changes !== 1) {
+      return failOperation(env, userId, operation.id, "Task assignees changed after proposal; create a new proposal", 409)
+    }
     try {
       const currentRecipients = await getTaskNotificationRecipientIds(env, operation.resource_id)
       const previousSet = new Set(previousRecipients)
