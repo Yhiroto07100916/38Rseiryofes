@@ -110,7 +110,7 @@ async function releaseDailyUsage(env: Env, userId: string, date: string): Promis
   ])
 }
 
-async function getAuthorizedContext(
+export async function getAuthorizedContext(
   env: Env,
   userId: string,
 ): Promise<{ context: Record<string, unknown>; sources: AiSource[] }> {
