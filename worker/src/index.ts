@@ -172,6 +172,7 @@ async function enforceSiteAccess(
   const user = await getSessionUser(request, env)
 
   const featurePathMap: Array<[string, string]> = [
+    ["/api/ai", "ai_assistant"],
     ["/api/tasks", "tasks"],
     ["/api/calendar/categories", "calendar"],
     ["/api/calendar", pathname.includes("/attendance") ? "attendance" : "calendar"],
