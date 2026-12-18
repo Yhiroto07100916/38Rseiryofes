@@ -78,6 +78,14 @@ function isValidDeadline(value: unknown): value is string | null {
   return year >= 2000 && year <= 2100
 }
 
+function normalizeDeadline(value: string | null): string | null {
+  if (value === null) return null
+  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) {
+    return new Date(`${value}T23:59:00+09:00`).toISOString()
+  }
+  return value
+}
+
 function normalizeIds(value: unknown, max = 10): string[] | null {
   if (!Array.isArray(value) || value.length > max ||
       !value.every(item => typeof item === "string" && item.trim().length > 0)) return null
@@ -159,10 +167,11 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     eventDetails = { task_title: task.title, from_status: task.status, to_status: body.status }
   } else if (operationType === "task.deadline.update") {
     if (!isValidDeadline(body.due_at)) return jsonError("due_at must be a valid ISO date/time or null", 400)
-    if (task.due_at === body.due_at) return jsonError("Task already has the requested deadline", 409)
-    payload = { due_at: body.due_at }
+    const targetDeadline = normalizeDeadline(body.due_at)
+    if (task.due_at === targetDeadline) return jsonError("Task already has the requested deadline", 409)
+    payload = { due_at: targetDeadline }
     expected = { due_at: task.due_at }
-    eventDetails = { task_title: task.title, from_due_at: task.due_at, to_due_at: body.due_at }
+    eventDetails = { task_title: task.title, from_due_at: task.due_at, to_due_at: targetDeadline }
   } else {
     const targetUserIds = normalizeIds(body.assignee_user_ids)
     if (!targetUserIds || targetUserIds.length === 0) {
