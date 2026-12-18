@@ -502,7 +502,7 @@ export async function getAuthorizedContext(
   ])
 
   if (canViewTasks) {
-    const [summary, tasks, deadlineSummary, assignmentSummary, unassignedSummary] = await Promise.all([
+    const [summary, tasks, deadlineSummary, assignmentSummary, roleProgressSummary, unassignedSummary] = await Promise.all([
       env.DB.prepare(
         "SELECT status, COUNT(*) AS count FROM tasks GROUP BY status ORDER BY status",
       ).all<{ status: string; count: number }>(),
@@ -561,6 +561,27 @@ export async function getAuthorizedContext(
         open_task_count: number
         direct_open_task_count: number
         role_open_task_count: number
+      }>(),
+      env.DB.prepare(
+        "SELECT r.id, r.name, " +
+        "COUNT(DISTINCT t.id) AS task_count, " +
+        "COUNT(DISTINCT CASE WHEN t.status = 'done' THEN t.id END) AS completed_task_count, " +
+        "COUNT(DISTINCT CASE WHEN t.status != 'done' THEN t.id END) AS open_task_count, " +
+        "COUNT(DISTINCT CASE WHEN t.status != 'done' AND t.due_at IS NOT NULL AND julianday(t.due_at) < julianday(?) THEN t.id END) AS overdue_open_task_count, " +
+        "COUNT(DISTINCT CASE WHEN t.status != 'done' AND t.due_at IS NOT NULL AND julianday(t.due_at) >= julianday(?) AND julianday(t.due_at) < julianday(?) THEN t.id END) AS due_next_7_days_open_task_count " +
+        "FROM task_roles tr " +
+        "INNER JOIN roles r ON r.id = tr.role_id " +
+        "INNER JOIN tasks t ON t.id = tr.task_id " +
+        "GROUP BY r.id, r.name " +
+        "ORDER BY open_task_count DESC, r.name ASC LIMIT 20",
+      ).bind(nowIso, nowIso, sevenDaysIso).all<{
+        id: string
+        name: string
+        task_count: number
+        completed_task_count: number
+        open_task_count: number
+        overdue_open_task_count: number
+        due_next_7_days_open_task_count: number
       }>(),
       env.DB.prepare(
         "SELECT COUNT(*) AS count FROM tasks t " +
@@ -676,6 +697,21 @@ export async function getAuthorizedContext(
         })),
         unassigned_open_task_count: Number(unassignedSummary?.count ?? 0),
         assignment_distribution_limit: 10,
+        role_progress: roleProgressSummary.results.map(item => ({
+          role_id: item.id,
+          role_name: item.name,
+          task_count: Number(item.task_count),
+          completed_task_count: Number(item.completed_task_count),
+          open_task_count: Number(item.open_task_count),
+          completion_rate: Number(item.task_count) > 0
+            ? Math.round(Number(item.completed_task_count) / Number(item.task_count) * 100)
+            : 0,
+          overdue_open_task_count: Number(item.overdue_open_task_count),
+          due_next_7_days_open_task_count: Number(item.due_next_7_days_open_task_count),
+        })),
+        role_progress_limit: 20,
+        role_progress_truncated: roleProgressSummary.results.length === 20,
+        role_progress_note: "担当ロールに紐づくタスクをロール別に集計しています。複数ロールに割り当てられたタスクは各ロールにそれぞれ計上されるため、ロール間の件数を合算して全体件数として扱わないでください。完了率は完了タスク数÷そのロールに紐づく全タスク数です。担当ロールは必ずしも班と同義ではありません。",
       },
       items: tasks.results.map(task => {
         const assignedUsers = assigneesByTask.get(task.id) ?? []
