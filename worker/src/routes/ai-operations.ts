@@ -7,6 +7,7 @@ type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expir
 interface OperationRow {
   id: string
   user_id: string
+  source_message_id: string | null
   operation_type: "task.status.update"
   resource_id: string
   payload_json: string
@@ -56,7 +57,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     return jsonError("Forbidden: tasks.edit permission required", 403)
   }
 
-  let body: { type?: unknown; task_id?: unknown; status?: unknown }
+  let body: { type?: unknown; task_id?: unknown; status?: unknown; source_message_id?: unknown }
   try {
     body = await request.json()
   } catch {
@@ -70,6 +71,31 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
   }
 
   const taskId = body.task_id.trim()
+  let sourceMessageId: string | null = null
+  if (body.source_message_id !== undefined && body.source_message_id !== null) {
+    if (typeof body.source_message_id !== "string" || !body.source_message_id.trim()) {
+      return jsonError("Invalid source_message_id", 400)
+    }
+    sourceMessageId = body.source_message_id.trim()
+    const sourceMessage = await env.DB.prepare(`
+      SELECT m.id
+      FROM ai_messages m
+      INNER JOIN ai_conversations c ON c.id = m.conversation_id
+      WHERE m.id = ? AND c.user_id = ? AND m.role = 'assistant'
+      LIMIT 1
+    `).bind(sourceMessageId, userId).first<{ id: string }>()
+    if (!sourceMessage) return jsonError("Source message not found", 404)
+
+    const existing = await env.DB.prepare(
+      "SELECT id, status FROM ai_operations WHERE source_message_id = ? AND user_id = ?",
+    ).bind(sourceMessageId, userId).first<{ id: string; status: OperationStatus }>()
+    if (existing) {
+      if (existing.status === "pending" || existing.status === "approved" || existing.status === "executed") {
+        return Response.json({ operation: { id: existing.id, status: existing.status } })
+      }
+      return jsonError("This message already has a completed operation proposal; ask the assistant again", 409)
+    }
+  }
   if (!(await canAccessTask(env, userId, taskId))) return jsonError("Task not found or not accessible", 404)
 
   const task = await env.DB.prepare(
@@ -86,8 +112,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
 
   await env.DB.batch([
     env.DB.prepare(
-      "INSERT INTO ai_operations (id, user_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, 'task.status.update', ?, ?, ?, ?)",
-    ).bind(id, userId, taskId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      "INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, 'task.status.update', ?, ?, ?, ?)",
+    ).bind(id, userId, sourceMessageId, taskId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
     env.DB.prepare(
       "INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)",
     ).bind(crypto.randomUUID(), id, userId, JSON.stringify({
@@ -103,6 +129,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       id,
       type: "task.status.update",
       task_id: taskId,
+      source_message_id: sourceMessageId,
       task_title: task.title,
       from_status: task.status,
       to_status: body.status,
@@ -198,12 +225,13 @@ export async function handleAiOperations(
 
   if (pathParts.length === 0 && request.method === "GET") {
     const result = await env.DB.prepare(
-      "SELECT id, operation_type, resource_id, payload_json, expected_state_json, status, created_at, expires_at, approved_at, executed_at, failure_reason FROM ai_operations WHERE user_id = ? ORDER BY created_at DESC LIMIT 30",
+      "SELECT id, operation_type, resource_id, source_message_id, payload_json, expected_state_json, status, created_at, expires_at, approved_at, executed_at, failure_reason FROM ai_operations WHERE user_id = ? ORDER BY created_at DESC LIMIT 30",
     ).bind(userId).all<Pick<OperationRow, "id" | "operation_type" | "resource_id" | "payload_json" | "expected_state_json" | "status" | "created_at" | "expires_at" | "approved_at" | "executed_at" | "failure_reason">>()
     return Response.json({ operations: result.results.map(item => ({
       id: item.id,
       type: item.operation_type,
       task_id: item.resource_id,
+      source_message_id: item.source_message_id,
       payload: JSON.parse(item.payload_json),
       expected_state: JSON.parse(item.expected_state_json),
       status: item.status,
