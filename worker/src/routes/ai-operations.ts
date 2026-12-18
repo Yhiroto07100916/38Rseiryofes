@@ -2,13 +2,14 @@ import { hasPermission, requireAuth } from "../lib/authz"
 
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
+type OperationType = "task.status.update" | "task.assignees.update" | "task.deadline.update"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
   id: string
   user_id: string
   source_message_id: string | null
-  operation_type: "task.status.update"
+  operation_type: OperationType
   resource_id: string
   payload_json: string
   expected_state_json: string
@@ -52,23 +53,49 @@ async function addEvent(
   ).bind(crypto.randomUUID(), operationId, actorId, eventType, JSON.stringify(details)).run()
 }
 
-async function createOperation(request: Request, env: Env, userId: string): Promise<Response> {
-  if (!(await hasPermission(env, userId, "tasks.edit"))) {
-    return jsonError("Forbidden: tasks.edit permission required", 403)
-  }
+function isValidDeadline(value: unknown): value is string | null {
+  if (value === null) return true
+  if (typeof value !== "string" || value.length > 40) return false
+  if (!/^\\d{4}-\\d{2}-\\d{2}(?:T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d{1,3})?)?(?:Z|[+-]\\d{2}:\\d{2})?)?$/.test(value)) return false
+  const timestamp = Date.parse(value)
+  if (!Number.isFinite(timestamp)) return false
+  const year = Number(value.slice(0, 4))
+  return year >= 2000 && year <= 2100
+}
 
-  let body: { type?: unknown; task_id?: unknown; status?: unknown; source_message_id?: unknown }
+function normalizeIds(value: unknown, max = 10): string[] | null {
+  if (!Array.isArray(value) || value.length > max ||
+      !value.every(item => typeof item === "string" && item.trim().length > 0)) return null
+  return [...new Set(value.map(item => (item as string).trim()))].sort()
+}
+
+async function createOperation(request: Request, env: Env, userId: string): Promise<Response> {
+  let body: {
+    type?: unknown
+    task_id?: unknown
+    status?: unknown
+    due_at?: unknown
+    assignee_user_ids?: unknown
+    source_message_id?: unknown
+  }
   try {
     body = await request.json()
   } catch {
     return jsonError("Invalid JSON", 400)
   }
 
-  if (body.type !== "task.status.update") return jsonError("Unsupported operation type", 400)
-  if (typeof body.task_id !== "string" || !body.task_id.trim()) return jsonError("task_id is required", 400)
-  if (typeof body.status !== "string" || !VALID_TASK_STATUSES.includes(body.status as TaskStatus)) {
-    return jsonError("Invalid task status", 400)
+  const operationType = body.type
+  if (operationType !== "task.status.update" &&
+      operationType !== "task.assignees.update" &&
+      operationType !== "task.deadline.update") {
+    return jsonError("Unsupported operation type", 400)
   }
+
+  const requiredPermission = operationType === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
+  if (!(await hasPermission(env, userId, requiredPermission))) {
+    return jsonError(`Forbidden: ${requiredPermission} permission required`, 403)
+  }
+  if (typeof body.task_id !== "string" || !body.task_id.trim()) return jsonError("task_id is required", 400)
 
   const taskId = body.task_id.trim()
   let sourceMessageId: string | null = null
@@ -96,43 +123,77 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       return jsonError("This message already has a completed operation proposal; ask the assistant again", 409)
     }
   }
+
   if (!(await canAccessTask(env, userId, taskId))) return jsonError("Task not found or not accessible", 404)
-
   const task = await env.DB.prepare(
-    "SELECT id, title, status FROM tasks WHERE id = ?",
-  ).bind(taskId).first<{ id: string; title: string; status: TaskStatus }>()
-
+    "SELECT id, title, status, due_at FROM tasks WHERE id = ?",
+  ).bind(taskId).first<{ id: string; title: string; status: TaskStatus; due_at: string | null }>()
   if (!task) return jsonError("Task not found", 404)
-  if (task.status === body.status) return jsonError("Task already has the requested status", 409)
+
+  let payload: Record<string, unknown>
+  let expected: Record<string, unknown>
+  let eventDetails: Record<string, unknown>
+
+  if (operationType === "task.status.update") {
+    if (typeof body.status !== "string" || !VALID_TASK_STATUSES.includes(body.status as TaskStatus)) {
+      return jsonError("Invalid task status", 400)
+    }
+    if (task.status === body.status) return jsonError("Task already has the requested status", 409)
+    payload = { status: body.status }
+    expected = { status: task.status }
+    eventDetails = { task_title: task.title, from_status: task.status, to_status: body.status }
+  } else if (operationType === "task.deadline.update") {
+    if (!isValidDeadline(body.due_at)) return jsonError("due_at must be a valid ISO date/time or null", 400)
+    if (task.due_at === body.due_at) return jsonError("Task already has the requested deadline", 409)
+    payload = { due_at: body.due_at }
+    expected = { due_at: task.due_at }
+    eventDetails = { task_title: task.title, from_due_at: task.due_at, to_due_at: body.due_at }
+  } else {
+    const targetUserIds = normalizeIds(body.assignee_user_ids)
+    if (!targetUserIds || targetUserIds.length === 0) {
+      return jsonError("assignee_user_ids must contain 1 to 10 user IDs", 400)
+    }
+    const currentAssignments = await env.DB.prepare(
+      "SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id",
+    ).bind(taskId).all<{ user_id: string }>()
+    const currentUserIds = currentAssignments.results.map(row => row.user_id).sort()
+    if (JSON.stringify(currentUserIds) === JSON.stringify(targetUserIds)) {
+      return jsonError("Task already has the requested assignees", 409)
+    }
+    const placeholders = targetUserIds.map(() => "?").join(", ")
+    const users = await env.DB.prepare(
+      `SELECT id FROM users WHERE id IN (${placeholders})`,
+    ).bind(...targetUserIds).all<{ id: string }>()
+    if (users.results.length !== targetUserIds.length) return jsonError("One or more assignees not found", 404)
+    payload = { assignee_user_ids: targetUserIds }
+    expected = { assignee_user_ids: currentUserIds }
+    eventDetails = {
+      task_title: task.title,
+      from_assignee_user_ids: currentUserIds,
+      to_assignee_user_ids: targetUserIds,
+    }
+  }
 
   const id = crypto.randomUUID()
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
-  const payload = { status: body.status }
-  const expected = { status: task.status }
-
   await env.DB.batch([
     env.DB.prepare(
-      "INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, 'task.status.update', ?, ?, ?, ?)",
-    ).bind(id, userId, sourceMessageId, taskId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      "INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(id, userId, sourceMessageId, operationType, taskId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
     env.DB.prepare(
       "INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)",
-    ).bind(crypto.randomUUID(), id, userId, JSON.stringify({
-      task_title: task.title,
-      from_status: task.status,
-      to_status: body.status,
-      expires_at: expiresAt,
-    })),
+    ).bind(crypto.randomUUID(), id, userId, JSON.stringify({ ...eventDetails, expires_at: expiresAt })),
   ])
 
   return Response.json({
     operation: {
       id,
-      type: "task.status.update",
+      type: operationType,
       task_id: taskId,
       source_message_id: sourceMessageId,
       task_title: task.title,
-      from_status: task.status,
-      to_status: body.status,
+      payload,
+      expected_state: expected,
       status: "pending",
       expires_at: expiresAt,
     },
@@ -140,10 +201,11 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
 }
 
 async function approveOperation(env: Env, userId: string, operation: OperationRow): Promise<Response> {
-  if (!(await hasPermission(env, userId, "tasks.edit"))) {
-    return jsonError("Forbidden: tasks.edit permission required", 403)
-  }
   if (operation.user_id !== userId) return jsonError("Operation not found", 404)
+  const requiredPermission = operation.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
+  if (!(await hasPermission(env, userId, requiredPermission))) {
+    return jsonError(`Forbidden: ${requiredPermission} permission required`, 403)
+  }
   if (operation.status === "executed") {
     return Response.json({ operation: { id: operation.id, status: "executed" } })
   }
@@ -159,7 +221,6 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     await addEvent(env, operation.id, userId, "expired", { reason: "Approval window elapsed" })
     return jsonError("Operation expired; create a new proposal", 410)
   }
-
   if (!(await canAccessTask(env, userId, operation.resource_id))) {
     return jsonError("Task is no longer accessible", 403)
   }
@@ -172,33 +233,81 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     await addEvent(env, operation.id, userId, "approved", { approved_at: now })
   }
 
-  const payload = JSON.parse(operation.payload_json) as { status?: TaskStatus }
-  const expected = JSON.parse(operation.expected_state_json) as { status?: TaskStatus }
-  if (!payload.status || !VALID_TASK_STATUSES.includes(payload.status) ||
-      !expected.status || !VALID_TASK_STATUSES.includes(expected.status)) {
-    await env.DB.prepare(
-      "UPDATE ai_operations SET status = 'failed', failure_reason = ? WHERE id = ? AND status = 'approved'",
-    ).bind("Stored operation payload is invalid", operation.id).run()
-    await addEvent(env, operation.id, userId, "failed", { reason: "Stored operation payload is invalid" })
-    return jsonError("Stored operation is invalid", 500)
+  let payload: Record<string, unknown>
+  let expected: Record<string, unknown>
+  try {
+    payload = JSON.parse(operation.payload_json) as Record<string, unknown>
+    expected = JSON.parse(operation.expected_state_json) as Record<string, unknown>
+  } catch {
+    payload = {}
+    expected = {}
   }
 
-  const update = await env.DB.prepare(
-    "UPDATE tasks SET status = ?, updated_at = ? WHERE id = ? AND status = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')",
-  ).bind(payload.status, now, operation.resource_id, expected.status, operation.id).run()
-
-  if (update.meta.changes !== 1) {
-    const reason = "Task changed after proposal; review the latest task state and create a new proposal"
-    const failed = await env.DB.prepare(
-      "UPDATE ai_operations SET status = 'failed', failure_reason = ? WHERE id = ? AND status = 'approved'",
-    ).bind(reason, operation.id).run()
-    if (failed.meta.changes === 1) {
-      await addEvent(env, operation.id, userId, "failed", { reason })
+  let result: Record<string, unknown>
+  if (operation.operation_type === "task.status.update") {
+    const targetStatus = payload.status
+    const expectedStatus = expected.status
+    if (typeof targetStatus !== "string" || !VALID_TASK_STATUSES.includes(targetStatus as TaskStatus) ||
+        typeof expectedStatus !== "string" || !VALID_TASK_STATUSES.includes(expectedStatus as TaskStatus)) {
+      return failOperation(env, userId, operation.id, "Stored operation payload is invalid")
     }
-    return jsonError(reason, 409)
+    const update = await env.DB.prepare(
+      "UPDATE tasks SET status = ?, updated_at = ? WHERE id = ? AND status = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')",
+    ).bind(targetStatus, now, operation.resource_id, expectedStatus, operation.id).run()
+    if (update.meta.changes !== 1) {
+      return failOperation(env, userId, operation.id, "Task changed after proposal; review the latest task state and create a new proposal", 409)
+    }
+    result = { task_id: operation.resource_id, from_status: expectedStatus, to_status: targetStatus }
+  } else if (operation.operation_type === "task.deadline.update") {
+    const targetDeadline = payload.due_at
+    const expectedDeadline = expected.due_at
+    if (!isValidDeadline(targetDeadline) || !isValidDeadline(expectedDeadline)) {
+      return failOperation(env, userId, operation.id, "Stored operation deadline is invalid")
+    }
+    const update = await env.DB.prepare(
+      "UPDATE tasks SET due_at = ?, updated_at = ? WHERE id = ? AND due_at IS ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')",
+    ).bind(targetDeadline, now, operation.resource_id, expectedDeadline, operation.id).run()
+    if (update.meta.changes !== 1) {
+      return failOperation(env, userId, operation.id, "Task deadline changed after proposal; create a new proposal", 409)
+    }
+    result = { task_id: operation.resource_id, from_due_at: expectedDeadline, to_due_at: targetDeadline }
+  } else if (operation.operation_type === "task.assignees.update") {
+    const targetUserIds = normalizeIds(payload.assignee_user_ids)
+    const expectedUserIds = normalizeIds(expected.assignee_user_ids)
+    if (!targetUserIds || targetUserIds.length === 0 || !expectedUserIds) {
+      return failOperation(env, userId, operation.id, "Stored assignee operation is invalid")
+    }
+    const current = await env.DB.prepare(
+      "SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id",
+    ).bind(operation.resource_id).all<{ user_id: string }>()
+    const currentUserIds = current.results.map(row => row.user_id).sort()
+    if (JSON.stringify(currentUserIds) !== JSON.stringify(expectedUserIds)) {
+      return failOperation(env, userId, operation.id, "Task assignees changed after proposal; create a new proposal", 409)
+    }
+    const placeholders = targetUserIds.map(() => "?").join(", ")
+    const users = await env.DB.prepare(
+      `SELECT id FROM users WHERE id IN (${placeholders})`,
+    ).bind(...targetUserIds).all<{ id: string }>()
+    if (users.results.length !== targetUserIds.length) {
+      return failOperation(env, userId, operation.id, "One or more assignees are no longer available", 409)
+    }
+    const statements: D1PreparedStatement[] = [
+      env.DB.prepare("DELETE FROM task_assignees WHERE task_id = ?").bind(operation.resource_id),
+      env.DB.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").bind(now, operation.resource_id),
+      ...targetUserIds.map(targetUserId =>
+        env.DB.prepare("INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)").bind(operation.resource_id, targetUserId),
+      ),
+    ]
+    await env.DB.batch(statements)
+    result = {
+      task_id: operation.resource_id,
+      from_assignee_user_ids: expectedUserIds,
+      to_assignee_user_ids: targetUserIds,
+    }
+  } else {
+    return failOperation(env, userId, operation.id, "Unsupported operation type")
   }
 
-  const result = { task_id: operation.resource_id, from_status: expected.status, to_status: payload.status }
   const finalized = await env.DB.prepare(
     "UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved'",
   ).bind(now, JSON.stringify(result), operation.id).run()
@@ -206,8 +315,21 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     return jsonError("Operation state changed during execution; refresh the operation history", 409)
   }
   await addEvent(env, operation.id, userId, "executed", result)
-
   return Response.json({ operation: { id: operation.id, status: "executed", result } })
+}
+
+async function failOperation(
+  env: Env,
+  userId: string,
+  operationId: string,
+  reason: string,
+  status = 500,
+): Promise<Response> {
+  const failed = await env.DB.prepare(
+    "UPDATE ai_operations SET status = 'failed', failure_reason = ? WHERE id = ? AND status = 'approved'",
+  ).bind(reason, operationId).run()
+  if (failed.meta.changes === 1) await addEvent(env, operationId, userId, "failed", { reason })
+  return jsonError(reason, status)
 }
 
 export async function handleAiOperations(
