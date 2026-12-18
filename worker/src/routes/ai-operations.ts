@@ -57,9 +57,10 @@ function isValidDeadline(value: unknown): value is string | null {
   if (value === null) return true
   if (typeof value !== "string" || value.length > 40) return false
   if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/.test(value)) return false
-  const timestamp = Date.parse(value)
-  if (!Number.isFinite(timestamp)) return false
-  const year = Number(value.slice(0, 4))
+  const datePart = value.slice(0, 10)
+  const timestamp = Date.parse(datePart)
+  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== datePart) return false
+  const year = Number(datePart.slice(0, 4))
   return year >= 2000 && year <= 2100
 }
 
@@ -261,7 +262,8 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
   } else if (operation.operation_type === "task.deadline.update") {
     const targetDeadline = payload.due_at
     const expectedDeadline = expected.due_at
-    if (!isValidDeadline(targetDeadline) || !isValidDeadline(expectedDeadline)) {
+    if (!isValidDeadline(targetDeadline) ||
+        !(typeof expectedDeadline === "string" || expectedDeadline === null)) {
       return failOperation(env, userId, operation.id, "Stored operation deadline is invalid")
     }
     const update = await env.DB.prepare(
