@@ -145,7 +145,7 @@ function buildOperationalRecommendations(
         break
       case "budget_item_overrun":
         recommendations.push({
-          id: signal.key, priority: "high",
+          id: signal.key, priority: "medium",
           title: "予算項目ごとの超過を確認する",
           reason: "予算額を購入記録の利用額が上回っている項目があります。",
           evidence: signal.description,
