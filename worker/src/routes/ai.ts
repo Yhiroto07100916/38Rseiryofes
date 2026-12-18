@@ -254,7 +254,7 @@ export function getExplicitTaskAssigneeTarget(
   users: Array<{ id: string; name: string; nickname: string | null }>,
 ): string | null {
   if (!/(担当|割り当て|アサイン)/.test(message) ||
-      !/(変更|入れ替|追加|にして|にする|に設定)/.test(message)) return null
+      !/(変更|入れ替|にして|にする|に設定)/.test(message)) return null
   const matches = users.filter(user =>
     (user.name.trim().length >= 2 && message.includes(user.name.trim())) ||
     (user.nickname?.trim().length >= 2 && message.includes(user.nickname.trim())),
@@ -1103,7 +1103,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "あなた自身は読み取り専用であり、データを直接変更できません。会話だけで操作を実行したと主張してはいけません。",
       "利用者が明示的にタスク変更を依頼し、対象タスク名と変更内容が一意かつ明確な場合だけ、回答末尾に <operation_proposal>...</operation_proposal> を1つ付けてください。提案は task_id・type・変更値・reason を持つJSONです。",
       "進捗変更は type=task.status.update と status=todo|in_progress|review|done、期限変更は type=task.deadline.update と due_at=YYYY-MM-DD または null、担当者変更は type=task.assignees.update と assignee_user_ids=[ユーザーID,...] を使います。",
-      "期限変更では利用者が具体的な日付を明示した場合だけ提案し、日付を推測しないでください。担当者変更では利用者が変更先の担当者名を1人だけ明示した場合に限り、その1人だけを新しい直接担当者として提案してください。担当ロールの割当は変更しません。",
+      "期限変更では利用者が具体的な日付を明示した場合だけ提案し、日付を推測しないでください。担当者変更では利用者が変更先の担当者名を1人だけ明示し、担当者の置き換えを明確に依頼した場合に限り、その1人だけを新しい直接担当者として提案してください。追加割当や担当ロールの割当は変更しません。期限を解除する場合は、利用者が期限解除を明示した場合だけ due_at=null を提案してください。",
       "対象タスク名がメッセージに明記されていない、変更内容が曖昧、複数候補、権限がない場合は操作提案タグを絶対に出さないでください。会話だけで変更を実行したと主張してはいけません。",
       "操作提案に使えるタスクと操作権限:",
       JSON.stringify(allowedProposalTasks),
