@@ -130,11 +130,17 @@ async function getAuthorizedContext(
     name: string
     nickname: string | null
   }>()
+  const currentUserRoles = await env.DB.prepare(
+    "SELECT r.id, r.name FROM user_roles ur INNER JOIN roles r ON r.id = ur.role_id " +
+    "WHERE ur.user_id = ? ORDER BY r.name",
+  ).bind(userId).all<{ id: string; name: string }>()
+
   if (currentUser) {
     context.current_user = {
       id: currentUser.id,
       name: currentUser.name,
       nickname: currentUser.nickname,
+      roles: currentUserRoles.results,
     }
   }
 
@@ -180,6 +186,14 @@ async function getAuthorizedContext(
         }>()
       : { results: [] as Array<{ task_id: string; id: string; name: string; nickname: string | null }> }
 
+    const taskRoles = taskIds.length
+      ? await env.DB.prepare(
+          "SELECT tr.task_id, r.id, r.name FROM task_roles tr " +
+          "INNER JOIN roles r ON r.id = tr.role_id " +
+          "WHERE tr.task_id IN (" + taskPlaceholders + ") ORDER BY tr.task_id, r.name",
+        ).bind(...taskIds).all<{ task_id: string; id: string; name: string }>()
+      : { results: [] as Array<{ task_id: string; id: string; name: string }> }
+
     const assigneesByTask = new Map<string, Array<{ id: string; name: string; nickname: string | null }>>()
     for (const assignee of assignees.results) {
       const list = assigneesByTask.get(assignee.task_id) ?? []
@@ -191,15 +205,26 @@ async function getAuthorizedContext(
       assigneesByTask.set(assignee.task_id, list)
     }
 
+    const rolesByTask = new Map<string, Array<{ id: string; name: string }>>()
+    for (const role of taskRoles.results) {
+      const list = rolesByTask.get(role.task_id) ?? []
+      list.push({ id: role.id, name: role.name })
+      rolesByTask.set(role.task_id, list)
+    }
+    const currentUserRoleIds = new Set(currentUserRoles.results.map(role => role.id))
+
     context.tasks = {
       status_counts: summary.results,
       items: tasks.results.map(task => {
         const assignedUsers = assigneesByTask.get(task.id) ?? []
+        const assignedRoles = rolesByTask.get(task.id) ?? []
         return {
           ...task,
           description: task.description?.slice(0, 240) ?? null,
           assignees: assignedUsers,
+          assigned_roles: assignedRoles,
           assigned_to_current_user: assignedUsers.some(user => user.id === userId),
+          assigned_to_current_user_role: assignedRoles.some(role => currentUserRoleIds.has(role.id)),
         }
       }),
       truncated: tasks.results.length === 40,
