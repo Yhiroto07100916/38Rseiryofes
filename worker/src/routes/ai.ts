@@ -237,6 +237,9 @@ export function getExplicitTaskStatusTarget(message: string): TaskStatus | null 
 
 export function getExplicitTaskDeadlineTarget(message: string): string | null {
   const matches = [...message.matchAll(/\b(20\d{2}-\d{2}-\d{2})\b/g)]
+  if (matches.length === 0 && /(期限|締切|〆切)/.test(message) && /(解除|削除|なし|未設定)/.test(message)) {
+    return "__clear__"
+  }
   if (matches.length !== 1 || !/(期限|締切|〆切)/.test(message)) return null
   const date = matches[0][1]
   const timestamp = Date.parse(date)
@@ -250,7 +253,8 @@ export function getExplicitTaskAssigneeTarget(
   message: string,
   users: Array<{ id: string; name: string; nickname: string | null }>,
 ): string | null {
-  if (!/(担当|割り当て|アサイン)/.test(message)) return null
+  if (!/(担当|割り当て|アサイン)/.test(message) ||
+      !/(変更|入れ替|追加|にして|にする|に設定)/.test(message)) return null
   const matches = users.filter(user =>
     (user.name.trim().length >= 2 && message.includes(user.name.trim())) ||
     (user.nickname?.trim().length >= 2 && message.includes(user.nickname.trim())),
@@ -347,8 +351,7 @@ export function extractOperationProposal(
 
     if (type === "task.assignees.update" && task.allowed_operations.includes(type) &&
         Array.isArray(parsed.assignee_user_ids) &&
-        parsed.assignee_user_ids.length > 0 &&
-        parsed.assignee_user_ids.length <= 10 &&
+        parsed.assignee_user_ids.length === 1 &&
         parsed.assignee_user_ids.every(id => typeof id === "string" && allowedUsers.some(user => user.id === id))) {
       const targetIds = [...new Set(parsed.assignee_user_ids as string[])].sort()
       const currentIds = task.assignees.map(user => user.id).sort()
@@ -1100,7 +1103,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "あなた自身は読み取り専用であり、データを直接変更できません。会話だけで操作を実行したと主張してはいけません。",
       "利用者が明示的にタスク変更を依頼し、対象タスク名と変更内容が一意かつ明確な場合だけ、回答末尾に <operation_proposal>...</operation_proposal> を1つ付けてください。提案は task_id・type・変更値・reason を持つJSONです。",
       "進捗変更は type=task.status.update と status=todo|in_progress|review|done、期限変更は type=task.deadline.update と due_at=YYYY-MM-DD または null、担当者変更は type=task.assignees.update と assignee_user_ids=[ユーザーID,...] を使います。",
-      "期限変更では利用者が具体的な日付を明示した場合だけ提案し、日付を推測しないでください。担当者変更では利用者が担当者名を明示した場合だけ提案し、既存担当者を維持する必要がある場合は現在の担当者IDも含めてください。",
+      "期限変更では利用者が具体的な日付を明示した場合だけ提案し、日付を推測しないでください。担当者変更では利用者が変更先の担当者名を1人だけ明示した場合に限り、その1人だけを新しい直接担当者として提案してください。担当ロールの割当は変更しません。",
       "対象タスク名がメッセージに明記されていない、変更内容が曖昧、複数候補、権限がない場合は操作提案タグを絶対に出さないでください。会話だけで変更を実行したと主張してはいけません。",
       "操作提案に使えるタスクと操作権限:",
       JSON.stringify(allowedProposalTasks),
@@ -1134,7 +1137,9 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       proposal?.type === "task.status.update"
         ? explicitTargetStatus === proposal.target_status && explicitTaskId === proposal.task_id ? proposal : null
         : proposal?.type === "task.deadline.update"
-          ? explicitDeadline === proposal.target_due_at && explicitTaskId === proposal.task_id ? proposal : null
+          ? (proposal.target_due_at === null
+              ? explicitDeadline === "__clear__"
+              : explicitDeadline === proposal.target_due_at) && explicitTaskId === proposal.task_id ? proposal : null
           : proposal?.type === "task.assignees.update"
             ? Boolean(explicitAssigneeId && proposal.target_assignee_user_ids.includes(explicitAssigneeId) && explicitTaskId === proposal.task_id) ? proposal : null
             : null
