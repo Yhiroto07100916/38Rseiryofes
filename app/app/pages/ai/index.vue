@@ -549,6 +549,7 @@
 </template>
 
 <script setup lang="ts">
+import { jstDateKey } from '~/utils/jst'
 import { computed, nextTick, onMounted, ref } from 'vue'
 
 type AiOperationProposal =
@@ -741,7 +742,11 @@ function assigneeNames(ids: unknown) {
 
 function deadlineLabel(value: unknown) {
   if (typeof value !== 'string' || !value) return '期限なし'
-  return value.slice(0, 10)
+  try {
+    return jstDateKey(value)
+  } catch {
+    return value.slice(0, 10)
+  }
 }
 
 function proposalSummary(proposal: AiOperationProposal) {
