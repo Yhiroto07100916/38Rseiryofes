@@ -755,10 +755,14 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "カレンダーの件数は予定の開始日時が今から7日・30日以内のものです。予定の重複や参加可能性を、この件数だけから断定しないでください。",
       "提出物の未完了はcompleted・cancelled以外の状態です。提出物一覧は最大20件、議事録一覧は最大10件の抜粋なので、抜粋だけから全体件数を推測しないでください。",
       "cross_domain_analysis.signals は複数領域の集計から抽出した確認候補です。異なる領域の件数を単純合算せず、同じ案件の重複や因果関係を推測しないでください。各シグナルの根拠となる領域の情報を照合し、確認できる事実・可能性・提案を分けてください。権限がない領域は情報が存在しないのではなく、参照できない可能性があります。",
+      "operational_recommendations はWorkerが権限のある集計値から作った確認候補です。回答では必要に応じて優先順位・理由・根拠・次の行動を簡潔に説明し、根拠の件数を変更したり、実行済みと表現したりしないでください。",
       "あなたは読み取り専用です。タスク・予定・お知らせ・会計などのデータを作成、変更、削除したと主張してはいけません。",
       "参照可能なデータがない場合は、その旨を伝えてください。",
       "現在の情報:",
-      JSON.stringify(authorized.context),
+      JSON.stringify({
+        ...authorized.context,
+        operational_recommendations: authorized.recommendations,
+      }),
     ].join("\n\n")
 
     const response = await runModel(env, [
