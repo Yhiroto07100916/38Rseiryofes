@@ -763,6 +763,27 @@ export async function getAuthorizedContext(
       next_30_days_count: number
     }>()
     const upcomingEvents = Number(calendarLoad?.next_7_days_count ?? 0)
+    const taskRelationships = canViewTasks
+      ? await env.DB.prepare(
+          "SELECT e.id AS event_id, e.title AS event_title, e.starts_at, " +
+          "COUNT(DISTINCT tce.task_id) AS linked_task_count, " +
+          "COUNT(DISTINCT CASE WHEN t.status != 'done' THEN t.id END) AS open_linked_task_count, " +
+          "COUNT(DISTINCT CASE WHEN t.status = 'done' THEN t.id END) AS completed_linked_task_count " +
+          "FROM calendar_events e " +
+          "LEFT JOIN task_calendar_events tce ON tce.event_id = e.id " +
+          "LEFT JOIN tasks t ON t.id = tce.task_id " +
+          "WHERE e.starts_at < ? AND (e.ends_at IS NULL OR e.ends_at >= ?) " +
+          "GROUP BY e.id, e.title, e.starts_at " +
+          "ORDER BY e.starts_at ASC LIMIT 30",
+        ).bind(futureIso, nowIso).all<{
+          event_id: string
+          event_title: string
+          starts_at: string
+          linked_task_count: number
+          open_linked_task_count: number
+          completed_linked_task_count: number
+        }>()
+      : null
     if (upcomingEvents > 0) {
       crossDomainSignals.push({
         key: "upcoming_events",
@@ -777,6 +798,24 @@ export async function getAuthorizedContext(
       operational_analysis: {
         upcoming_7_days_count: Number(calendarLoad?.next_7_days_count ?? 0),
         upcoming_30_days_count: Number(calendarLoad?.next_30_days_count ?? 0),
+        ...(taskRelationships ? {
+          task_relationships: {
+            event_count: taskRelationships.results.length,
+            events_with_tasks_count: taskRelationships.results.filter(item => Number(item.linked_task_count) > 0).length,
+            events_without_tasks_count: taskRelationships.results.filter(item => Number(item.linked_task_count) === 0).length,
+            linked_task_count: taskRelationships.results.reduce((total, item) => total + Number(item.linked_task_count), 0),
+            events: taskRelationships.results.map(item => ({
+              event_id: item.event_id,
+              event_title: item.event_title,
+              starts_at: item.starts_at,
+              linked_task_count: Number(item.linked_task_count),
+              open_linked_task_count: Number(item.open_linked_task_count),
+              completed_linked_task_count: Number(item.completed_linked_task_count),
+            })),
+            truncated: taskRelationships.results.length === 30,
+            note: "タスクとの関連付け件数です。予定にタスクがないこと自体は準備漏れを意味しません。関連タスク数はイベントごとの関連数であり、全体のユニークタスク数ではありません。",
+          },
+        } : {}),
       },
       events: events.results.map(event => ({
         ...event,
@@ -1145,7 +1184,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "準備状況を分析するときは、事実・懸念点・提案を分けてください。operational_analysisの数値はWorkerが全件を集計した値です。itemsは最大40件、assignment_distributionは最大10人の抜粋なので、一覧の件数から全体数を推測しないでください。",
       "期限超過・7日以内期限・期限未設定・高優先度・未割当の件数は、Workerが計算した値をそのまま使ってください。担当タスク件数は作業量や負荷そのものを示すとは限らないため、担当者の能力・負担を断定せず、件数上の偏りの可能性として表現してください。",
       "tasks.operational_analysis.role_progress は活動ロールに割り当てられたタスクの進捗集計です。活動ロールが班と明示的に確認できない限り班と呼ばず、ロール別の傾向として説明してください。複数ロールに割り当てられたタスクは各ロールに重複計上されるため、ロール別件数を合算して全体件数にしてはいけません。完了率の分母はそのロールに割り当てられた全タスク数です。ロール別の件数だけで班や担当者の能力・負担を断定しないでください。",
-      "カレンダーの件数は予定の開始日時が今から7日・30日以内のものです。予定の重複や参加可能性を、この件数だけから断定しないでください。",
+      "カレンダーの件数は予定の開始日時が今から7日・30日以内のものです。予定の重複や参加可能性を、この件数だけから断定しないでください。tasks.view と schedule.view の両方がある場合、calendar.operational_analysis.task_relationships に予定ごとの関連タスク数が含まれます。予定に関連タスクがないことだけで準備漏れと断定せず、必要性を確認する提案にとどめてください。",
       "提出物の未完了はcompleted・cancelled以外の状態です。提出物一覧は最大20件、議事録一覧は最大10件の抜粋なので、抜粋だけから全体件数を推測しないでください。",
       "cross_domain_analysis.signals は複数領域の集計から抽出した確認候補です。異なる領域の件数を単純合算せず、同じ案件の重複や因果関係を推測しないでください。各シグナルの根拠となる領域の情報を照合し、確認できる事実・可能性・提案を分けてください。権限がない領域は情報が存在しないのではなく、参照できない可能性があります。",
       "operational_recommendations はWorkerが権限のある集計値から作った確認候補です。回答では必要に応じて優先順位・理由・根拠・次の行動を簡潔に説明し、根拠の件数を変更したり、実行済みと表現したりしないでください。",
