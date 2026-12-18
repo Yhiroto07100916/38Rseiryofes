@@ -253,12 +253,25 @@ export function getExplicitTaskAssigneeTarget(
   message: string,
   users: Array<{ id: string; name: string; nickname: string | null }>,
 ): string | null {
-  if (!/(担当|割り当て|アサイン)/.test(message) ||
-      !/(変更|入れ替|にして|にする|に設定)/.test(message)) return null
-  const matches = users.filter(user =>
-    (user.name.trim().length >= 2 && message.includes(user.name.trim())) ||
-    (user.nickname?.trim().length >= 2 && message.includes(user.nickname.trim())),
-  )
+  const matches = users.filter(user => {
+    const aliases = [user.name, user.nickname]
+      .filter((value): value is string => Boolean(value && value.trim().length >= 2))
+      .flatMap(value => [value.trim(), `${value.trim()}さん`])
+    return aliases.some(alias => [
+      `担当を${alias}に変更`,
+      `担当者を${alias}に変更`,
+      `担当を${alias}にして`,
+      `担当者を${alias}にして`,
+      `担当を${alias}に設定`,
+      `担当者を${alias}に設定`,
+      `${alias}を担当に変更`,
+      `${alias}を担当者に変更`,
+      `${alias}を担当にして`,
+      `${alias}を担当者にして`,
+      `${alias}に担当を変更`,
+      `${alias}に担当者を変更`,
+    ].some(phrase => message.includes(phrase)))
+  })
   const ids = [...new Set(matches.map(user => user.id))]
   return ids.length === 1 ? ids[0] : null
 }
