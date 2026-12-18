@@ -350,7 +350,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
         response.usage?.completion_tokens ?? 0,
         completedAt,
         userId,
-        utcDate(),
+        usageDate,
       ),
     ])
 
