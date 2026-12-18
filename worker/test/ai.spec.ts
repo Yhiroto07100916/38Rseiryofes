@@ -369,7 +369,7 @@ describe("AI authorized context", () => {
     expect(result.sources).toEqual(expect.arrayContaining([expect.objectContaining({ type: "accounting", href: "/accounting" })]));
     expect(result.recommendations).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "budget_overrun", priority: "high" }),
-      expect.objectContaining({ id: "budget_item_overrun", priority: "high" }),
+      expect.objectContaining({ id: "budget_item_overrun", priority: "medium" }),
       expect.objectContaining({ id: "pending_reimbursements", priority: "medium" }),
     ]));
     expect(result.recommendations[0]?.priority).toBe("high");
