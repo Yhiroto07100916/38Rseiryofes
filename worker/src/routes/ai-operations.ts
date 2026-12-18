@@ -39,17 +39,6 @@ async function canAccessTask(env: Env, userId: string, taskId: string): Promise<
   return Boolean(result)
 }
 
-function eventStatement(operationId: string, actorId: string, eventType: string, details: Record<string, unknown>) {
-  return {
-    statement: null,
-    id: crypto.randomUUID(),
-    operationId,
-    actorId,
-    eventType,
-    details,
-  }
-}
-
 async function addEvent(
   env: Env,
   operationId: string,
@@ -221,12 +210,8 @@ export async function handleAiOperations(
     })) })
   }
 
-  if (pathParts.length === 2 && pathParts[0] === "operations" && pathParts[1] === "events" && request.method === "GET") {
-    return jsonError("Operation id is required", 400)
-  }
-
-  if (pathParts.length === 2 && pathParts[0] === "operations" && request.method === "POST" && pathParts[1].endsWith(":approve")) {
-    const operationId = pathParts[1].slice(0, -8)
+  if (pathParts.length === 3 && pathParts[0] === "operations" && pathParts[2] === "approve" && request.method === "POST") {
+    const operationId = pathParts[1]
     const operation = await env.DB.prepare(
       "SELECT * FROM ai_operations WHERE id = ? AND user_id = ?",
     ).bind(operationId, userId).first<OperationRow>()
@@ -234,8 +219,8 @@ export async function handleAiOperations(
     return approveOperation(env, userId, operation)
   }
 
-  if (pathParts.length === 2 && pathParts[0] === "operations" && request.method === "POST" && pathParts[1].endsWith(":reject")) {
-    const operationId = pathParts[1].slice(0, -7)
+  if (pathParts.length === 3 && pathParts[0] === "operations" && pathParts[2] === "reject" && request.method === "POST") {
+    const operationId = pathParts[1]
     const operation = await env.DB.prepare(
       "SELECT id, status FROM ai_operations WHERE id = ? AND user_id = ?",
     ).bind(operationId, userId).first<{ id: string; status: OperationStatus }>()
@@ -250,21 +235,29 @@ export async function handleAiOperations(
     return Response.json({ operation: { id: operationId, status: "rejected" } })
   }
 
-  if (pathParts.length === 2 && pathParts[0] === "operations" && request.method === "GET") {
+  if (pathParts.length === 3 && pathParts[0] === "operations" && pathParts[2] === "events" && request.method === "GET") {
     const operation = await env.DB.prepare(
-      "SELECT id, operation_type, resource_id, status FROM ai_operations WHERE id = ? AND user_id = ?",
-    ).bind(pathParts[1], userId).first<{ id: string; operation_type: string; resource_id: string; status: string }>()
+      "SELECT id FROM ai_operations WHERE id = ? AND user_id = ?",
+    ).bind(pathParts[1], userId).first<{ id: string }>()
     if (!operation) return jsonError("Operation not found", 404)
     const events = await env.DB.prepare(
       "SELECT id, actor_id, event_type, details_json, created_at FROM ai_operation_events WHERE operation_id = ? ORDER BY created_at ASC",
     ).bind(operation.id).all<{ id: string; actor_id: string | null; event_type: string; details_json: string; created_at: string }>()
-    return Response.json({ operation, events: events.results.map(event => ({
+    return Response.json({ events: events.results.map(event => ({
       id: event.id,
       actor_id: event.actor_id,
       event_type: event.event_type,
       details: JSON.parse(event.details_json),
       created_at: event.created_at,
     })) })
+  }
+
+  if (pathParts.length === 2 && pathParts[0] === "operations" && request.method === "GET") {
+    const operation = await env.DB.prepare(
+      "SELECT id, operation_type, resource_id, status FROM ai_operations WHERE id = ? AND user_id = ?",
+    ).bind(pathParts[1], userId).first<{ id: string; operation_type: string; resource_id: string; status: string }>()
+    if (!operation) return jsonError("Operation not found", 404)
+    return Response.json({ operation })
   }
 
   return jsonError("Not Found", 404)
