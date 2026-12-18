@@ -215,7 +215,7 @@ Toolごとに既存の権限キーを再確認し、呼び出し直前に `hasPe
 
 ### 初期版で未実装・要検証
 
-- コミット `2c8f625` ではWorker tests、Nuxt typecheck、Nuxt buildを含むCIが成功。タスク優先順位・上限表示の追加変更（最新コミット `2041c51`）はCI未実行のため、再確認が必要。
+- CIの実行結果はPR #171で管理する。Worker/API/UIに変更を加えた場合は、最新コミットに対するWorker tests・Nuxt typecheck・Nuxt buildの結果を確認する。
 - 実際のWorkers AI推論、日本語品質、Neurons消費量は未計測。
 - モデルにTool callingを実行させる方式はまだ使わず、Worker側で許可済みデータを事前収集する方式。
 - 台本・会計・提出物・議事録などの情報は、初期版ではまだAIに渡さない。
