@@ -437,7 +437,8 @@ describe("AI operation proposal extraction", () => {
 
   it("extracts a proposal only for a task in the authorized candidate list", () => {
     const result = extractOperationProposal(
-      "衣装資料の作成を進行中にする提案です。\\n<operation_proposal>{\\"task_id\\":\\"task-1\\",\\"status\\":\\"in_progress\\",\\"reason\\":\\"作業を開始したため\\"}</operation_proposal>",
+      `衣装資料の作成を進行中にする提案です。
+<operation_proposal>{"task_id":"task-1","status":"in_progress","reason":"作業を開始したため"}</operation_proposal>`,
       allowedTasks,
     );
     expect(result.answer).toBe("衣装資料の作成を進行中にする提案です。");
@@ -452,7 +453,7 @@ describe("AI operation proposal extraction", () => {
 
   it("does not create proposals for unknown tasks", () => {
     const result = extractOperationProposal(
-      "<operation_proposal>{\\"task_id\\":\\"other-task\\",\\"status\\":\\"done\\"}</operation_proposal>",
+      `<operation_proposal>{"task_id":"other-task","status":"done"}</operation_proposal>`,
       allowedTasks,
     );
     expect(result.proposal).toBeNull();
@@ -460,11 +461,11 @@ describe("AI operation proposal extraction", () => {
 
   it("does not create proposals for invalid or unchanged statuses", () => {
     const invalid = extractOperationProposal(
-      "<operation_proposal>{\\"task_id\\":\\"task-1\\",\\"status\\":\\"deleted\\"}</operation_proposal>",
+      `<operation_proposal>{"task_id":"task-1","status":"deleted"}</operation_proposal>`,
       allowedTasks,
     );
     const unchanged = extractOperationProposal(
-      "<operation_proposal>{\\"task_id\\":\\"task-1\\",\\"status\\":\\"todo\\"}</operation_proposal>",
+      `<operation_proposal>{"task_id":"task-1","status":"todo"}</operation_proposal>`,
       allowedTasks,
     );
     expect(invalid.proposal).toBeNull();
@@ -473,7 +474,7 @@ describe("AI operation proposal extraction", () => {
 
   it("removes malformed proposal metadata from the user-visible answer", () => {
     const result = extractOperationProposal(
-      "回答です。<operation_proposal>{not-json}</operation_proposal>",
+      `回答です。<operation_proposal>{not-json}</operation_proposal>`,
       allowedTasks,
     );
     expect(result.answer).toBe("回答です。");
