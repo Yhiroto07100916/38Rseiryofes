@@ -479,6 +479,7 @@ export async function handleAiOperations(
     }
     return Response.json({ operations: visibleOperations.map(item => ({
       id: item.id,
+      is_mine: item.user_id === userId,
       type: item.operation_type,
       task_id: item.resource_id,
       source_message_id: item.source_message_id,
@@ -520,9 +521,17 @@ export async function handleAiOperations(
 
   if (pathParts.length === 2 && pathParts[1] === "events" && request.method === "GET") {
     const operation = await env.DB.prepare(
-      "SELECT id FROM ai_operations WHERE id = ? AND user_id = ?",
-    ).bind(pathParts[0], userId).first<{ id: string }>()
+      "SELECT * FROM ai_operations WHERE id = ?",
+    ).bind(pathParts[0]).first<OperationRow>()
     if (!operation) return jsonError("Operation not found", 404)
+    if (operation.user_id !== userId) {
+      const requiredPermission = operation.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
+      if (!(await isImportantOperation(env, operation)) ||
+          !(await hasPermission(env, userId, requiredPermission)) ||
+          !(await canAccessTask(env, userId, operation.resource_id))) {
+        return jsonError("Operation not found", 404)
+      }
+    }
     const events = await env.DB.prepare(`
       SELECT
         e.id,
