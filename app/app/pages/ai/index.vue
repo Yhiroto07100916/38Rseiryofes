@@ -29,9 +29,108 @@
       density="comfortable"
       class="mb-4"
     >
-      現在は読み取り専用です。AIがタスクや予定を勝手に変更することはありません。
+      AIが自動でデータを変更することはありません。タスクの進捗変更は、提案内容を確認して「承認して実行」を押した場合のみ反映されます。
       利用上限は1人1日5回、クラス全体で1日50回です。
     </v-alert>
+
+    <v-card rounded="xl" variant="outlined" class="mb-4">
+      <v-card-title class="d-flex align-center justify-space-between flex-wrap ga-2">
+        <span class="text-subtitle-1 font-weight-bold">タスク操作の提案・承認</span>
+        <v-chip size="small" color="info" variant="tonal">承認必須</v-chip>
+      </v-card-title>
+      <v-card-text>
+        <p class="text-body-2 text-medium-emphasis mb-3">
+          対象タスクと変更後の進捗を選ぶと、15分間有効な提案を作成します。作成しただけではタスクは変更されません。
+        </p>
+        <v-row dense align="center">
+          <v-col cols="12" md="6">
+            <v-select
+              v-model="operationTaskId"
+              :items="taskOptions"
+              item-title="label"
+              item-value="id"
+              label="対象タスク"
+              placeholder="タスクを選択"
+              variant="outlined"
+              density="comfortable"
+              hide-details
+              :loading="tasksLoading"
+              :disabled="operationBusy || !taskOptions.length"
+            />
+          </v-col>
+          <v-col cols="12" md="4">
+            <v-select
+              v-model="operationTargetStatus"
+              :items="taskStatusOptions"
+              item-title="title"
+              item-value="value"
+              label="変更後の進捗"
+              variant="outlined"
+              density="comfortable"
+              hide-details
+              :disabled="operationBusy"
+            />
+          </v-col>
+          <v-col cols="12" md="2">
+            <v-btn
+              block
+              color="primary"
+              variant="flat"
+              :disabled="!operationTaskId || operationBusy"
+              :loading="creatingOperation"
+              @click="createOperation"
+            >
+              提案を作成
+            </v-btn>
+          </v-col>
+        </v-row>
+        <v-alert v-if="operationError" type="error" variant="tonal" density="compact" class="mt-3">
+          {{ operationError }}
+        </v-alert>
+        <div class="d-flex align-center justify-space-between mt-5 mb-2">
+          <span class="text-subtitle-2 font-weight-bold">自分の操作履歴</span>
+          <v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="operationsLoading" @click="loadOperations">
+            更新
+          </v-btn>
+        </div>
+        <div v-if="!operations.length" class="text-body-2 text-medium-emphasis py-2">
+          操作の提案はまだありません。
+        </div>
+        <v-card
+          v-for="operation in operations"
+          :key="operation.id"
+          variant="tonal"
+          rounded="lg"
+          class="mb-2"
+        >
+          <v-card-text class="d-flex align-center justify-space-between flex-wrap ga-3">
+            <div>
+              <div class="text-body-2 font-weight-medium">
+                {{ taskTitle(operation.task_id) }}
+              </div>
+              <div class="text-caption text-medium-emphasis">
+                {{ statusLabel(operation.expected_state.status) }} → {{ statusLabel(operation.payload.status) }}
+                · {{ operationStatusLabel(operation.status) }}
+              </div>
+              <div v-if="operation.failure_reason" class="text-caption text-error mt-1">
+                {{ operation.failure_reason }}
+              </div>
+              <div v-if="operation.status === 'pending'" class="text-caption text-medium-emphasis mt-1">
+                有効期限：{{ formatOperationExpiry(operation.expires_at) }}
+              </div>
+            </div>
+            <div v-if="operation.status === 'pending'" class="d-flex ga-2">
+              <v-btn size="small" color="primary" variant="flat" :disabled="operationBusy" @click="requestApproveOperation(operation)">
+                承認して実行
+              </v-btn>
+              <v-btn size="small" color="secondary" variant="text" :disabled="operationBusy" @click="rejectOperation(operation)">
+                却下
+              </v-btn>
+            </div>
+          </v-card-text>
+        </v-card>
+      </v-card-text>
+    </v-card>
 
     <v-row>
       <v-col cols="12" md="4">
@@ -254,6 +353,24 @@
       </v-col>
     </v-row>
 
+    <v-dialog v-model="approveOperationDialog" max-width="440" :persistent="operationBusy">
+      <v-card rounded="xl">
+        <v-card-title class="text-h6">タスクの変更を実行しますか？</v-card-title>
+        <v-card-text>
+          <div class="font-weight-medium mb-2">{{ selectedOperation ? taskTitle(selectedOperation.task_id) : '' }}</div>
+          {{ selectedOperation ? statusLabel(selectedOperation.expected_state.status) : '' }}
+          から
+          {{ selectedOperation ? statusLabel(selectedOperation.payload.status) : '' }}
+          に変更します。この操作は実際のタスクに反映されます。
+        </v-card-text>
+        <v-card-actions class="px-5 pb-4">
+          <v-spacer />
+          <v-btn variant="text" :disabled="operationBusy" @click="approveOperationDialog = false">キャンセル</v-btn>
+          <v-btn color="primary" variant="flat" :loading="operationBusy" @click="approveOperation">承認して実行</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <v-dialog v-model="deleteDialog" max-width="420" :persistent="deleting">
       <v-card rounded="xl">
         <v-card-title class="text-h6">会話を削除しますか？</v-card-title>
@@ -285,7 +402,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 
 interface AiMessage {
   id: string
@@ -319,6 +436,24 @@ interface AiRecommendation {
   source_types: AiSource['type'][]
 }
 
+interface AiTaskOption {
+  id: string
+  title: string
+  status: string
+}
+
+interface AiOperation {
+  id: string
+  type: 'task.status.update'
+  task_id: string
+  payload: { status: string }
+  expected_state: { status: string }
+  status: 'pending' | 'approved' | 'executed' | 'rejected' | 'expired' | 'failed'
+  created_at: string
+  expires_at: string
+  failure_reason: string | null
+}
+
 const { apiFetch } = useApi()
 const conversations = ref<AiConversation[]>([])
 const activeConversationId = ref<string | null>(null)
@@ -332,6 +467,28 @@ const messageContainer = ref<HTMLElement | null>(null)
 const deleteDialog = ref(false)
 const deleting = ref(false)
 const conversationToDelete = ref<AiConversation | null>(null)
+const tasks = ref<AiTaskOption[]>([])
+const operations = ref<AiOperation[]>([])
+const operationTaskId = ref<string | null>(null)
+const operationTargetStatus = ref('in_progress')
+const tasksLoading = ref(false)
+const operationsLoading = ref(false)
+const creatingOperation = ref(false)
+const operationBusy = ref(false)
+const operationError = ref('')
+const approveOperationDialog = ref(false)
+const selectedOperation = ref<AiOperation | null>(null)
+
+const taskOptions = computed(() => tasks.value.map(task => ({
+  id: task.id,
+  label: `${task.title} · ${statusLabel(task.status)}`,
+})))
+const taskStatusOptions = [
+  { title: '未着手', value: 'todo' },
+  { title: '進行中', value: 'in_progress' },
+  { title: '確認待ち', value: 'review' },
+  { title: '完了', value: 'done' },
+]
 
 const suggestedPrompts = [
   '今の準備状況をまとめて',
@@ -344,6 +501,116 @@ const suggestedPrompts = [
   'タスク・予定・提出物を横断して、今優先すべきことを整理して',
   '会計の収支・予算超過・未精算の立替を確認して',
 ]
+
+function statusLabel(status: string) {
+  return ({
+    todo: '未着手',
+    in_progress: '進行中',
+    review: '確認待ち',
+    done: '完了',
+  } as Record<string, string>)[status] ?? status
+}
+
+function operationStatusLabel(status: AiOperation['status']) {
+  return ({
+    pending: '承認待ち',
+    approved: '承認済み・実行待ち',
+    executed: '実行済み',
+    rejected: '却下',
+    expired: '期限切れ',
+    failed: '実行失敗',
+  })[status]
+}
+
+function taskTitle(taskId: string) {
+  return tasks.value.find(task => task.id === taskId)?.title ?? `タスク（${taskId.slice(0, 8)}）`
+}
+
+function formatOperationExpiry(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('ja-JP')
+}
+
+async function loadTasks() {
+  tasksLoading.value = true
+  try {
+    const response = await apiFetch<{ tasks: AiTaskOption[] }>('/api/tasks')
+    tasks.value = response.tasks
+  } catch {
+    tasks.value = []
+  } finally {
+    tasksLoading.value = false
+  }
+}
+
+async function loadOperations() {
+  operationsLoading.value = true
+  try {
+    const response = await apiFetch<{ operations: AiOperation[] }>('/api/ai/operations')
+    operations.value = response.operations
+  } catch {
+    operationError.value = '操作履歴を読み込めませんでした。tasks.edit権限を確認してください。'
+  } finally {
+    operationsLoading.value = false
+  }
+}
+
+async function createOperation() {
+  if (!operationTaskId.value || creatingOperation.value) return
+  creatingOperation.value = true
+  operationError.value = ''
+  try {
+    await apiFetch('/api/ai/operations', {
+      method: 'POST',
+      body: {
+        type: 'task.status.update',
+        task_id: operationTaskId.value,
+        status: operationTargetStatus.value,
+      },
+    })
+    await loadOperations()
+  } catch (error: unknown) {
+    operationError.value = error instanceof Error ? error.message : '操作の提案を作成できませんでした。'
+  } finally {
+    creatingOperation.value = false
+  }
+}
+
+function requestApproveOperation(operation: AiOperation) {
+  selectedOperation.value = operation
+  approveOperationDialog.value = true
+}
+
+async function approveOperation() {
+  const operation = selectedOperation.value
+  if (!operation || operationBusy.value) return
+  operationBusy.value = true
+  operationError.value = ''
+  try {
+    await apiFetch(`/api/ai/operations/${operation.id}/approve`, { method: 'POST' })
+    approveOperationDialog.value = false
+    selectedOperation.value = null
+    await Promise.all([loadOperations(), loadTasks()])
+  } catch (error: unknown) {
+    operationError.value = error instanceof Error ? error.message : '承認・実行に失敗しました。最新のタスク状態を確認してください。'
+  } finally {
+    operationBusy.value = false
+  }
+}
+
+async function rejectOperation(operation: AiOperation) {
+  if (operationBusy.value) return
+  operationBusy.value = true
+  operationError.value = ''
+  try {
+    await apiFetch(`/api/ai/operations/${operation.id}/reject`, { method: 'POST' })
+    await loadOperations()
+  } catch (error: unknown) {
+    operationError.value = error instanceof Error ? error.message : '提案を却下できませんでした。'
+  } finally {
+    operationBusy.value = false
+  }
+}
 
 async function loadConversations() {
   try {
@@ -482,6 +749,8 @@ async function sendMessage() {
 
 onMounted(() => {
   void loadConversations()
+  void loadTasks()
+  void loadOperations()
 })
 </script>
 
