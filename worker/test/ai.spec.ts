@@ -13,6 +13,7 @@ const fixtures: Array<{
   userIds: string[];
   roleId: string;
   taskId: string;
+  taskIds: string[];
   eventId: string;
 }> = [];
 
@@ -21,8 +22,13 @@ async function createContextFixture() {
     userIds: [crypto.randomUUID(), crypto.randomUUID()],
     roleId: crypto.randomUUID(),
     taskId: crypto.randomUUID(),
+    taskIds: [],
     eventId: crypto.randomUUID(),
   };
+  fixture.taskIds = [
+    fixture.taskId,
+    ...Array.from({ length: 40 }, () => crypto.randomUUID()),
+  ];
   fixtures.push(fixture);
 
   const [actorId, otherUserId] = fixture.userIds;
@@ -39,9 +45,15 @@ async function createContextFixture() {
     env.DB.prepare(
       "INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)",
     ).bind(actorId, fixture.roleId),
-    env.DB.prepare(
-      "INSERT INTO tasks (id, title, scope, created_by) VALUES (?, ?, 'class', ?)",
-    ).bind(fixture.taskId, "AIコンテキスト確認タスク", actorId),
+    ...fixture.taskIds.map((taskId, index) =>
+      env.DB.prepare(
+        "INSERT INTO tasks (id, title, scope, created_by) VALUES (?, ?, 'class', ?)",
+      ).bind(
+        taskId,
+        index === 0 ? "AIコンテキスト確認タスク" : `AIテスト対象外タスク-${index}`,
+        actorId,
+      ),
+    ),
     env.DB.prepare(
       "INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?), (?, ?)",
     ).bind(fixture.taskId, actorId, fixture.taskId, otherUserId),
@@ -78,7 +90,9 @@ afterEach(async () => {
       env.DB.prepare("DELETE FROM calendar_events WHERE id = ?").bind(fixture.eventId),
       env.DB.prepare("DELETE FROM task_assignees WHERE task_id = ?").bind(fixture.taskId),
       env.DB.prepare("DELETE FROM task_roles WHERE task_id = ?").bind(fixture.taskId),
-      env.DB.prepare("DELETE FROM tasks WHERE id = ?").bind(fixture.taskId),
+      env.DB.prepare(
+        `DELETE FROM tasks WHERE id IN (${fixture.taskIds.map(() => "?").join(", ")})`,
+      ).bind(...fixture.taskIds),
       env.DB.prepare("DELETE FROM user_roles WHERE role_id = ?").bind(fixture.roleId),
       env.DB.prepare("DELETE FROM roles WHERE id = ?").bind(fixture.roleId),
       env.DB.prepare("DELETE FROM user_permissions WHERE user_id = ?").bind(fixture.userIds[0]),
@@ -144,6 +158,10 @@ describe("AI authorized context", () => {
     expect(context.current_user.roles).toEqual([
       expect.objectContaining({ id: fixture.roleId }),
     ]);
+
+    expect(context.tasks.items).toHaveLength(40);
+    expect(context.tasks.truncated).toBe(true);
+    expect(context.tasks.items[0]?.id).toBe(fixture.taskId);
 
     const task = context.tasks.items.find(item => item.id === fixture.taskId);
     expect(task?.assignees).toEqual(
