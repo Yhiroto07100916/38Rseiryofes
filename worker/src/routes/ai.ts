@@ -949,7 +949,7 @@ export async function handleAi(
   pathParts: string[],
 ): Promise<Response> {
   if (pathParts[0] === "operations") {
-    return handleAiOperations(request, env, pathParts)
+    return handleAiOperations(request, env, pathParts.slice(1))
   }
 
   const auth = await requireAuth(request, env)
