@@ -206,6 +206,9 @@ describe("AI authorized context", () => {
     const result = await getAuthorizedContext(env, fixture.userIds[0]);
     const context = result.context as {
       current_user: { id: string; roles: Array<{ id: string }> };
+      cross_domain_analysis: {
+        signals: Array<{ key: string; domain: string; severity: string; count: number }>;
+      };
       tasks: {
         truncated: boolean;
         items: Array<{
@@ -356,7 +359,7 @@ describe("AI authorized context", () => {
       }),
     ]);
     expect(taskAnalysis.role_progress_truncated).toBe(false);
-    expect(result.context.cross_domain_analysis.signals).toEqual(
+    expect(context.cross_domain_analysis.signals).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           key: "role_overdue_tasks",
