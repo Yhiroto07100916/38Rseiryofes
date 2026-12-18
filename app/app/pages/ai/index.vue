@@ -169,6 +169,47 @@
             </div>
           </div>
 
+          <div v-if="recommendations.length" class="px-4 pb-4">
+            <div class="text-subtitle-2 font-weight-bold mb-3">
+              次に取り組むとよいこと
+            </div>
+            <v-row dense>
+              <v-col
+                v-for="recommendation in recommendations"
+                :key="recommendation.id"
+                cols="12"
+                sm="6"
+              >
+                <v-card rounded="lg" variant="outlined" height="100%">
+                  <v-card-item>
+                    <template #prepend>
+                      <v-chip
+                        size="small"
+                        :color="recommendation.priority === 'high' ? 'error' : recommendation.priority === 'medium' ? 'warning' : 'secondary'"
+                        variant="tonal"
+                      >
+                        {{ recommendation.priority === 'high' ? '優先' : recommendation.priority === 'medium' ? '次点' : '確認' }}
+                      </v-chip>
+                    </template>
+                    <v-card-title class="text-body-1 text-wrap">
+                      {{ recommendation.title }}
+                    </v-card-title>
+                  </v-card-item>
+                  <v-card-text class="pt-0">
+                    <div class="text-body-2 mb-3">{{ recommendation.reason }}</div>
+                    <div class="text-caption text-medium-emphasis mb-1">根拠</div>
+                    <div class="text-body-2 mb-3">{{ recommendation.evidence }}</div>
+                    <div class="text-caption text-medium-emphasis mb-1">次の行動</div>
+                    <div class="text-body-2">{{ recommendation.action }}</div>
+                  </v-card-text>
+                </v-card>
+              </v-col>
+            </v-row>
+            <div class="text-caption text-medium-emphasis mt-2">
+              閲覧可能なデータから作った確認候補です。実際の担当・期限・対応状況を確認してから進めてください。
+            </div>
+          </div>
+
           <v-divider />
           <div class="pa-3">
             <v-alert
@@ -268,11 +309,22 @@ interface AiSource {
   count: number
 }
 
+interface AiRecommendation {
+  id: string
+  priority: 'high' | 'medium' | 'low'
+  title: string
+  reason: string
+  evidence: string
+  action: string
+  source_types: AiSource['type'][]
+}
+
 const { apiFetch } = useApi()
 const conversations = ref<AiConversation[]>([])
 const activeConversationId = ref<string | null>(null)
 const messages = ref<AiMessage[]>([])
 const sources = ref<AiSource[]>([])
+const recommendations = ref<AiRecommendation[]>([])
 const draft = ref('')
 const loading = ref(false)
 const errorMessage = ref('')
@@ -305,6 +357,7 @@ async function openConversation(conversationId: string) {
   if (loading.value) return
   errorMessage.value = ''
   sources.value = []
+  recommendations.value = []
   try {
     const response = await apiFetch<{
       conversation: AiConversation
@@ -323,6 +376,7 @@ function startNewConversation() {
   activeConversationId.value = null
   messages.value = []
   sources.value = []
+  recommendations.value = []
   draft.value = ''
   errorMessage.value = ''
 }
@@ -390,6 +444,7 @@ async function sendMessage() {
       conversation_id: string
       message: AiMessage
       sources: AiSource[]
+      recommendations: AiRecommendation[]
     }>('/api/ai/chat', {
       method: 'POST',
       body: {
@@ -404,10 +459,12 @@ async function sendMessage() {
       response.message,
     )
     sources.value = response.sources
+    recommendations.value = response.recommendations ?? []
     await loadConversations()
     await scrollToBottom()
   } catch (error: unknown) {
     messages.value = messages.value.filter(item => item.id !== temporaryId)
+    recommendations.value = []
     const status = typeof error === 'object' && error !== null && 'statusCode' in error
       ? Number((error as { statusCode?: unknown }).statusCode)
       : 0
