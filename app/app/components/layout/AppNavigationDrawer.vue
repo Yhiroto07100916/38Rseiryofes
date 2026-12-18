@@ -127,7 +127,7 @@
       <nav class="drawer-navigation">
         <template v-for="item in items" :key="item.title">
           <NuxtLink
-            v-if="(item.to !== '/notifications' || auth.isLoggedIn) && (!item.permission || auth.hasPermission(item.permission)) && (!item.permissions || item.permissions.some(permission => auth.hasPermission(permission))) && (!item.feature || siteStatus?.feature_enabled?.[item.feature] !== false)"
+            v-if="(item.to !== '/notifications' || auth.isLoggedIn) && (!item.permission || auth.hasPermission(item.permission)) && (!item.permissions || item.permissions.some(permission => auth.hasPermission(permission))) && (!item.feature || siteStatus?.feature_enabled?.[item.feature] !== false) && (!item.loginRequired || auth.isLoggedIn)"
             :to="item.to"
             class="drawer-item"
             :class="{ 'is-active': route.path === item.to }"
@@ -178,6 +178,7 @@ interface NavigationItem {
   permission?: string
   permissions?: string[]
   feature?: string
+  loginRequired?: boolean
 }
 
 const isOpen = defineModel<boolean>({
@@ -217,6 +218,7 @@ const isclassrepresentative = computed(() =>
 )
 
 const items: NavigationItem[] = [
+{ title: "AI運営パートナー", icon: "mdi-robot-outline", to: "/ai", loginRequired: true },
 { icon: "mdi-bullhorn", title: "NEWS", to: "/news", feature: "news" },
 { icon: "mdi-clipboard-check-outline", title: "提出物管理", to: "/submissions", permission: "submissions.view", feature: "submissions" },
 { icon: "mdi-cart-outline", title: "ほしい物リスト", to: "/wishlist", feature: "wishlist" },
