@@ -40,7 +40,7 @@
       </v-card-title>
       <v-card-text>
         <p class="text-body-2 text-medium-emphasis mb-3">
-          進捗・担当者・期限の変更を提案できます。提案の作成だけではタスクは変更されず、承認後にのみ反映されます（有効期限15分）。
+          進捗・直接担当者・期限の変更を提案できます。担当ロールは変更しません。提案の作成だけではタスクは変更されず、承認後にのみ反映されます（有効期限15分）。
         </p>
         <v-row dense align="center">
           <v-col cols="12">
@@ -794,9 +794,15 @@ function operationEventColor(type: AiOperationEvent['event_type']) {
 function operationEventDetail(event: AiOperationEvent) {
   const details = event.details
   if (event.event_type === 'proposed' || event.event_type === 'executed') {
-    const from = typeof details.from_status === 'string' ? statusLabel(details.from_status) : ''
-    const to = typeof details.to_status === 'string' ? statusLabel(details.to_status) : ''
-    return from && to ? `${from} → ${to}` : ''
+    if (typeof details.from_status === 'string' && typeof details.to_status === 'string') {
+      return `${statusLabel(details.from_status)} → ${statusLabel(details.to_status)}`
+    }
+    if ('from_due_at' in details || 'to_due_at' in details) {
+      return `期限：${deadlineLabel(details.from_due_at)} → ${deadlineLabel(details.to_due_at)}`
+    }
+    if (Array.isArray(details.from_assignee_user_ids) || Array.isArray(details.to_assignee_user_ids)) {
+      return `担当者：${assigneeNames(details.from_assignee_user_ids)} → ${assigneeNames(details.to_assignee_user_ids)}`
+    }
   }
   if (event.event_type === 'failed' && typeof details.reason === 'string') return details.reason
   return ''
