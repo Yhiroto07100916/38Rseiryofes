@@ -15,7 +15,7 @@ interface AiModelMessage {
 
 interface AiModelRequest {
   messages: AiModelMessage[]
-  max_tokens: number
+  max_completion_tokens: number
   temperature: number
 }
 
@@ -227,7 +227,7 @@ async function runModel(
 
   return run(MODEL, {
     messages,
-    max_tokens: 768,
+    max_completion_tokens: 768,
     temperature: 0.25,
   })
 }
