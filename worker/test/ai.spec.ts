@@ -536,6 +536,7 @@ describe("AI explicit task status intent", () => {
     expect(getExplicitTaskDeadlineTarget("期限を適当に延ばして")).toBeNull();
     expect(getExplicitTaskAssigneeTarget("衣装資料を作成するの担当を山田太郎に変更して", [{ id: "user-1", name: "山田太郎", nickname: null }])).toBe("user-1");
     expect(getExplicitTaskAssigneeTarget("担当者を決めて", [{ id: "user-1", name: "山田太郎", nickname: null }])).toBeNull();
+    expect(getExplicitTaskAssigneeTarget("衣装資料を作成するの担当を変更して。山田太郎が今の担当です。", [{ id: "user-1", name: "山田太郎", nickname: null }])).toBeNull();
     expect(getExplicitTaskTargetId("衣装資料を作成するの期限を2027-01-15に変更して", [{ id: "task-1", title: "衣装資料を作成する" }])).toBe("task-1");
   });
 
