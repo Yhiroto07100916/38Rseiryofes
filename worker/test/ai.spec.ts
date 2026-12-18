@@ -2,7 +2,7 @@ declare const __D1_MIGRATIONS__: string;
 
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { getAuthorizedContext } from "../src/routes/ai";
+import { extractOperationProposal, getAuthorizedContext } from "../src/routes/ai";
 
 beforeAll(async () => {
   const migrations = JSON.parse(__D1_MIGRATIONS__);
@@ -426,5 +426,57 @@ describe("AI authorized context", () => {
     expect(result.context).not.toHaveProperty("cross_domain_analysis");
     expect(result.sources).toEqual([]);
     expect(result.recommendations).toEqual([]);
+  });
+});
+
+
+describe("AI operation proposal extraction", () => {
+  const allowedTasks = [
+    { id: "task-1", title: "衣装資料を作成する", status: "todo" },
+  ];
+
+  it("extracts a proposal only for a task in the authorized candidate list", () => {
+    const result = extractOperationProposal(
+      "衣装資料の作成を進行中にする提案です。\\n<operation_proposal>{\\"task_id\\":\\"task-1\\",\\"status\\":\\"in_progress\\",\\"reason\\":\\"作業を開始したため\\"}</operation_proposal>",
+      allowedTasks,
+    );
+    expect(result.answer).toBe("衣装資料の作成を進行中にする提案です。");
+    expect(result.proposal).toEqual({
+      task_id: "task-1",
+      task_title: "衣装資料を作成する",
+      current_status: "todo",
+      target_status: "in_progress",
+      reason: "作業を開始したため",
+    });
+  });
+
+  it("does not create proposals for unknown tasks", () => {
+    const result = extractOperationProposal(
+      "<operation_proposal>{\\"task_id\\":\\"other-task\\",\\"status\\":\\"done\\"}</operation_proposal>",
+      allowedTasks,
+    );
+    expect(result.proposal).toBeNull();
+  });
+
+  it("does not create proposals for invalid or unchanged statuses", () => {
+    const invalid = extractOperationProposal(
+      "<operation_proposal>{\\"task_id\\":\\"task-1\\",\\"status\\":\\"deleted\\"}</operation_proposal>",
+      allowedTasks,
+    );
+    const unchanged = extractOperationProposal(
+      "<operation_proposal>{\\"task_id\\":\\"task-1\\",\\"status\\":\\"todo\\"}</operation_proposal>",
+      allowedTasks,
+    );
+    expect(invalid.proposal).toBeNull();
+    expect(unchanged.proposal).toBeNull();
+  });
+
+  it("removes malformed proposal metadata from the user-visible answer", () => {
+    const result = extractOperationProposal(
+      "回答です。<operation_proposal>{not-json}</operation_proposal>",
+      allowedTasks,
+    );
+    expect(result.answer).toBe("回答です。");
+    expect(result.proposal).toBeNull();
   });
 });
