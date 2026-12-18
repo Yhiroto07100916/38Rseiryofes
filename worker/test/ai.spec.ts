@@ -81,8 +81,8 @@ async function createContextFixture() {
       "INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?), (?, ?)",
     ).bind(fixture.taskId, actorId, fixture.taskId, otherUserId),
     env.DB.prepare(
-      "INSERT INTO task_roles (task_id, role_id) VALUES (?, ?), (?, ?)",
-    ).bind(fixture.taskId, fixture.roleId, fixture.taskIds[2], fixture.roleId),
+      "INSERT INTO task_roles (task_id, role_id) VALUES (?, ?), (?, ?), (?, ?)",
+    ).bind(fixture.taskId, fixture.roleId, fixture.taskIds[2], fixture.roleId, fixture.taskIds[3], fixture.roleId),
     env.DB.prepare(
       "INSERT INTO calendar_events (id, title, starts_at, created_by) VALUES (?, ?, ?, ?)",
     ).bind(
@@ -350,15 +350,29 @@ describe("AI authorized context", () => {
     expect(taskAnalysis.role_progress).toEqual([
       expect.objectContaining({
         role_id: fixture.roleId,
-        task_count: 2,
+        task_count: 3,
         completed_task_count: 0,
-        open_task_count: 2,
+        open_task_count: 3,
         completion_rate: 0,
         overdue_open_task_count: 1,
-        due_next_7_days_open_task_count: 0,
+        due_next_7_days_open_task_count: 1,
       }),
     ]);
     expect(taskAnalysis.role_progress_truncated).toBe(false);
+    expect(result.recommendations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "role_overdue_tasks",
+          priority: "high",
+          source_types: ["tasks"],
+        }),
+        expect.objectContaining({
+          id: "role_tasks_due_soon",
+          priority: "medium",
+          source_types: ["tasks"],
+        }),
+      ]),
+    );
     expect(context.cross_domain_analysis.signals).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
