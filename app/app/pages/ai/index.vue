@@ -240,7 +240,9 @@ const messageContainer = ref<HTMLElement | null>(null)
 
 const suggestedPrompts = [
   '今の準備状況をまとめて',
-  '期限が近いタスクを教えて',
+  '準備状況のリスクを分析して',
+  '期限超過・未割当のタスクを整理して',
+  '担当の偏りがないか確認して',
   '今後30日間の予定を整理して',
 ]
 
