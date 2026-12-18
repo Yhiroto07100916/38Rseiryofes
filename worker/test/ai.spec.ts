@@ -15,6 +15,8 @@ const fixtures: Array<{
   taskId: string;
   taskIds: string[];
   eventId: string;
+  minuteId: string;
+  submissionId: string;
 }> = [];
 
 async function createContextFixture() {
@@ -24,6 +26,8 @@ async function createContextFixture() {
     taskId: crypto.randomUUID(),
     taskIds: [] as string[],
     eventId: crypto.randomUUID(),
+    minuteId: crypto.randomUUID(),
+    submissionId: crypto.randomUUID(),
   };
   fixture.taskIds = [
     fixture.taskId,
@@ -82,9 +86,31 @@ async function createContextFixture() {
     env.DB.prepare(
       "INSERT INTO calendar_event_attendance (event_id, user_id, status) VALUES (?, ?, 'attending')",
     ).bind(fixture.eventId, actorId),
+    env.DB.prepare(
+      "INSERT INTO minutes (id, title, meeting_at, agenda, discussion, decisions, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).bind(
+      fixture.minuteId,
+      "AIテスト議事録",
+      new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+      "次回公演の準備",
+      "担当を確認する",
+      "衣装担当が資料を作成する",
+      actorId,
+    ),
+    env.DB.prepare(
+      "INSERT INTO submissions (id, title, description, destination, due_at, assigned_role_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).bind(
+      fixture.submissionId,
+      "AIテスト提出物",
+      "提出用資料",
+      "学校",
+      new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+      fixture.roleId,
+      actorId,
+    ),
   ]);
 
-  for (const permission of ["tasks.view", "schedule.view"]) {
+  for (const permission of ["tasks.view", "schedule.view", "minutes.view", "submissions.view"]) {
     await env.DB.prepare(
       "INSERT INTO user_permissions (user_id, permission_id, effect) " +
       "SELECT ?, id, 'allow' FROM permissions WHERE key = ?",
@@ -99,6 +125,8 @@ afterEach(async () => {
     await env.DB.batch([
       env.DB.prepare("DELETE FROM calendar_event_attendance WHERE event_id = ?").bind(fixture.eventId),
       env.DB.prepare("DELETE FROM calendar_events WHERE id = ?").bind(fixture.eventId),
+      env.DB.prepare("DELETE FROM minutes WHERE id = ?").bind(fixture.minuteId),
+      env.DB.prepare("DELETE FROM submissions WHERE id = ?").bind(fixture.submissionId),
       env.DB.prepare("DELETE FROM task_assignees WHERE task_id = ?").bind(fixture.taskId),
       env.DB.prepare("DELETE FROM task_roles WHERE task_id = ?").bind(fixture.taskId),
       env.DB.prepare(
@@ -184,6 +212,18 @@ describe("AI authorized context", () => {
           current_user_attendance: string | null;
         }>;
       };
+      minutes: {
+        items: Array<{ id: string; decisions: string }>;
+        truncated: boolean;
+      };
+      submissions: {
+        operational_analysis: {
+          open_count: number;
+          overdue_open_count: number;
+          due_next_7_days_open_count: number;
+        };
+        items: Array<{ id: string; assigned_role_name: string | null }>;
+      };
     };
 
     expect(context.current_user.id).toBe(fixture.userIds[0]);
@@ -236,6 +276,26 @@ describe("AI authorized context", () => {
     expect(event?.current_user_attendance).toBe("attending");
     expect(context.calendar.operational_analysis.upcoming_7_days_count).toBe(1);
     expect(context.calendar.operational_analysis.upcoming_30_days_count).toBe(1);
+
+    expect(context.minutes.items).toEqual([
+      expect.objectContaining({
+        id: fixture.minuteId,
+        decisions: "衣装担当が資料を作成する",
+      }),
+    ]);
+    expect(context.minutes.truncated).toBe(false);
+
+    expect(context.submissions.operational_analysis).toEqual({
+      open_count: 1,
+      overdue_open_count: 1,
+      due_next_7_days_open_count: 0,
+    });
+    expect(context.submissions.items).toEqual([
+      expect.objectContaining({
+        id: fixture.submissionId,
+        assigned_role_name: expect.stringContaining("AIテストロール-"),
+      }),
+    ]);
   });
 
   it("does not expose task or calendar analysis without the matching view permissions", async () => {
@@ -244,6 +304,8 @@ describe("AI authorized context", () => {
 
     expect(result.context).not.toHaveProperty("tasks");
     expect(result.context).not.toHaveProperty("calendar");
+    expect(result.context).not.toHaveProperty("minutes");
+    expect(result.context).not.toHaveProperty("submissions");
     expect(result.sources).toEqual([]);
   });
 });

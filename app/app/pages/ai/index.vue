@@ -160,7 +160,7 @@
                 v-for="source in sources"
                 :key="source.type"
                 :to="source.href"
-                :prepend-icon="source.type === 'tasks' ? 'mdi-format-list-checks' : source.type === 'calendar' ? 'mdi-calendar-month' : 'mdi-bullhorn'"
+                :prepend-icon="source.type === 'tasks' ? 'mdi-format-list-checks' : source.type === 'calendar' ? 'mdi-calendar-month' : source.type === 'minutes' ? 'mdi-notebook-outline' : source.type === 'submissions' ? 'mdi-file-document-check-outline' : 'mdi-bullhorn'"
                 variant="outlined"
                 size="small"
               >
@@ -262,7 +262,7 @@ interface AiConversation {
 }
 
 interface AiSource {
-  type: 'tasks' | 'calendar' | 'news'
+  type: 'tasks' | 'calendar' | 'news' | 'minutes' | 'submissions'
   label: string
   href: string
   count: number
@@ -287,6 +287,8 @@ const suggestedPrompts = [
   '期限超過・未割当のタスクを整理して',
   '担当の偏りがないか確認して',
   '今後30日間の予定を整理して',
+  '議事録から決定事項と未対応事項を整理して',
+  '提出物の期限・進捗を確認して',
 ]
 
 async function loadConversations() {
