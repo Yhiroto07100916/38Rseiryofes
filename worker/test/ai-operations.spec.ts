@@ -121,6 +121,19 @@ describe("AI approval-gated operations", () => {
       "SELECT event_type FROM ai_operation_events WHERE operation_id = ? ORDER BY created_at, rowid",
     ).bind(proposalBody.operation.id).all<{ event_type: string }>();
     expect(events.results.map(item => item.event_type)).toEqual(["proposed", "approved", "executed"]);
+
+    const auditResponse = await SELF.fetch(
+      `http://example.com/api/ai/operations/${proposalBody.operation.id}/events`,
+      { headers: { Cookie: fixture.cookie } },
+    );
+    expect(auditResponse.status).toBe(200);
+    expect(await auditResponse.json()).toMatchObject({
+      events: [
+        { event_type: "proposed", actor_name: "AI操作テスト" },
+        { event_type: "approved", actor_name: "AI操作テスト" },
+        { event_type: "executed", actor_name: "AI操作テスト", details: { from_status: "todo", to_status: "in_progress" } },
+      ],
+    });
   });
 
   it("rejects a proposal without changing the task", async () => {
@@ -165,5 +178,11 @@ describe("AI approval-gated operations", () => {
       { method: "POST", headers: { Cookie: other.cookie } },
     );
     expect(approved.status).toBe(404);
+
+    const events = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/events`,
+      { headers: { Cookie: other.cookie } },
+    );
+    expect(events.status).toBe(404);
   });
 });
