@@ -8,7 +8,13 @@ beforeAll(async () => {
   await applyD1Migrations(env.DB, migrations);
 });
 
-const fixtures: Array<{ userId: string; sessionId: string; taskId: string }> = [];
+const fixtures: Array<{
+  userId: string;
+  sessionId: string;
+  taskId: string;
+  conversationId: string;
+  sourceMessageId: string;
+}> = [];
 
 async function createFixture() {
   const fixture = {
@@ -86,6 +92,12 @@ describe("AI approval-gated operations", () => {
       source_message_id: fixture.sourceMessageId,
       from_status: "todo",
       to_status: "in_progress",
+    });
+
+    const duplicateProposal = await propose(fixture.cookie, fixture.taskId, "in_progress", fixture.sourceMessageId);
+    expect(duplicateProposal.status).toBe(200);
+    expect(await duplicateProposal.json()).toMatchObject({
+      operation: { id: proposalBody.operation.id, status: "pending" },
     });
 
     const beforeApproval = await env.DB.prepare("SELECT status FROM tasks WHERE id = ?")
