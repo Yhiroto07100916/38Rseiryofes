@@ -132,7 +132,7 @@
           {{ operationError }}
         </v-alert>
         <div class="d-flex align-center justify-space-between mt-5 mb-2">
-          <span class="text-subtitle-2 font-weight-bold">自分の操作履歴</span>
+          <span class="text-subtitle-2 font-weight-bold">操作履歴・承認待ち</span>
           <v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="operationsLoading" @click="loadOperations">
             更新
           </v-btn>
@@ -155,6 +155,7 @@
               <div class="text-caption text-medium-emphasis">
                 {{ operationSummary(operation) }}
                 · {{ operationStatusLabel(operation.status) }}
+                · {{ operation.is_mine === false ? '別の運営メンバーからの承認依頼' : '自分の提案' }}
               </div>
               <div v-if="operation.failure_reason" class="text-caption text-error mt-1">
                 {{ operation.failure_reason }}
@@ -178,7 +179,7 @@
               <v-btn size="small" color="primary" variant="flat" :disabled="operationBusy" @click="requestApproveOperation(operation)">
                 承認して実行
               </v-btn>
-              <v-btn size="small" color="secondary" variant="text" :disabled="operationBusy" @click="rejectOperation(operation)">
+              <v-btn v-if="operation.is_mine !== false" size="small" color="secondary" variant="text" :disabled="operationBusy" @click="rejectOperation(operation)">
                 却下
               </v-btn>
             </div>
@@ -639,6 +640,7 @@ interface AiOperation {
   expires_at: string
   source_message_id: string | null
   failure_reason: string | null
+  is_mine?: boolean
 }
 
 interface AiOperationEvent {
