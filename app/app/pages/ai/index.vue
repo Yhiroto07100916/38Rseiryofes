@@ -261,9 +261,41 @@
                     >
                       この内容で操作提案を作成
                     </v-btn>
-                    <v-chip v-else class="mt-3" size="small" color="success" variant="tonal">
-                      承認待ちに追加済み
-                    </v-chip>
+                    <div v-else class="d-flex align-center flex-wrap ga-2 mt-3">
+                      <v-chip
+                        size="small"
+                        :color="message.operation_status === 'executed' ? 'success' : message.operation_status === 'failed' || message.operation_status === 'expired' ? 'error' : message.operation_status === 'rejected' ? 'secondary' : 'info'"
+                        variant="tonal"
+                      >
+                        {{ operationStatusLabel(message.operation_status ?? 'pending') }}
+                      </v-chip>
+                      <template v-if="message.operation_status === 'pending' && operationForMessage(message)">
+                        <v-btn
+                          size="small"
+                          color="primary"
+                          variant="flat"
+                          :disabled="operationBusy"
+                          @click="requestApproveMessage(message)"
+                        >
+                          承認して実行
+                        </v-btn>
+                        <v-btn
+                          size="small"
+                          color="secondary"
+                          variant="text"
+                          :disabled="operationBusy"
+                          @click="rejectOperationFromMessage(message)"
+                        >
+                          却下
+                        </v-btn>
+                      </template>
+                      <span
+                        v-if="message.operation_status === 'executed'"
+                        class="text-caption text-medium-emphasis"
+                      >
+                        タスクに反映しました。
+                      </span>
+                    </div>
                   </v-card-text>
                 </v-card>
               </div>
@@ -455,6 +487,8 @@ interface AiMessage {
   created_at?: string
   operation_proposal?: AiOperationProposal | null
   operation_created?: boolean
+  operation_id?: string
+  operation_status?: AiOperation['status']
 }
 
 interface AiConversation {
@@ -594,11 +628,35 @@ async function loadOperations() {
   try {
     const response = await apiFetch<{ operations: AiOperation[] }>('/api/ai/operations')
     operations.value = response.operations
+    syncMessageOperationStatuses()
   } catch {
     operationError.value = '操作履歴を読み込めませんでした。tasks.edit権限を確認してください。'
   } finally {
     operationsLoading.value = false
   }
+}
+
+function operationForMessage(message: AiMessage) {
+  if (!message.operation_id) return null
+  return operations.value.find(operation => operation.id === message.operation_id) ?? null
+}
+
+function syncMessageOperationStatuses() {
+  for (const message of messages.value) {
+    if (!message.operation_id) continue
+    const operation = operationForMessage(message)
+    if (operation) message.operation_status = operation.status
+  }
+}
+
+function requestApproveMessage(message: AiMessage) {
+  const operation = operationForMessage(message)
+  if (operation) requestApproveOperation(operation)
+}
+
+async function rejectOperationFromMessage(message: AiMessage) {
+  const operation = operationForMessage(message)
+  if (operation) await rejectOperation(operation)
 }
 
 async function createOperationFromMessage(message: AiMessage) {
@@ -607,7 +665,7 @@ async function createOperationFromMessage(message: AiMessage) {
   creatingOperation.value = true
   operationError.value = ''
   try {
-    await apiFetch('/api/ai/operations', {
+    const response = await apiFetch<{ operation: { id: string; status: AiOperation['status'] } }>('/api/ai/operations', {
       method: 'POST',
       body: {
         type: 'task.status.update',
@@ -615,6 +673,8 @@ async function createOperationFromMessage(message: AiMessage) {
         status: proposal.target_status,
       },
     })
+    message.operation_id = response.operation.id
+    message.operation_status = response.operation.status
     message.operation_created = true
     await loadOperations()
   } catch (error: unknown) {
