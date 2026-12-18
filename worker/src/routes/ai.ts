@@ -197,12 +197,12 @@ function createId(): string {
 }
 
 export function getExplicitTaskStatusTarget(message: string): TaskStatus | null {
-  const actionSuffix = /^\\s*(?:にして|にもして|に戻して|に変更(?:して)?|へ変更(?:して)?|に更新(?:して)?|に設定(?:して)?|して(?:ください|ほしい|くれ))/
+  const actionSuffix = /^\s*(?:にして|にもして|に戻して|に変更(?:して)?|へ変更(?:して)?|に更新(?:して)?|に設定(?:して)?|して(?:ください|ほしい|くれ))/
   const patterns: Array<[TaskStatus, RegExp]> = [
-    ["todo", /(?:未着手|未対応|\\btodo\\b)/gi],
-    ["in_progress", /(?:進行中|作業中|着手|開始|\\bin_progress\\b)/gi],
-    ["review", /(?:確認待ち|レビュー待ち|\\breview\\b)/gi],
-    ["done", /(?:完了|終了|\\bdone\\b)/gi],
+    ["todo", /(?:未着手|未対応|\btodo\b)/gi],
+    ["in_progress", /(?:進行中|作業中|着手|開始|\bin_progress\b)/gi],
+    ["review", /(?:確認待ち|レビュー待ち|\breview\b)/gi],
+    ["done", /(?:完了|終了|\bdone\b)/gi],
   ]
   const matches: TaskStatus[] = []
   for (const [status, pattern] of patterns) {
