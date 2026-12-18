@@ -71,6 +71,8 @@ function isValidDeadline(value: unknown): value is string | null {
   if (value === null) return true
   if (typeof value !== "string" || value.length > 40) return false
   if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/.test(value)) return false
+  if (value.includes("T") && !/(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return false
+  if (!Number.isFinite(Date.parse(value))) return false
   const datePart = value.slice(0, 10)
   const timestamp = Date.parse(datePart)
   if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== datePart) return false
