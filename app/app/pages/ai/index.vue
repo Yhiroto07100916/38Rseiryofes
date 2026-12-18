@@ -321,14 +321,13 @@
                   <v-card-text class="py-3">
                     <div class="d-flex align-center ga-2 mb-2">
                       <v-icon icon="mdi-file-edit-outline" color="primary" />
-                      <span class="text-subtitle-2 font-weight-bold">タスク進捗の変更提案</span>
+                      <span class="text-subtitle-2 font-weight-bold">タスク変更の提案</span>
                       <v-spacer />
                       <v-chip size="x-small" color="info" variant="tonal">承認必須</v-chip>
                     </div>
                     <div class="text-body-2 font-weight-medium">{{ message.operation_proposal.task_title }}</div>
                     <div class="text-body-2 mt-1">
-                      {{ statusLabel(message.operation_proposal.current_status) }}
-                      → {{ statusLabel(message.operation_proposal.target_status) }}
+                      {{ proposalSummary(message.operation_proposal) }}
                     </div>
                     <div class="text-caption text-medium-emphasis mt-1">{{ message.operation_proposal.reason }}</div>
                     <v-btn
@@ -552,13 +551,32 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 
-interface AiOperationProposal {
-  task_id: string
-  task_title: string
-  current_status: string
-  target_status: string
-  reason: string
-}
+type AiOperationProposal =
+  | {
+      type: 'task.status.update'
+      task_id: string
+      task_title: string
+      current_status: string
+      target_status: string
+      reason: string
+    }
+  | {
+      type: 'task.deadline.update'
+      task_id: string
+      task_title: string
+      current_due_at: string | null
+      target_due_at: string | null
+      reason: string
+    }
+  | {
+      type: 'task.assignees.update'
+      task_id: string
+      task_title: string
+      current_assignee_user_ids: string[]
+      target_assignee_user_ids: string[]
+      target_assignee_names: string[]
+      reason: string
+    }
 
 interface AiMessage {
   id: string
@@ -726,6 +744,16 @@ function deadlineLabel(value: unknown) {
   return value.slice(0, 10)
 }
 
+function proposalSummary(proposal: AiOperationProposal) {
+  if (proposal.type === 'task.status.update') {
+    return `${statusLabel(proposal.current_status)} → ${statusLabel(proposal.target_status)}`
+  }
+  if (proposal.type === 'task.deadline.update') {
+    return `期限：${deadlineLabel(proposal.current_due_at)} → ${deadlineLabel(proposal.target_due_at)}`
+  }
+  return `担当者：${assigneeNames(proposal.current_assignee_user_ids)} → ${proposal.target_assignee_names.join('、')}`
+}
+
 function operationSummary(operation: AiOperation) {
   if (operation.type === 'task.status.update') {
     return `${statusLabel(String(operation.expected_state.status))} → ${statusLabel(String(operation.payload.status))}`
@@ -879,9 +907,11 @@ async function createOperationFromMessage(message: AiMessage) {
     const response = await apiFetch<{ operation: { id: string; status: AiOperation['status'] } }>('/api/ai/operations', {
       method: 'POST',
       body: {
-        type: 'task.status.update',
+        type: proposal.type,
         task_id: proposal.task_id,
-        status: proposal.target_status,
+        ...(proposal.type === 'task.status.update' ? { status: proposal.target_status } : {}),
+        ...(proposal.type === 'task.deadline.update' ? { due_at: proposal.target_due_at } : {}),
+        ...(proposal.type === 'task.assignees.update' ? { assignee_user_ids: proposal.target_assignee_user_ids } : {}),
         source_message_id: message.id,
       },
     })
