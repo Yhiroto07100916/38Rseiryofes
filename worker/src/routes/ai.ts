@@ -166,9 +166,9 @@ async function getAuthorizedContext(
   if (canViewCalendar) {
     const events = await env.DB.prepare(
       "SELECT id, title, description, starts_at, ends_at, is_all_day, location " +
-      "FROM calendar_events WHERE starts_at >= ? AND starts_at < ? " +
+      "FROM calendar_events WHERE starts_at < ? AND (ends_at IS NULL OR ends_at >= ?) " +
       "ORDER BY starts_at ASC LIMIT 30",
-    ).bind(nowIso, futureIso).all<{
+    ).bind(futureIso, nowIso).all<{
       id: string
       title: string
       description: string | null
