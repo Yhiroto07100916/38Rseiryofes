@@ -573,7 +573,7 @@ export async function getAuthorizedContext(
         "INNER JOIN roles r ON r.id = tr.role_id " +
         "INNER JOIN tasks t ON t.id = tr.task_id " +
         "GROUP BY r.id, r.name " +
-        "ORDER BY open_task_count DESC, r.name ASC LIMIT 20",
+        "ORDER BY open_task_count DESC, r.name ASC LIMIT 21",
       ).bind(nowIso, nowIso, sevenDaysIso).all<{
         id: string
         name: string
@@ -720,7 +720,7 @@ export async function getAuthorizedContext(
         })),
         unassigned_open_task_count: Number(unassignedSummary?.count ?? 0),
         assignment_distribution_limit: 10,
-        role_progress: roleProgressSummary.results.map(item => ({
+        role_progress: roleProgressSummary.results.slice(0, 20).map(item => ({
           role_id: item.id,
           role_name: item.name,
           task_count: Number(item.task_count),
@@ -733,7 +733,7 @@ export async function getAuthorizedContext(
           due_next_7_days_open_task_count: Number(item.due_next_7_days_open_task_count),
         })),
         role_progress_limit: 20,
-        role_progress_truncated: roleProgressSummary.results.length === 20,
+        role_progress_truncated: roleProgressSummary.results.length > 20,
         role_progress_note: "担当ロールに紐づくタスクをロール別に集計しています。複数ロールに割り当てられたタスクは各ロールにそれぞれ計上されるため、ロール間の件数を合算して全体件数として扱わないでください。完了率は完了タスク数÷そのロールに紐づく全タスク数です。担当ロールは必ずしも班と同義ではありません。",
       },
       items: tasks.results.map(task => {
