@@ -2,7 +2,7 @@ declare const __D1_MIGRATIONS__: string;
 
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { extractOperationProposal, getAuthorizedContext, getExplicitTaskStatusTarget } from "../src/routes/ai";
+import { extractOperationProposal, getAuthorizedContext, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId } from "../src/routes/ai";
 
 beforeAll(async () => {
   const migrations = JSON.parse(__D1_MIGRATIONS__);
@@ -432,8 +432,16 @@ describe("AI authorized context", () => {
 
 describe("AI operation proposal extraction", () => {
   const allowedTasks = [
-    { id: "task-1", title: "衣装資料を作成する", status: "todo" },
+    {
+      id: "task-1",
+      title: "衣装資料を作成する",
+      status: "todo",
+      due_at: null,
+      assignees: [],
+      allowed_operations: ["task.status.update", "task.deadline.update", "task.assignees.update"] as Array<"task.status.update" | "task.deadline.update" | "task.assignees.update">,
+    },
   ];
+  const allowedUsers = [{ id: "user-1", name: "山田太郎", nickname: null }];
 
   it("extracts a proposal only for a task in the authorized candidate list", () => {
     const result = extractOperationProposal(
@@ -443,12 +451,44 @@ describe("AI operation proposal extraction", () => {
     );
     expect(result.answer).toBe("衣装資料の作成を進行中にする提案です。");
     expect(result.proposal).toEqual({
+      type: "task.status.update",
       task_id: "task-1",
       task_title: "衣装資料を作成する",
       current_status: "todo",
       target_status: "in_progress",
       reason: "作業を開始したため",
     });
+  });
+
+  it("extracts deadline and assignee proposals only from allowed fields", () => {
+    const deadline = extractOperationProposal(
+      "<operation_proposal>{\"type\":\"task.deadline.update\",\"task_id\":\"task-1\",\"due_at\":\"2027-01-15\",\"reason\":\"準備期間を確保するため\"}</operation_proposal>",
+      allowedTasks,
+      allowedUsers,
+    );
+    expect(deadline.proposal).toMatchObject({
+      type: "task.deadline.update",
+      current_due_at: null,
+      target_due_at: "2027-01-15",
+    });
+
+    const assignees = extractOperationProposal(
+      "<operation_proposal>{\"type\":\"task.assignees.update\",\"task_id\":\"task-1\",\"assignee_user_ids\":[\"user-1\"]}</operation_proposal>",
+      allowedTasks,
+      allowedUsers,
+    );
+    expect(assignees.proposal).toMatchObject({
+      type: "task.assignees.update",
+      target_assignee_user_ids: ["user-1"],
+      target_assignee_names: ["山田太郎"],
+    });
+
+    const invalidUser = extractOperationProposal(
+      "<operation_proposal>{\"type\":\"task.assignees.update\",\"task_id\":\"task-1\",\"assignee_user_ids\":[\"unknown\"]}</operation_proposal>",
+      allowedTasks,
+      allowedUsers,
+    );
+    expect(invalidUser.proposal).toBeNull();
   });
 
   it("does not create proposals for unknown tasks", () => {
@@ -489,6 +529,14 @@ describe("AI explicit task status intent", () => {
     expect(getExplicitTaskStatusTarget("衣装資料を進行中に変更して")).toBe("in_progress");
     expect(getExplicitTaskStatusTarget("この作業を確認待ちにして")).toBe("review");
     expect(getExplicitTaskStatusTarget("未着手に戻して")).toBe("todo");
+  });
+
+  it("recognizes explicit deadline, assignee, and task-name intent", () => {
+    expect(getExplicitTaskDeadlineTarget("衣装資料を作成するの期限を2027-01-15に変更して")).toBe("2027-01-15");
+    expect(getExplicitTaskDeadlineTarget("期限を適当に延ばして")).toBeNull();
+    expect(getExplicitTaskAssigneeTarget("衣装資料を作成するの担当を山田太郎に変更して", [{ id: "user-1", name: "山田太郎", nickname: null }])).toBe("user-1");
+    expect(getExplicitTaskAssigneeTarget("担当者を決めて", [{ id: "user-1", name: "山田太郎", nickname: null }])).toBeNull();
+    expect(getExplicitTaskTargetId("衣装資料を作成するの期限を2027-01-15に変更して", [{ id: "task-1", title: "衣装資料を作成する" }])).toBe("task-1");
   });
 
   it("does not infer a target status from a question or an ambiguous request", () => {
