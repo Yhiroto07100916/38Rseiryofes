@@ -261,6 +261,17 @@ describe("AI approval-gated operations", () => {
     });
     expect(invalidDeadline.status).toBe(400);
 
+    const invalidDateTime = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "task.deadline.update",
+        task_id: fixture.taskId,
+        due_at: "2027-01-15T99:99",
+      }),
+    });
+    expect(invalidDateTime.status).toBe(400);
+
     await env.DB.prepare(
       "DELETE FROM user_permissions WHERE user_id = ? AND permission_id = (SELECT id FROM permissions WHERE key = 'tasks.assign')",
     ).bind(fixture.userId).run();
