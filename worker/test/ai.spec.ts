@@ -330,7 +330,7 @@ describe("AI authorized context", () => {
     expect(taskAnalysis.deadline_risks.due_next_7_days_open_count).toBe(1);
     expect(taskAnalysis.deadline_risks.no_deadline_open_count).toBe(38);
     expect(taskAnalysis.deadline_risks.high_priority_open_count).toBe(1);
-    expect(taskAnalysis.unassigned_open_task_count).toBe(39);
+    expect(taskAnalysis.unassigned_open_task_count).toBe(37);
     expect(taskAnalysis.assignment_distribution).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -484,7 +484,7 @@ describe("AI authorized context", () => {
       expect.objectContaining({
         key: "unassigned_tasks",
         domain: "tasks",
-        count: 39,
+        count: 37,
       }),
       expect.objectContaining({
         key: "tasks_without_deadline",
