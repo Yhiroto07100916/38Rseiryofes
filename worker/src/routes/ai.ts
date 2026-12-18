@@ -6,6 +6,17 @@ const DAILY_USER_REQUEST_LIMIT = 5
 const DAILY_GLOBAL_REQUEST_LIMIT = 50
 const MAX_MESSAGE_LENGTH = 1200
 const MAX_HISTORY_MESSAGES = 8
+const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
+
+type TaskStatus = typeof VALID_TASK_STATUSES[number]
+
+interface AiOperationProposal {
+  task_id: string
+  task_title: string
+  current_status: TaskStatus
+  target_status: TaskStatus
+  reason: string
+}
 
 type AiRole = "system" | "user" | "assistant"
 
@@ -183,6 +194,45 @@ function buildOperationalRecommendations(
 
 function createId(): string {
   return crypto.randomUUID()
+}
+
+function extractOperationProposal(
+  answer: string,
+  allowedTasks: Array<{ id: string; title: string; status: string }>,
+): { answer: string; proposal: AiOperationProposal | null } {
+  const marker = /<operation_proposal>\\s*(\\{[\\s\\S]*?\\})\\s*<\\/operation_proposal>/i
+  const match = answer.match(marker)
+  if (!match) return { answer, proposal: null }
+
+  const cleanAnswer = answer.replace(marker, "").trim()
+  try {
+    const parsed = JSON.parse(match[1]) as {
+      task_id?: unknown
+      status?: unknown
+      reason?: unknown
+    }
+    if (typeof parsed.task_id !== "string" ||
+        typeof parsed.status !== "string" ||
+        !VALID_TASK_STATUSES.includes(parsed.status as TaskStatus)) {
+      return { answer: cleanAnswer, proposal: null }
+    }
+    const task = allowedTasks.find(item => item.id === parsed.task_id)
+    if (!task || !VALID_TASK_STATUSES.includes(task.status as TaskStatus) || task.status === parsed.status) {
+      return { answer: cleanAnswer, proposal: null }
+    }
+    return {
+      answer: cleanAnswer,
+      proposal: {
+        task_id: task.id,
+        task_title: task.title,
+        current_status: task.status as TaskStatus,
+        target_status: parsed.status as TaskStatus,
+        reason: typeof parsed.reason === "string" ? parsed.reason.slice(0, 240) : "会話内容に基づく進捗変更の提案です。",
+      },
+    }
+  } catch {
+    return { answer: cleanAnswer, proposal: null }
+  }
 }
 
 function utcDate(): string {
@@ -853,6 +903,22 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       .reverse()
       .map(item => ({ role: item.role, content: item.content.slice(0, 3000) }))
 
+    const canEditTasks = await hasPermission(env, userId, "tasks.edit")
+    const taskContext = authorized.context.tasks as {
+      items?: Array<{
+        id: string
+        title: string
+        status: string
+        assigned_to_current_user?: boolean
+        assigned_to_current_user_role?: boolean
+      }>
+    } | undefined
+    const allowedProposalTasks = canEditTasks
+      ? (taskContext?.items ?? []).filter(task =>
+          task.assigned_to_current_user || task.assigned_to_current_user_role,
+        ).map(task => ({ id: task.id, title: task.title, status: task.status }))
+      : []
+
     const systemMessage = [
       "あなたは38R星陵祭準備サイトのAI運営パートナーです。日本語で、具体的かつ簡潔に回答してください。",
       "次のJSONは、この利用者の現在の権限で参照できた情報だけです。JSONに含まれない情報は参照できません。",
@@ -866,7 +932,10 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "cross_domain_analysis.signals は複数領域の集計から抽出した確認候補です。異なる領域の件数を単純合算せず、同じ案件の重複や因果関係を推測しないでください。各シグナルの根拠となる領域の情報を照合し、確認できる事実・可能性・提案を分けてください。権限がない領域は情報が存在しないのではなく、参照できない可能性があります。",
       "operational_recommendations はWorkerが権限のある集計値から作った確認候補です。回答では必要に応じて優先順位・理由・根拠・次の行動を簡潔に説明し、根拠の件数を変更したり、実行済みと表現したりしないでください。",
       "会計情報は accounting.view 権限がある場合だけ含まれます。budget_amount は予算収入の登録額合計、purchase_amount は購入記録の合計、remaining_budget はその差額であり、銀行残高や現金残高ではありません。立替精算額を購入額に加算せず、精算状態は別に説明してください。予算項目は最大30件の抜粋で、全件と断定しないでください。金額は提示された数値をそのまま使い、会計データの作成・変更・削除・支払処理は行わないでください。",
-      "あなたは読み取り専用です。タスク・予定・お知らせ・会計などのデータを作成、変更、削除したと主張してはいけません。",
+      "あなた自身は読み取り専用であり、データを直接変更できません。会話だけで操作を実行したと主張してはいけません。",
+      "利用者が明示的にタスクの進捗変更を依頼し、対象タスクが一意に特定でき、変更後の状態も明確な場合に限り、回答末尾へ <operation_proposal>{\\\"task_id\\\":\\\"許可リスト内のID\\\",\\\"status\\\":\\\"todo|in_progress|review|done\\\",\\\"reason\\\":\\\"短い理由\\\"}</operation_proposal> を1つだけ付けてください。対象や状態が曖昧、複数候補、本人が担当していないタスク、または進捗変更以外の依頼では、このタグを絶対に出さないでください。",
+      "操作提案に使えるタスクIDは、現在の利用者が担当者または担当ロールとして割り当てられ、かつ tasks.edit 権限もある場合に限られます。許可されたタスク一覧:",
+      JSON.stringify(allowedProposalTasks),
       "参照可能なデータがない場合は、その旨を伝えてください。",
       "現在の情報:",
       JSON.stringify({
@@ -880,11 +949,13 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       ...historyMessages,
       { role: "user", content: message },
     ])
-    const answer = response.choices?.[0]?.message?.content?.trim()
+    const rawAnswer = response.choices?.[0]?.message?.content?.trim()
 
-    if (!answer) {
+    if (!rawAnswer) {
       throw new Error("AI_EMPTY_RESPONSE")
     }
+    const extracted = extractOperationProposal(rawAnswer, allowedProposalTasks)
+    const answer = extracted.answer || "操作提案を確認してください。"
 
     const assistantMessageId = createId()
     const completedAt = new Date().toISOString()
@@ -914,6 +985,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
         role: "assistant",
         content: answer,
         created_at: completedAt,
+        operation_proposal: extracted.proposal,
       },
       sources: authorized.sources,
       recommendations: authorized.recommendations,
