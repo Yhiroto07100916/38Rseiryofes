@@ -350,14 +350,9 @@ describe("AI approval-gated operations", () => {
     await env.DB.prepare(
       "INSERT INTO site_settings (key, value) VALUES ('ai_approval_settings', ?)",
     ).bind(JSON.stringify({ tasks: true })).run();
-    await env.DB.batch([
-      env.DB.prepare(
-        "INSERT INTO user_permissions (user_id, permission_id, effect) SELECT ?, id, 'allow' FROM permissions WHERE key = 'tasks.edit'",
-      ).bind(other.userId),
-      env.DB.prepare(
-        "INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)",
-      ).bind(fixture.taskId, other.userId),
-    ]);
+    await env.DB.prepare(
+      "INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)",
+    ).bind(fixture.taskId, other.userId).run();
 
     const response = await propose(fixture.cookie, fixture.taskId);
     const body = await response.json() as { operation: { id: string } };
