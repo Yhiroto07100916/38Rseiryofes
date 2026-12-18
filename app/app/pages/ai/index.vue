@@ -40,9 +40,22 @@
       </v-card-title>
       <v-card-text>
         <p class="text-body-2 text-medium-emphasis mb-3">
-          対象タスクと変更後の進捗を選ぶと、15分間有効な提案を作成します。作成しただけではタスクは変更されません。
+          進捗・担当者・期限の変更を提案できます。提案の作成だけではタスクは変更されず、承認後にのみ反映されます（有効期限15分）。
         </p>
         <v-row dense align="center">
+          <v-col cols="12">
+            <v-select
+              v-model="operationType"
+              :items="operationTypeOptions"
+              item-title="title"
+              item-value="value"
+              label="変更内容"
+              variant="outlined"
+              density="comfortable"
+              hide-details
+              :disabled="operationBusy"
+            />
+          </v-col>
           <v-col cols="12" md="6">
             <v-select
               v-model="operationTaskId"
@@ -58,7 +71,7 @@
               :disabled="operationBusy || !taskOptions.length"
             />
           </v-col>
-          <v-col cols="12" md="4">
+          <v-col v-if="operationType === 'task.status.update'" cols="12" md="4">
             <v-select
               v-model="operationTargetStatus"
               :items="taskStatusOptions"
@@ -69,6 +82,35 @@
               density="comfortable"
               hide-details
               :disabled="operationBusy"
+            />
+          </v-col>
+          <v-col v-if="operationType === 'task.deadline.update'" cols="12" md="4">
+            <v-text-field
+              v-model="operationDueAt"
+              type="date"
+              label="変更後の期限"
+              variant="outlined"
+              density="comfortable"
+              hide-details
+              :disabled="operationBusy"
+            />
+          </v-col>
+          <v-col v-if="operationType === 'task.assignees.update'" cols="12" md="4">
+            <v-select
+              v-model="operationAssigneeUserIds"
+              :items="assignableUsers"
+              item-title="label"
+              item-value="id"
+              label="変更後の担当者"
+              placeholder="担当者を選択"
+              variant="outlined"
+              density="comfortable"
+              hide-details
+              multiple
+              chips
+              closable-chips
+              :loading="assigneesLoading"
+              :disabled="operationBusy || !assignableUsers.length"
             />
           </v-col>
           <v-col cols="12" md="2">
@@ -109,7 +151,7 @@
                 {{ taskTitle(operation.task_id) }}
               </div>
               <div class="text-caption text-medium-emphasis">
-                {{ statusLabel(operation.expected_state.status) }} → {{ statusLabel(operation.payload.status) }}
+                {{ operationSummary(operation) }}
                 · {{ operationStatusLabel(operation.status) }}
               </div>
               <div v-if="operation.failure_reason" class="text-caption text-error mt-1">
@@ -466,10 +508,8 @@
         <v-card-title class="text-h6">タスクの変更を実行しますか？</v-card-title>
         <v-card-text>
           <div class="font-weight-medium mb-2">{{ selectedOperation ? taskTitle(selectedOperation.task_id) : '' }}</div>
-          {{ selectedOperation ? statusLabel(selectedOperation.expected_state.status) : '' }}
-          から
-          {{ selectedOperation ? statusLabel(selectedOperation.payload.status) : '' }}
-          に変更します。この操作は実際のタスクに反映されます。
+          {{ selectedOperation ? operationSummary(selectedOperation) : '' }}
+          この操作は実際のタスクに反映されます。
         </v-card-text>
         <v-card-actions class="px-5 pb-4">
           <v-spacer />
@@ -562,12 +602,17 @@ interface AiTaskOption {
   status: string
 }
 
+interface AiAssigneeOption {
+  id: string
+  label: string
+}
+
 interface AiOperation {
   id: string
-  type: 'task.status.update'
+  type: 'task.status.update' | 'task.assignees.update' | 'task.deadline.update'
   task_id: string
-  payload: { status: string }
-  expected_state: { status: string }
+  payload: Record<string, unknown>
+  expected_state: Record<string, unknown>
   status: 'pending' | 'approved' | 'executed' | 'rejected' | 'expired' | 'failed'
   created_at: string
   expires_at: string
@@ -599,13 +644,18 @@ const deleteDialog = ref(false)
 const deleting = ref(false)
 const conversationToDelete = ref<AiConversation | null>(null)
 const tasks = ref<AiTaskOption[]>([])
+const assignableUsers = ref<AiAssigneeOption[]>([])
 const operations = ref<AiOperation[]>([])
 const operationEvents = ref<Record<string, AiOperationEvent[]>>({})
 const operationEventsLoading = ref<Record<string, boolean>>({})
 const expandedOperationId = ref<string | null>(null)
 const operationTaskId = ref<string | null>(null)
 const operationTargetStatus = ref('in_progress')
+const operationType = ref<'task.status.update' | 'task.assignees.update' | 'task.deadline.update'>('task.status.update')
+const operationDueAt = ref('')
+const operationAssigneeUserIds = ref<string[]>([])
 const tasksLoading = ref(false)
+const assigneesLoading = ref(false)
 const operationsLoading = ref(false)
 const creatingOperation = ref(false)
 const operationBusy = ref(false)
@@ -622,6 +672,11 @@ const taskStatusOptions = [
   { title: '進行中', value: 'in_progress' },
   { title: '確認待ち', value: 'review' },
   { title: '完了', value: 'done' },
+]
+const operationTypeOptions = [
+  { title: '進捗を変更', value: 'task.status.update' },
+  { title: '担当者を変更', value: 'task.assignees.update' },
+  { title: '期限を変更', value: 'task.deadline.update' },
 ]
 
 const suggestedPrompts = [
@@ -658,6 +713,27 @@ function operationStatusLabel(status: AiOperation['status']) {
 
 function taskTitle(taskId: string) {
   return tasks.value.find(task => task.id === taskId)?.title ?? `タスク（${taskId.slice(0, 8)}）`
+}
+
+function assigneeNames(ids: unknown) {
+  if (!Array.isArray(ids)) return '未設定'
+  if (!ids.length) return '未設定'
+  return ids.map(id => assignableUsers.value.find(user => user.id === id)?.label ?? String(id).slice(0, 8)).join('、')
+}
+
+function deadlineLabel(value: unknown) {
+  if (typeof value !== 'string' || !value) return '期限なし'
+  return value.slice(0, 10)
+}
+
+function operationSummary(operation: AiOperation) {
+  if (operation.type === 'task.status.update') {
+    return `${statusLabel(String(operation.expected_state.status))} → ${statusLabel(String(operation.payload.status))}`
+  }
+  if (operation.type === 'task.deadline.update') {
+    return `期限：${deadlineLabel(operation.expected_state.due_at)} → ${deadlineLabel(operation.payload.due_at)}`
+  }
+  return `担当者：${assigneeNames(operation.expected_state.assignee_user_ids)} → ${assigneeNames(operation.payload.assignee_user_ids)}`
 }
 
 function formatOperationExpiry(value: string) {
@@ -736,6 +812,21 @@ async function loadTasks() {
   }
 }
 
+async function loadAssignableUsers() {
+  assigneesLoading.value = true
+  try {
+    const response = await apiFetch<{ users: Array<{ id: string; name: string; nickname: string | null }> }>('/api/tasks/assignment-users')
+    assignableUsers.value = response.users.map(user => ({
+      id: user.id,
+      label: user.nickname ? `${user.name}（${user.nickname}）` : user.name,
+    }))
+  } catch {
+    assignableUsers.value = []
+  } finally {
+    assigneesLoading.value = false
+  }
+}
+
 async function loadOperations() {
   operationsLoading.value = true
   try {
@@ -807,17 +898,25 @@ async function createOperationFromMessage(message: AiMessage) {
 
 async function createOperation() {
   if (!operationTaskId.value || creatingOperation.value) return
+  if (operationType.value === 'task.assignees.update' && !operationAssigneeUserIds.value.length) {
+    operationError.value = '変更後の担当者を1人以上選択してください。'
+    return
+  }
+  if (operationType.value === 'task.deadline.update' && !operationDueAt.value) {
+    operationError.value = '変更後の期限を選択してください。'
+    return
+  }
   creatingOperation.value = true
   operationError.value = ''
   try {
-    await apiFetch('/api/ai/operations', {
-      method: 'POST',
-      body: {
-        type: 'task.status.update',
-        task_id: operationTaskId.value,
-        status: operationTargetStatus.value,
-      },
-    })
+    const body: Record<string, unknown> = {
+      type: operationType.value,
+      task_id: operationTaskId.value,
+    }
+    if (operationType.value === 'task.status.update') body.status = operationTargetStatus.value
+    if (operationType.value === 'task.deadline.update') body.due_at = operationDueAt.value
+    if (operationType.value === 'task.assignees.update') body.assignee_user_ids = operationAssigneeUserIds.value
+    await apiFetch('/api/ai/operations', { method: 'POST', body })
     await loadOperations()
   } catch (error: unknown) {
     operationError.value = error instanceof Error ? error.message : '操作の提案を作成できませんでした。'
@@ -1003,6 +1102,7 @@ async function sendMessage() {
 onMounted(() => {
   void loadConversations()
   void loadTasks()
+  void loadAssignableUsers()
   void loadOperations()
 })
 </script>
