@@ -146,8 +146,28 @@ describe("AI authorized context", () => {
           assigned_to_current_user: boolean;
           assigned_to_current_user_role: boolean;
         }>;
+        operational_analysis: {
+          deadline_risks: {
+            open_count: number;
+            overdue_open_count: number;
+            due_next_7_days_open_count: number;
+            no_deadline_open_count: number;
+            high_priority_open_count: number;
+          };
+          assignment_distribution: Array<{
+            user_id: string;
+            open_task_count: number;
+            direct_open_task_count: number;
+            role_open_task_count: number;
+          }>;
+          unassigned_open_task_count: number;
+        };
       };
       calendar: {
+        operational_analysis: {
+          upcoming_7_days_count: number;
+          upcoming_30_days_count: number;
+        };
         events: Array<{
           id: string;
           current_user_attendance: string | null;
@@ -177,7 +197,30 @@ describe("AI authorized context", () => {
     expect(task?.assigned_to_current_user).toBe(true);
     expect(task?.assigned_to_current_user_role).toBe(true);
 
+    const taskAnalysis = context.tasks.operational_analysis;
+    expect(taskAnalysis.deadline_risks.open_count).toBe(41);
+    expect(taskAnalysis.deadline_risks.overdue_open_count).toBe(0);
+    expect(taskAnalysis.deadline_risks.no_deadline_open_count).toBe(41);
+    expect(taskAnalysis.unassigned_open_task_count).toBe(40);
+    expect(taskAnalysis.assignment_distribution).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          user_id: fixture.userIds[0],
+          open_task_count: 1,
+          direct_open_task_count: 1,
+          role_open_task_count: 1,
+        }),
+        expect.objectContaining({
+          user_id: fixture.userIds[1],
+          open_task_count: 1,
+          direct_open_task_count: 1,
+          role_open_task_count: 0,
+        }),
+      ]),
+    );
+
     const event = context.calendar.events.find(item => item.id === fixture.eventId);
     expect(event?.current_user_attendance).toBe("attending");
+    expect(context.calendar.operational_analysis.upcoming_30_days_count).toBe(1);
   });
 });
