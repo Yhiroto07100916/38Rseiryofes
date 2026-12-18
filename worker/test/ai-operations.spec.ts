@@ -173,6 +173,8 @@ describe("AI approval-gated operations", () => {
 
   it("changes direct assignees only after approval and preserves role assignments", async () => {
     const fixture = await createFixture();
+    await env.DB.prepare("INSERT INTO task_roles (task_id, role_id) VALUES (?, ?)")
+      .bind(fixture.taskId, fixture.roleId).run();
     const response = await SELF.fetch("http://example.com/api/ai/operations", {
       method: "POST",
       headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
@@ -196,6 +198,50 @@ describe("AI approval-gated operations", () => {
     expect(await env.DB.prepare("SELECT user_id FROM task_assignees WHERE task_id = ?")
       .bind(fixture.taskId).all<{ user_id: string }>()).toMatchObject({
         results: [{ user_id: fixture.assigneeUserId }],
+      });
+    expect(await env.DB.prepare("SELECT role_id FROM task_roles WHERE task_id = ?")
+      .bind(fixture.taskId).all<{ role_id: string }>()).toMatchObject({
+        results: [{ role_id: fixture.roleId }],
+      });
+  });
+
+  it("rejects stale deadline and assignee proposals", async () => {
+    const fixture = await createFixture();
+    const deadlineProposal = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "task.deadline.update", task_id: fixture.taskId, due_at: "2027-02-01" }),
+    });
+    const deadlineBody = await deadlineProposal.json() as { operation: { id: string } };
+    await env.DB.prepare("UPDATE tasks SET due_at = '2027-01-20' WHERE id = ?").bind(fixture.taskId).run();
+    const staleDeadline = await SELF.fetch(
+      `http://example.com/api/ai/operations/${deadlineBody.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: fixture.cookie } },
+    );
+    expect(staleDeadline.status).toBe(409);
+    expect(await env.DB.prepare("SELECT due_at FROM tasks WHERE id = ?")
+      .bind(fixture.taskId).first<{ due_at: string }>()).toMatchObject({ due_at: "2027-01-20" });
+
+    const assigneeProposal = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "task.assignees.update",
+        task_id: fixture.taskId,
+        assignee_user_ids: [fixture.assigneeUserId],
+      }),
+    });
+    const assigneeBody = await assigneeProposal.json() as { operation: { id: string } };
+    await env.DB.prepare("INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)")
+      .bind(fixture.taskId, fixture.userId).run();
+    const staleAssignees = await SELF.fetch(
+      `http://example.com/api/ai/operations/${assigneeBody.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: fixture.cookie } },
+    );
+    expect(staleAssignees.status).toBe(409);
+    expect(await env.DB.prepare("SELECT user_id FROM task_assignees WHERE task_id = ?")
+      .bind(fixture.taskId).all<{ user_id: string }>()).toMatchObject({
+        results: [{ user_id: fixture.userId }],
       });
   });
 
