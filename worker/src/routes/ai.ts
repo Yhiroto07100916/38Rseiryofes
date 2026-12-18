@@ -236,7 +236,7 @@ export function getExplicitTaskStatusTarget(message: string): TaskStatus | null 
 }
 
 export function getExplicitTaskDeadlineTarget(message: string): string | null {
-  const matches = [...message.matchAll(/\\b(20\\d{2}-\\d{2}-\\d{2})\\b/g)]
+  const matches = [...message.matchAll(/\b(20\d{2}-\d{2}-\d{2})\b/g)]
   if (matches.length !== 1 || !/(期限|締切|〆切)/.test(message)) return null
   const date = matches[0][1]
   const timestamp = Date.parse(date)
@@ -279,7 +279,7 @@ export function extractOperationProposal(
   }>,
   allowedUsers: Array<{ id: string; name: string; nickname: string | null }> = [],
 ): { answer: string; proposal: AiOperationProposal | null } {
-  const marker = /<operation_proposal>\\s*(\\{[\\s\\S]*?\\})\\s*<\\/operation_proposal>/i
+  const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
   const match = answer.match(marker)
   if (!match) return { answer, proposal: null }
 
@@ -296,7 +296,13 @@ export function extractOperationProposal(
     if (typeof parsed.task_id !== "string") return { answer: cleanAnswer, proposal: null }
     const task = allowedTasks.find(item => item.id === parsed.task_id)
     if (!task) return { answer: cleanAnswer, proposal: null }
-    const type = parsed.type ?? "task.status.update"
+    if (parsed.type !== undefined &&
+        parsed.type !== "task.status.update" &&
+        parsed.type !== "task.deadline.update" &&
+        parsed.type !== "task.assignees.update") {
+      return { answer: cleanAnswer, proposal: null }
+    }
+    const type = (parsed.type ?? "task.status.update") as OperationType
     const reason = typeof parsed.reason === "string" ? parsed.reason.slice(0, 240) : "会話内容に基づく変更提案です。"
 
     if (type === "task.status.update" && task.allowed_operations.includes(type) &&
@@ -320,7 +326,7 @@ export function extractOperationProposal(
       const date = parsed.due_at
       const validDate = date === null || (
         typeof date === "string" &&
-        /^\\d{4}-\\d{2}-\\d{2}$/.test(date) &&
+        /^\d{4}-\d{2}-\d{2}$/.test(date) &&
         Number.isFinite(Date.parse(date)) &&
         new Date(Date.parse(date)).toISOString().slice(0, 10) === date
       )
