@@ -10,6 +10,7 @@ beforeAll(async () => {
 
 const fixtures: Array<{
   userId: string;
+  assigneeUserId: string;
   sessionId: string;
   taskId: string;
   conversationId: string;
@@ -19,6 +20,7 @@ const fixtures: Array<{
 async function createFixture() {
   const fixture = {
     userId: crypto.randomUUID(),
+    assigneeUserId: crypto.randomUUID(),
     sessionId: crypto.randomUUID(),
     taskId: crypto.randomUUID(),
     conversationId: crypto.randomUUID(),
@@ -29,6 +31,10 @@ async function createFixture() {
   await env.DB.prepare(
     "INSERT INTO users (id, student_number, name) VALUES (?, ?, ?)",
   ).bind(fixture.userId, `operation-${fixture.userId}`, "AI操作テスト").run();
+
+  await env.DB.prepare(
+    "INSERT INTO users (id, student_number, name) VALUES (?, ?, ?)",
+  ).bind(fixture.assigneeUserId, `assignee-${fixture.assigneeUserId}`, "変更先担当者").run();
 
   await env.DB.prepare(
     "INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, datetime('now', '+1 day'))",
@@ -42,9 +48,14 @@ async function createFixture() {
     "INSERT INTO ai_messages (id, conversation_id, role, content) VALUES (?, ?, 'assistant', ?)",
   ).bind(fixture.sourceMessageId, fixture.conversationId, "タスク進捗の変更を提案します。").run();
 
-  await env.DB.prepare(
-    "INSERT INTO user_permissions (user_id, permission_id, effect) SELECT ?, id, 'allow' FROM permissions WHERE key = 'tasks.edit'",
-  ).bind(fixture.userId).run();
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO user_permissions (user_id, permission_id, effect) SELECT ?, id, 'allow' FROM permissions WHERE key = 'tasks.edit'",
+    ).bind(fixture.userId),
+    env.DB.prepare(
+      "INSERT INTO user_permissions (user_id, permission_id, effect) SELECT ?, id, 'allow' FROM permissions WHERE key = 'tasks.assign'",
+    ).bind(fixture.userId),
+  ]);
 
   await env.DB.prepare(
     "INSERT INTO tasks (id, title, scope, status, created_by) VALUES (?, ?, 'class', 'todo', ?)",
@@ -61,6 +72,7 @@ afterEach(async () => {
     await env.DB.prepare("DELETE FROM user_permissions WHERE user_id = ?").bind(fixture.userId).run();
     await env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(fixture.sessionId).run();
     await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(fixture.userId).run();
+    await env.DB.prepare("DELETE FROM users WHERE id = ?").bind(fixture.assigneeUserId).run();
   }
 });
 
@@ -134,6 +146,81 @@ describe("AI approval-gated operations", () => {
         { event_type: "executed", actor_name: "AI操作テスト", details: { from_status: "todo", to_status: "in_progress" } },
       ],
     });
+  });
+
+
+  it("creates a deadline proposal without changing the task, then updates it only after approval", async () => {
+    const fixture = await createFixture();
+    const response = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "task.deadline.update", task_id: fixture.taskId, due_at: "2027-01-15" }),
+    });
+    expect(response.status).toBe(201);
+    const body = await response.json() as { operation: { id: string; status: string; type: string } };
+    expect(body.operation).toMatchObject({ status: "pending", type: "task.deadline.update" });
+    expect(await env.DB.prepare("SELECT due_at FROM tasks WHERE id = ?")
+      .bind(fixture.taskId).first<{ due_at: string | null }>()).toMatchObject({ due_at: null });
+
+    const approved = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: fixture.cookie } },
+    );
+    expect(approved.status).toBe(200);
+    expect(await env.DB.prepare("SELECT due_at FROM tasks WHERE id = ?")
+      .bind(fixture.taskId).first<{ due_at: string | null }>()).toMatchObject({ due_at: "2027-01-15" });
+  });
+
+  it("changes direct assignees only after approval and preserves role assignments", async () => {
+    const fixture = await createFixture();
+    const response = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "task.assignees.update",
+        task_id: fixture.taskId,
+        assignee_user_ids: [fixture.assigneeUserId],
+      }),
+    });
+    expect(response.status).toBe(201);
+    const body = await response.json() as { operation: { id: string; status: string; type: string } };
+    expect(body.operation).toMatchObject({ status: "pending", type: "task.assignees.update" });
+    expect(await env.DB.prepare("SELECT user_id FROM task_assignees WHERE task_id = ?")
+      .bind(fixture.taskId).all<{ user_id: string }>()).toMatchObject({ results: [] });
+
+    const approved = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: fixture.cookie } },
+    );
+    expect(approved.status).toBe(200);
+    expect(await env.DB.prepare("SELECT user_id FROM task_assignees WHERE task_id = ?")
+      .bind(fixture.taskId).all<{ user_id: string }>()).toMatchObject({
+        results: [{ user_id: fixture.assigneeUserId }],
+      });
+  });
+
+  it("rejects invalid deadlines and requires tasks.assign for assignee changes", async () => {
+    const fixture = await createFixture();
+    const invalidDeadline = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "task.deadline.update", task_id: fixture.taskId, due_at: "tomorrow" }),
+    });
+    expect(invalidDeadline.status).toBe(400);
+
+    await env.DB.prepare(
+      "DELETE FROM user_permissions WHERE user_id = ? AND permission_id = (SELECT id FROM permissions WHERE key = 'tasks.assign')",
+    ).bind(fixture.userId).run();
+    const denied = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "task.assignees.update",
+        task_id: fixture.taskId,
+        assignee_user_ids: [fixture.assigneeUserId],
+      }),
+    });
+    expect(denied.status).toBe(403);
   });
 
   it("rejects a proposal without changing the task", async () => {
