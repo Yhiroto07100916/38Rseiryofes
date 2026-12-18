@@ -1,4 +1,5 @@
 import { hasPermission, requireAuth } from "../lib/authz"
+import { createNotificationsForUsers } from "../lib/notifications"
 
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
@@ -21,6 +22,19 @@ interface OperationRow {
   executed_at: string | null
   result_json: string | null
   failure_reason: string | null
+}
+
+function taskTargetUrl(scope: string, taskId: string): string {
+  const section = scope === "class_representative" ? "class-representative" : "class"
+  return `/tasks/${section}/${taskId}`
+}
+
+async function getTaskNotificationRecipientIds(env: Env, taskId: string): Promise<string[]> {
+  const result = await env.DB.prepare(
+    "SELECT user_id FROM task_assignees WHERE task_id = ? " +
+    "UNION SELECT ur.user_id FROM task_roles tr INNER JOIN user_roles ur ON ur.role_id = tr.role_id WHERE tr.task_id = ?",
+  ).bind(taskId, taskId).all<{ user_id: string }>()
+  return [...new Set(result.results.map(row => row.user_id))]
 }
 
 function jsonError(error: string, status: number): Response {
@@ -300,7 +314,49 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
         env.DB.prepare("INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)").bind(operation.resource_id, targetUserId),
       ),
     ]
+    const previousRecipients = await getTaskNotificationRecipientIds(env, operation.resource_id)
     await env.DB.batch(statements)
+    try {
+      const currentRecipients = await getTaskNotificationRecipientIds(env, operation.resource_id)
+      const previousSet = new Set(previousRecipients)
+      const currentSet = new Set(currentRecipients)
+      const addedUserIds = currentRecipients.filter(id => !previousSet.has(id))
+      const removedUserIds = previousRecipients.filter(id => !currentSet.has(id))
+      const task = await env.DB.prepare("SELECT title, scope FROM tasks WHERE id = ?")
+        .bind(operation.resource_id).first<{ title: string; scope: string }>()
+      const changeId = crypto.randomUUID()
+      if (task && addedUserIds.length > 0) {
+        await createNotificationsForUsers(env, {
+          recipientUserIds: addedUserIds,
+          eventKey: "task.assignee_added",
+          category: "tasks",
+          title: "タスクの担当に追加されました",
+          body: task.title,
+          targetUrl: taskTargetUrl(task.scope, operation.resource_id),
+          actorUserId: userId,
+          entityType: "task",
+          entityId: operation.resource_id,
+          dedupeKey: "task.assignee_added:" + operation.resource_id + ":" + changeId,
+        })
+      }
+      if (task && removedUserIds.length > 0) {
+        await createNotificationsForUsers(env, {
+          recipientUserIds: removedUserIds,
+          eventKey: "task.assignee_removed",
+          category: "tasks",
+          title: "タスクの担当から外されました",
+          body: task.title,
+          targetUrl: taskTargetUrl(task.scope, operation.resource_id),
+          requiredPermission: "tasks.view",
+          actorUserId: userId,
+          entityType: "task",
+          entityId: operation.resource_id,
+          dedupeKey: "task.assignee_removed:" + operation.resource_id + ":" + changeId,
+        })
+      }
+    } catch (notificationError) {
+      console.error("Failed to create task assignee notifications:", notificationError)
+    }
     result = {
       task_id: operation.resource_id,
       from_assignee_user_ids: expectedUserIds,
