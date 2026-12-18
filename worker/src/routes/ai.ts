@@ -2,6 +2,7 @@ import { hasPermission, requireAuth } from "../lib/authz"
 
 const MODEL = "@cf/zai-org/glm-4.7-flash"
 const DAILY_USER_REQUEST_LIMIT = 5
+const DAILY_GLOBAL_REQUEST_LIMIT = 50
 const MAX_MESSAGE_LENGTH = 1200
 const MAX_HISTORY_MESSAGES = 8
 
@@ -61,24 +62,52 @@ function utcDate(): string {
   return new Date().toISOString().slice(0, 10)
 }
 
-async function reserveDailyUsage(env: Env, userId: string, date: string): Promise<boolean> {
+async function reserveDailyUsage(
+  env: Env,
+  userId: string,
+  date: string,
+): Promise<"reserved" | "user_limit" | "global_limit"> {
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO ai_usage_global_daily (usage_date) VALUES (?)",
+  ).bind(date).run()
+
+  const globalResult = await env.DB.prepare(
+    "UPDATE ai_usage_global_daily SET request_count = request_count + 1, updated_at = ? " +
+    "WHERE usage_date = ? AND request_count < ?",
+  ).bind(new Date().toISOString(), date, DAILY_GLOBAL_REQUEST_LIMIT).run()
+
+  if (globalResult.meta.changes !== 1) return "global_limit"
+
   await env.DB.prepare(
     "INSERT OR IGNORE INTO ai_usage_daily (user_id, usage_date) VALUES (?, ?)",
   ).bind(userId, date).run()
 
-  const result = await env.DB.prepare(
+  const userResult = await env.DB.prepare(
     "UPDATE ai_usage_daily SET request_count = request_count + 1, updated_at = ? " +
     "WHERE user_id = ? AND usage_date = ? AND request_count < ?",
   ).bind(new Date().toISOString(), userId, date, DAILY_USER_REQUEST_LIMIT).run()
 
-  return result.meta.changes === 1
+  if (userResult.meta.changes !== 1) {
+    await env.DB.prepare(
+      "UPDATE ai_usage_global_daily SET request_count = MAX(0, request_count - 1), updated_at = ? WHERE usage_date = ?",
+    ).bind(new Date().toISOString(), date).run()
+    return "user_limit"
+  }
+
+  return "reserved"
 }
 
 async function releaseDailyUsage(env: Env, userId: string, date: string): Promise<void> {
-  await env.DB.prepare(
-    "UPDATE ai_usage_daily SET request_count = MAX(0, request_count - 1), updated_at = ? " +
-    "WHERE user_id = ? AND usage_date = ?",
-  ).bind(new Date().toISOString(), userId, date).run()
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE ai_usage_daily SET request_count = MAX(0, request_count - 1), updated_at = ? " +
+      "WHERE user_id = ? AND usage_date = ?",
+    ).bind(new Date().toISOString(), userId, date),
+    env.DB.prepare(
+      "UPDATE ai_usage_global_daily SET request_count = MAX(0, request_count - 1), updated_at = ? " +
+      "WHERE usage_date = ?",
+    ).bind(new Date().toISOString(), date),
+  ])
 }
 
 async function getAuthorizedContext(
@@ -238,13 +267,16 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
   }
 
   const usageDate = utcDate()
-  const hasUsage = await reserveDailyUsage(env, userId, usageDate)
-  if (!hasUsage) {
+  const usageReservation = await reserveDailyUsage(env, userId, usageDate)
+  if (usageReservation !== "reserved") {
     return Response.json(
       {
         error: "Daily AI request limit reached",
-        message: "本日のAI利用上限に達しました。UTC 0時以降にもう一度お試しください。",
-        daily_limit: DAILY_USER_REQUEST_LIMIT,
+        message: "本日のAI利用枠に達しました。UTC 0時以降にもう一度お試しください。",
+        daily_limit: usageReservation === "user_limit"
+          ? DAILY_USER_REQUEST_LIMIT
+          : DAILY_GLOBAL_REQUEST_LIMIT,
+        limit_scope: usageReservation === "user_limit" ? "user" : "global",
       },
       { status: 429 },
     )
