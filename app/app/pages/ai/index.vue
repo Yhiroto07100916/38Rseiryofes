@@ -403,6 +403,7 @@ async function deleteConversation() {
       activeConversationId.value = null
       messages.value = []
       sources.value = []
+      recommendations.value = []
       draft.value = ''
     }
 
