@@ -451,7 +451,23 @@
                     <div class="text-caption text-medium-emphasis mb-1">根拠</div>
                     <div class="text-body-2 mb-3">{{ recommendation.evidence }}</div>
                     <div class="text-caption text-medium-emphasis mb-1">次の行動</div>
-                    <div class="text-body-2">{{ recommendation.action }}</div>
+                    <div class="text-body-2 mb-3">{{ recommendation.action }}</div>
+                    <div
+                      v-if="sourcesForRecommendation(recommendation).length"
+                      class="d-flex flex-wrap align-center ga-1"
+                    >
+                      <span class="text-caption text-medium-emphasis mr-1">参照先</span>
+                      <v-chip
+                        v-for="source in sourcesForRecommendation(recommendation)"
+                        :key="source.type"
+                        :to="source.href"
+                        size="x-small"
+                        variant="tonal"
+                        prepend-icon="mdi-open-in-new"
+                      >
+                        {{ source.label }}
+                      </v-chip>
+                    </div>
                   </v-card-text>
                 </v-card>
               </v-col>
@@ -660,6 +676,10 @@ const activeConversationId = ref<string | null>(null)
 const messages = ref<AiMessage[]>([])
 const sources = ref<AiSource[]>([])
 const recommendations = ref<AiRecommendation[]>([])
+
+function sourcesForRecommendation(recommendation: AiRecommendation): AiSource[] {
+  return sources.value.filter(source => recommendation.source_types.includes(source.type))
+}
 const draft = ref('')
 const loading = ref(false)
 const errorMessage = ref('')
