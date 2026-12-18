@@ -10,13 +10,32 @@ const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 
-interface AiOperationProposal {
-  task_id: string
-  task_title: string
-  current_status: TaskStatus
-  target_status: TaskStatus
-  reason: string
-}
+type AiOperationProposal =
+  | {
+      type: "task.status.update"
+      task_id: string
+      task_title: string
+      current_status: TaskStatus
+      target_status: TaskStatus
+      reason: string
+    }
+  | {
+      type: "task.deadline.update"
+      task_id: string
+      task_title: string
+      current_due_at: string | null
+      target_due_at: string | null
+      reason: string
+    }
+  | {
+      type: "task.assignees.update"
+      task_id: string
+      task_title: string
+      current_assignee_user_ids: string[]
+      target_assignee_user_ids: string[]
+      target_assignee_names: string[]
+      reason: string
+    }
 
 type AiRole = "system" | "user" | "assistant"
 
@@ -215,40 +234,138 @@ export function getExplicitTaskStatusTarget(message: string): TaskStatus | null 
   return uniqueMatches.length === 1 ? uniqueMatches[0] : null
 }
 
+export function getExplicitTaskDeadlineTarget(message: string): string | null {
+  const matches = [...message.matchAll(/\\b(20\\d{2}-\\d{2}-\\d{2})\\b/g)]
+  if (matches.length !== 1 || !/(期限|締切|〆切)/.test(message)) return null
+  const date = matches[0][1]
+  const timestamp = Date.parse(date)
+  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== date) return null
+  const tail = message.slice((matches[0].index ?? 0) + date.length)
+  if (!/(?:にして|に変更|へ変更|に設定|を設定|に更新|まで延長|に延ば)/.test(tail)) return null
+  return date
+}
+
+export function getExplicitTaskAssigneeTarget(
+  message: string,
+  users: Array<{ id: string; name: string; nickname: string | null }>,
+): string | null {
+  if (!/(担当|割り当て|アサイン)/.test(message)) return null
+  const matches = users.filter(user =>
+    (user.name.trim().length >= 2 && message.includes(user.name.trim())) ||
+    (user.nickname?.trim().length >= 2 && message.includes(user.nickname.trim())),
+  )
+  const ids = [...new Set(matches.map(user => user.id))]
+  return ids.length === 1 ? ids[0] : null
+}
+
+export function getExplicitTaskTargetId(
+  message: string,
+  tasks: Array<{ id: string; title: string }>,
+): string | null {
+  const matches = tasks.filter(task => task.title.trim().length >= 2 && message.includes(task.title.trim()))
+  return matches.length === 1 ? matches[0].id : null
+}
+
 export function extractOperationProposal(
   answer: string,
-  allowedTasks: Array<{ id: string; title: string; status: string }>,
+  allowedTasks: Array<{
+    id: string
+    title: string
+    status: string
+    due_at: string | null
+    assignees: Array<{ id: string; name: string; nickname: string | null }>
+    allowed_operations: OperationType[]
+  }>,
+  allowedUsers: Array<{ id: string; name: string; nickname: string | null }> = [],
 ): { answer: string; proposal: AiOperationProposal | null } {
-  const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
+  const marker = /<operation_proposal>\\s*(\\{[\\s\\S]*?\\})\\s*<\\/operation_proposal>/i
   const match = answer.match(marker)
   if (!match) return { answer, proposal: null }
 
   const cleanAnswer = answer.replace(marker, "").trim()
   try {
     const parsed = JSON.parse(match[1]) as {
+      type?: unknown
       task_id?: unknown
       status?: unknown
+      due_at?: unknown
+      assignee_user_ids?: unknown
       reason?: unknown
     }
-    if (typeof parsed.task_id !== "string" ||
-        typeof parsed.status !== "string" ||
-        !VALID_TASK_STATUSES.includes(parsed.status as TaskStatus)) {
-      return { answer: cleanAnswer, proposal: null }
-    }
+    if (typeof parsed.task_id !== "string") return { answer: cleanAnswer, proposal: null }
     const task = allowedTasks.find(item => item.id === parsed.task_id)
-    if (!task || !VALID_TASK_STATUSES.includes(task.status as TaskStatus) || task.status === parsed.status) {
-      return { answer: cleanAnswer, proposal: null }
+    if (!task) return { answer: cleanAnswer, proposal: null }
+    const type = parsed.type ?? "task.status.update"
+    const reason = typeof parsed.reason === "string" ? parsed.reason.slice(0, 240) : "会話内容に基づく変更提案です。"
+
+    if (type === "task.status.update" && task.allowed_operations.includes(type) &&
+        typeof parsed.status === "string" && VALID_TASK_STATUSES.includes(parsed.status as TaskStatus) &&
+        VALID_TASK_STATUSES.includes(task.status as TaskStatus) && task.status !== parsed.status) {
+      return {
+        answer: cleanAnswer,
+        proposal: {
+          type,
+          task_id: task.id,
+          task_title: task.title,
+          current_status: task.status as TaskStatus,
+          target_status: parsed.status as TaskStatus,
+          reason,
+        },
+      }
     }
-    return {
-      answer: cleanAnswer,
-      proposal: {
-        task_id: task.id,
-        task_title: task.title,
-        current_status: task.status as TaskStatus,
-        target_status: parsed.status as TaskStatus,
-        reason: typeof parsed.reason === "string" ? parsed.reason.slice(0, 240) : "会話内容に基づく進捗変更の提案です。",
-      },
+
+    if (type === "task.deadline.update" && task.allowed_operations.includes(type) &&
+        (typeof parsed.due_at === "string" || parsed.due_at === null)) {
+      const date = parsed.due_at
+      const validDate = date === null || (
+        typeof date === "string" &&
+        /^\\d{4}-\\d{2}-\\d{2}$/.test(date) &&
+        Number.isFinite(Date.parse(date)) &&
+        new Date(Date.parse(date)).toISOString().slice(0, 10) === date
+      )
+      if (validDate && task.due_at !== date) {
+        return {
+          answer: cleanAnswer,
+          proposal: {
+            type,
+            task_id: task.id,
+            task_title: task.title,
+            current_due_at: task.due_at,
+            target_due_at: date,
+            reason,
+          },
+        }
+      }
     }
+
+    if (type === "task.assignees.update" && task.allowed_operations.includes(type) &&
+        Array.isArray(parsed.assignee_user_ids) &&
+        parsed.assignee_user_ids.length > 0 &&
+        parsed.assignee_user_ids.length <= 10 &&
+        parsed.assignee_user_ids.every(id => typeof id === "string" && allowedUsers.some(user => user.id === id))) {
+      const targetIds = [...new Set(parsed.assignee_user_ids as string[])].sort()
+      const currentIds = task.assignees.map(user => user.id).sort()
+      if (JSON.stringify(targetIds) !== JSON.stringify(currentIds)) {
+        const names = targetIds.map(id => {
+          const user = allowedUsers.find(item => item.id === id)!
+          return user.nickname ? `${user.name}（${user.nickname}）` : user.name
+        })
+        return {
+          answer: cleanAnswer,
+          proposal: {
+            type,
+            task_id: task.id,
+            task_title: task.title,
+            current_assignee_user_ids: currentIds,
+            target_assignee_user_ids: targetIds,
+            target_assignee_names: names,
+            reason,
+          },
+        }
+      }
+    }
+
+    return { answer: cleanAnswer, proposal: null }
   } catch {
     return { answer: cleanAnswer, proposal: null }
   }
@@ -922,21 +1039,43 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       .reverse()
       .map(item => ({ role: item.role, content: item.content.slice(0, 3000) }))
 
-    const canEditTasks = await hasPermission(env, userId, "tasks.edit")
+    const [canEditTasks, canAssignTasks] = await Promise.all([
+      hasPermission(env, userId, "tasks.edit"),
+      hasPermission(env, userId, "tasks.assign"),
+    ])
     const taskContext = authorized.context.tasks as {
       items?: Array<{
         id: string
         title: string
         status: string
+        due_at: string | null
+        assignees: Array<{ id: string; name: string; nickname: string | null }>
         assigned_to_current_user?: boolean
         assigned_to_current_user_role?: boolean
       }>
     } | undefined
-    const allowedProposalTasks = canEditTasks
-      ? (taskContext?.items ?? []).filter(task =>
-          task.assigned_to_current_user || task.assigned_to_current_user_role,
-        ).map(task => ({ id: task.id, title: task.title, status: task.status }))
-      : []
+    const allowedUsersResult = canAssignTasks
+      ? await env.DB.prepare("SELECT id, name, nickname FROM users ORDER BY name LIMIT 100").all<{
+          id: string
+          name: string
+          nickname: string | null
+        }>()
+      : { results: [] as Array<{ id: string; name: string; nickname: string | null }> }
+    const allowedUsers = allowedUsersResult.results
+    const allowedProposalTasks = (taskContext?.items ?? [])
+      .filter(task => task.assigned_to_current_user || task.assigned_to_current_user_role)
+      .map(task => ({
+        id: task.id,
+        title: task.title,
+        status: task.status,
+        due_at: task.due_at,
+        assignees: task.assignees,
+        allowed_operations: [
+          ...(canEditTasks ? ["task.status.update", "task.deadline.update"] as OperationType[] : []),
+          ...(canAssignTasks ? ["task.assignees.update"] as OperationType[] : []),
+        ],
+      }))
+      .filter(task => task.allowed_operations.length > 0)
 
     const systemMessage = [
       "あなたは38R星陵祭準備サイトのAI運営パートナーです。日本語で、具体的かつ簡潔に回答してください。",
@@ -952,9 +1091,14 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "operational_recommendations はWorkerが権限のある集計値から作った確認候補です。回答では必要に応じて優先順位・理由・根拠・次の行動を簡潔に説明し、根拠の件数を変更したり、実行済みと表現したりしないでください。",
       "会計情報は accounting.view 権限がある場合だけ含まれます。budget_amount は予算収入の登録額合計、purchase_amount は購入記録の合計、remaining_budget はその差額であり、銀行残高や現金残高ではありません。立替精算額を購入額に加算せず、精算状態は別に説明してください。予算項目は最大30件の抜粋で、全件と断定しないでください。金額は提示された数値をそのまま使い、会計データの作成・変更・削除・支払処理は行わないでください。",
       "あなた自身は読み取り専用であり、データを直接変更できません。会話だけで操作を実行したと主張してはいけません。",
-      "利用者が明示的にタスクの進捗変更を依頼し、対象タスクが一意に特定でき、変更後の状態も明確な場合に限り、回答末尾へ <operation_proposal>...</operation_proposal> を1つだけ付けてください。タグ内は task_id・status・reason の3フィールドを持つJSONです。statusはtodo・in_progress・review・doneのいずれかです。対象や状態が曖昧、複数候補、本人が担当していないタスク、または進捗変更以外の依頼では、このタグを絶対に出さないでください。",
-      "操作提案に使えるタスクIDは、現在の利用者が担当者または担当ロールとして割り当てられ、かつ tasks.edit 権限もある場合に限られます。許可されたタスク一覧:",
+      "利用者が明示的にタスク変更を依頼し、対象タスク名と変更内容が一意かつ明確な場合だけ、回答末尾に <operation_proposal>...</operation_proposal> を1つ付けてください。提案は task_id・type・変更値・reason を持つJSONです。",
+      "進捗変更は type=task.status.update と status=todo|in_progress|review|done、期限変更は type=task.deadline.update と due_at=YYYY-MM-DD または null、担当者変更は type=task.assignees.update と assignee_user_ids=[ユーザーID,...] を使います。",
+      "期限変更では利用者が具体的な日付を明示した場合だけ提案し、日付を推測しないでください。担当者変更では利用者が担当者名を明示した場合だけ提案し、既存担当者を維持する必要がある場合は現在の担当者IDも含めてください。",
+      "対象タスク名がメッセージに明記されていない、変更内容が曖昧、複数候補、権限がない場合は操作提案タグを絶対に出さないでください。会話だけで変更を実行したと主張してはいけません。",
+      "操作提案に使えるタスクと操作権限:",
       JSON.stringify(allowedProposalTasks),
+      "担当者変更に指定できるユーザー（tasks.assign権限がある場合のみ）:",
+      JSON.stringify(allowedUsers),
       "参照可能なデータがない場合は、その旨を伝えてください。",
       "現在の情報:",
       JSON.stringify({
@@ -973,11 +1117,20 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     if (!rawAnswer) {
       throw new Error("AI_EMPTY_RESPONSE")
     }
-    const extracted = extractOperationProposal(rawAnswer, allowedProposalTasks)
+    const extracted = extractOperationProposal(rawAnswer, allowedProposalTasks, allowedUsers)
     const explicitTargetStatus = getExplicitTaskStatusTarget(message)
-    const operationProposal = explicitTargetStatus === extracted.proposal?.target_status
-      ? extracted.proposal
-      : null
+    const explicitTaskId = getExplicitTaskTargetId(message, allowedProposalTasks)
+    const explicitDeadline = getExplicitTaskDeadlineTarget(message)
+    const explicitAssigneeId = getExplicitTaskAssigneeTarget(message, allowedUsers)
+    const proposal = extracted.proposal
+    const operationProposal =
+      proposal?.type === "task.status.update"
+        ? explicitTargetStatus === proposal.target_status && explicitTaskId === proposal.task_id ? proposal : null
+        : proposal?.type === "task.deadline.update"
+          ? explicitDeadline === proposal.target_due_at && explicitTaskId === proposal.task_id ? proposal : null
+          : proposal?.type === "task.assignees.update"
+            ? Boolean(explicitAssigneeId && proposal.target_assignee_user_ids.includes(explicitAssigneeId) && explicitTaskId === proposal.task_id) ? proposal : null
+            : null
     const answer = extracted.answer || "操作提案を確認してください。"
 
     const assistantMessageId = createId()
