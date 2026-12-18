@@ -61,8 +61,7 @@ function utcDate(): string {
   return new Date().toISOString().slice(0, 10)
 }
 
-async function reserveDailyUsage(env: Env, userId: string): Promise<boolean> {
-  const date = utcDate()
+async function reserveDailyUsage(env: Env, userId: string, date: string): Promise<boolean> {
   await env.DB.prepare(
     "INSERT OR IGNORE INTO ai_usage_daily (user_id, usage_date) VALUES (?, ?)",
   ).bind(userId, date).run()
@@ -75,11 +74,11 @@ async function reserveDailyUsage(env: Env, userId: string): Promise<boolean> {
   return result.meta.changes === 1
 }
 
-async function releaseDailyUsage(env: Env, userId: string): Promise<void> {
+async function releaseDailyUsage(env: Env, userId: string, date: string): Promise<void> {
   await env.DB.prepare(
     "UPDATE ai_usage_daily SET request_count = MAX(0, request_count - 1), updated_at = ? " +
     "WHERE user_id = ? AND usage_date = ?",
-  ).bind(new Date().toISOString(), userId, utcDate()).run()
+  ).bind(new Date().toISOString(), userId, date).run()
 }
 
 async function getAuthorizedContext(
@@ -238,7 +237,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     }
   }
 
-  const hasUsage = await reserveDailyUsage(env, userId)
+  const usageDate = utcDate()
+  const hasUsage = await reserveDailyUsage(env, userId, usageDate)
   if (!hasUsage) {
     return Response.json(
       {
@@ -253,6 +253,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
   const now = new Date().toISOString()
   const conversationId = conversation?.id ?? createId()
   const userMessageId = createId()
+  const isNewConversation = !conversation
 
   try {
     if (!conversation) {
@@ -337,7 +338,15 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     })
   } catch (error) {
     console.error("AI chat request failed:", error)
-    await releaseDailyUsage(env, userId)
+    await env.DB.prepare(
+      "DELETE FROM ai_messages WHERE id = ? AND conversation_id = ?",
+    ).bind(userMessageId, conversationId).run()
+    if (isNewConversation) {
+      await env.DB.prepare(
+        "DELETE FROM ai_conversations WHERE id = ? AND user_id = ?",
+      ).bind(conversationId, userId).run()
+    }
+    await releaseDailyUsage(env, userId, usageDate)
     return Response.json(
       {
         error: "AI service unavailable",
