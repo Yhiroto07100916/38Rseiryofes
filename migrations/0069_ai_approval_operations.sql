@@ -1,7 +1,12 @@
 CREATE TABLE ai_operations (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
-  operation_type TEXT NOT NULL CHECK (operation_type IN ('task.status.update')),
+  source_message_id TEXT,
+  operation_type TEXT NOT NULL CHECK (operation_type IN (
+    'task.status.update',
+    'task.assignees.update',
+    'task.deadline.update'
+  )),
   resource_id TEXT NOT NULL,
   payload_json TEXT NOT NULL,
   expected_state_json TEXT NOT NULL,
@@ -23,6 +28,10 @@ CREATE INDEX idx_ai_operations_user_created
 
 CREATE INDEX idx_ai_operations_status_expiry
   ON ai_operations(status, expires_at);
+
+CREATE UNIQUE INDEX idx_ai_operations_source_message
+  ON ai_operations(source_message_id)
+  WHERE source_message_id IS NOT NULL;
 
 CREATE TABLE ai_operation_events (
   id TEXT PRIMARY KEY,
