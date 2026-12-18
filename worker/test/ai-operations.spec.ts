@@ -71,6 +71,7 @@ async function createFixture() {
 }
 
 afterEach(async () => {
+  await env.DB.prepare("DELETE FROM site_settings WHERE key = 'ai_approval_settings'").run();
   for (const fixture of fixtures.splice(0)) {
     await env.DB.prepare("DELETE FROM ai_operations WHERE user_id = ?").bind(fixture.userId).run();
     await env.DB.prepare("DELETE FROM tasks WHERE id = ?").bind(fixture.taskId).run();
@@ -343,7 +344,42 @@ describe("AI approval-gated operations", () => {
       .bind(body.operation.id).first<{ status: string }>()).toMatchObject({ status: "failed" });
   });
 
-  it("does not allow approval by a different user", async () => {
+  it("requires a different operator when the task category is configured as important", async () => {
+    const fixture = await createFixture();
+    const other = await createFixture();
+    await env.DB.prepare(
+      "INSERT INTO site_settings (key, value) VALUES ('ai_approval_settings', ?)",
+    ).bind(JSON.stringify({ tasks: true })).run();
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO user_permissions (user_id, permission_id, effect) SELECT ?, id, 'allow' FROM permissions WHERE key = 'tasks.edit'",
+      ).bind(other.userId),
+      env.DB.prepare(
+        "INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)",
+      ).bind(fixture.taskId, other.userId),
+    ]);
+
+    const response = await propose(fixture.cookie, fixture.taskId);
+    const body = await response.json() as { operation: { id: string } };
+    const proposerApproval = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: fixture.cookie } },
+    );
+    expect(proposerApproval.status).toBe(403);
+
+    const otherApproval = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: other.cookie } },
+    );
+    expect(otherApproval.status).toBe(200);
+    expect(await env.DB.prepare("SELECT status, approved_by FROM ai_operations WHERE id = ?")
+      .bind(body.operation.id).first<{ status: string; approved_by: string }>()).toMatchObject({
+        status: "executed",
+        approved_by: other.userId,
+      });
+  });
+
+  it("does not allow a different user to approve an ordinary category", async () => {
     const fixture = await createFixture();
     const other = await createFixture();
     const response = await propose(fixture.cookie, fixture.taskId);
