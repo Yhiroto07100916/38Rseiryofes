@@ -196,11 +196,11 @@ function createId(): string {
   return crypto.randomUUID()
 }
 
-function extractOperationProposal(
+export function extractOperationProposal(
   answer: string,
   allowedTasks: Array<{ id: string; title: string; status: string }>,
 ): { answer: string; proposal: AiOperationProposal | null } {
-  const marker = /<operation_proposal>\\s*(\\{[\\s\\S]*?\\})\\s*<\\/operation_proposal>/i
+  const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
   const match = answer.match(marker)
   if (!match) return { answer, proposal: null }
 
@@ -933,7 +933,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "operational_recommendations はWorkerが権限のある集計値から作った確認候補です。回答では必要に応じて優先順位・理由・根拠・次の行動を簡潔に説明し、根拠の件数を変更したり、実行済みと表現したりしないでください。",
       "会計情報は accounting.view 権限がある場合だけ含まれます。budget_amount は予算収入の登録額合計、purchase_amount は購入記録の合計、remaining_budget はその差額であり、銀行残高や現金残高ではありません。立替精算額を購入額に加算せず、精算状態は別に説明してください。予算項目は最大30件の抜粋で、全件と断定しないでください。金額は提示された数値をそのまま使い、会計データの作成・変更・削除・支払処理は行わないでください。",
       "あなた自身は読み取り専用であり、データを直接変更できません。会話だけで操作を実行したと主張してはいけません。",
-      "利用者が明示的にタスクの進捗変更を依頼し、対象タスクが一意に特定でき、変更後の状態も明確な場合に限り、回答末尾へ <operation_proposal>{\\\"task_id\\\":\\\"許可リスト内のID\\\",\\\"status\\\":\\\"todo|in_progress|review|done\\\",\\\"reason\\\":\\\"短い理由\\\"}</operation_proposal> を1つだけ付けてください。対象や状態が曖昧、複数候補、本人が担当していないタスク、または進捗変更以外の依頼では、このタグを絶対に出さないでください。",
+      "利用者が明示的にタスクの進捗変更を依頼し、対象タスクが一意に特定でき、変更後の状態も明確な場合に限り、回答末尾へ <operation_proposal>...</operation_proposal> を1つだけ付けてください。タグ内は task_id・status・reason の3フィールドを持つJSONです。statusはtodo・in_progress・review・doneのいずれかです。対象や状態が曖昧、複数候補、本人が担当していないタスク、または進捗変更以外の依頼では、このタグを絶対に出さないでください。",
       "操作提案に使えるタスクIDは、現在の利用者が担当者または担当ロールとして割り当てられ、かつ tasks.edit 権限もある場合に限られます。許可されたタスク一覧:",
       JSON.stringify(allowedProposalTasks),
       "参照可能なデータがない場合は、その旨を伝えてください。",
