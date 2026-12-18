@@ -197,15 +197,22 @@ function createId(): string {
 }
 
 export function getExplicitTaskStatusTarget(message: string): TaskStatus | null {
-  const suffix = String.raw`\s*(?:にして|に戻して|に変更(?:して)?|へ変更(?:して)?|に更新(?:して)?|に設定(?:して)?|して(?:ください|ほしい|くれ))`
+  const actionSuffix = /^\\s*(?:にして|にもして|に戻して|に変更(?:して)?|へ変更(?:して)?|に更新(?:して)?|に設定(?:して)?|して(?:ください|ほしい|くれ))/
   const patterns: Array<[TaskStatus, RegExp]> = [
-    ["todo", new RegExp(String.raw`(?:未着手|未対応|todo)${suffix}`, "i")],
-    ["in_progress", new RegExp(String.raw`(?:進行中|作業中|着手|開始|in_progress)${suffix}`, "i")],
-    ["review", new RegExp(String.raw`(?:確認待ち|レビュー待ち|review)${suffix}`, "i")],
-    ["done", new RegExp(String.raw`(?:完了|終了|done)${suffix}`, "i")],
+    ["todo", /(?:未着手|未対応|\\btodo\\b)/gi],
+    ["in_progress", /(?:進行中|作業中|着手|開始|\\bin_progress\\b)/gi],
+    ["review", /(?:確認待ち|レビュー待ち|\\breview\\b)/gi],
+    ["done", /(?:完了|終了|\\bdone\\b)/gi],
   ]
-  const matches = patterns.filter(([, pattern]) => pattern.test(message))
-  return matches.length === 1 ? matches[0][0] : null
+  const matches: TaskStatus[] = []
+  for (const [status, pattern] of patterns) {
+    for (const match of message.matchAll(pattern)) {
+      const tail = message.slice((match.index ?? 0) + match[0].length)
+      if (actionSuffix.test(tail)) matches.push(status)
+    }
+  }
+  const uniqueMatches = [...new Set(matches)]
+  return uniqueMatches.length === 1 ? uniqueMatches[0] : null
 }
 
 export function extractOperationProposal(
