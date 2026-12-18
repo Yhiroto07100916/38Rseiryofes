@@ -41,6 +41,21 @@ function jsonError(error: string, status: number): Response {
   return Response.json({ error }, { status })
 }
 
+async function isImportantOperation(env: Env, operation: OperationRow): Promise<boolean> {
+  const category = operation.operation_type.startsWith("task.") ? "tasks" : null
+  if (!category) return true
+  const row = await env.DB.prepare(
+    "SELECT value FROM site_settings WHERE key = 'ai_approval_settings'",
+  ).first<{ value: string }>()
+  if (!row) return false
+  try {
+    const settings = JSON.parse(row.value) as Record<string, unknown>
+    return typeof settings[category] === "boolean" ? settings[category] as boolean : true
+  } catch {
+    return true
+  }
+}
+
 async function canAccessTask(env: Env, userId: string, taskId: string): Promise<boolean> {
   const result = await env.DB.prepare(`
     SELECT 1
@@ -231,7 +246,11 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
 }
 
 async function approveOperation(env: Env, userId: string, operation: OperationRow): Promise<Response> {
-  if (operation.user_id !== userId) return jsonError("Operation not found", 404)
+  const important = await isImportantOperation(env, operation)
+  if (important && operation.user_id === userId) {
+    return jsonError("This operation requires approval by another operator", 403)
+  }
+  if (!important && operation.user_id !== userId) return jsonError("Operation not found", 404)
   const requiredPermission = operation.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
   if (!(await hasPermission(env, userId, requiredPermission))) {
     return jsonError(`Forbidden: ${requiredPermission} permission required`, 403)
@@ -259,8 +278,8 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
 
   if (operation.status === "pending") {
     const transition = await env.DB.prepare(
-      "UPDATE ai_operations SET status = 'approved', approved_by = ?, approved_at = ? WHERE id = ? AND user_id = ? AND status = 'pending' AND expires_at > ?",
-    ).bind(userId, now, operation.id, userId, now).run()
+      "UPDATE ai_operations SET status = 'approved', approved_by = ?, approved_at = ? WHERE id = ? AND status = 'pending' AND expires_at > ?",
+    ).bind(userId, now, operation.id, now).run()
     if (transition.meta.changes !== 1) return jsonError("Operation was already handled", 409)
     await addEvent(env, operation.id, userId, "approved", { approved_at: now })
   }
@@ -446,9 +465,19 @@ export async function handleAiOperations(
 
   if (pathParts.length === 0 && request.method === "GET") {
     const result = await env.DB.prepare(
-      "SELECT id, operation_type, resource_id, source_message_id, payload_json, expected_state_json, status, created_at, expires_at, approved_at, executed_at, failure_reason FROM ai_operations WHERE user_id = ? ORDER BY created_at DESC LIMIT 30",
-    ).bind(userId).all<Pick<OperationRow, "id" | "operation_type" | "resource_id" | "source_message_id" | "payload_json" | "expected_state_json" | "status" | "created_at" | "expires_at" | "approved_at" | "executed_at" | "failure_reason">>()
-    return Response.json({ operations: result.results.map(item => ({
+      "SELECT id, user_id, operation_type, resource_id, source_message_id, payload_json, expected_state_json, status, created_at, expires_at, approved_at, executed_at, failure_reason FROM ai_operations WHERE user_id = ? OR status = 'pending' ORDER BY created_at DESC LIMIT 100",
+    ).bind(userId).all<Pick<OperationRow, "id" | "user_id" | "operation_type" | "resource_id" | "source_message_id" | "payload_json" | "expected_state_json" | "status" | "created_at" | "expires_at" | "approved_at" | "executed_at" | "failure_reason">>()
+    const visibleOperations = []
+    for (const item of result.results) {
+      if (item.user_id !== userId) {
+        const requiredPermission = item.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
+        if (!(await isImportantOperation(env, item as OperationRow)) ||
+            !(await hasPermission(env, userId, requiredPermission)) ||
+            !(await canAccessTask(env, userId, item.resource_id))) continue
+      }
+      visibleOperations.push(item)
+    }
+    return Response.json({ operations: visibleOperations.map(item => ({
       id: item.id,
       type: item.operation_type,
       task_id: item.resource_id,
@@ -467,8 +496,8 @@ export async function handleAiOperations(
   if (pathParts.length === 2 && pathParts[1] === "approve" && request.method === "POST") {
     const operationId = pathParts[0]
     const operation = await env.DB.prepare(
-      "SELECT * FROM ai_operations WHERE id = ? AND user_id = ?",
-    ).bind(operationId, userId).first<OperationRow>()
+      "SELECT * FROM ai_operations WHERE id = ?",
+    ).bind(operationId).first<OperationRow>()
     if (!operation) return jsonError("Operation not found", 404)
     return approveOperation(env, userId, operation)
   }
