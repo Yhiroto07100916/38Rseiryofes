@@ -226,7 +226,7 @@ export async function handleAiOperations(
   if (pathParts.length === 0 && request.method === "GET") {
     const result = await env.DB.prepare(
       "SELECT id, operation_type, resource_id, source_message_id, payload_json, expected_state_json, status, created_at, expires_at, approved_at, executed_at, failure_reason FROM ai_operations WHERE user_id = ? ORDER BY created_at DESC LIMIT 30",
-    ).bind(userId).all<Pick<OperationRow, "id" | "operation_type" | "resource_id" | "payload_json" | "expected_state_json" | "status" | "created_at" | "expires_at" | "approved_at" | "executed_at" | "failure_reason">>()
+    ).bind(userId).all<Pick<OperationRow, "id" | "operation_type" | "resource_id" | "source_message_id" | "payload_json" | "expected_state_json" | "status" | "created_at" | "expires_at" | "approved_at" | "executed_at" | "failure_reason">>()
     return Response.json({ operations: result.results.map(item => ({
       id: item.id,
       type: item.operation_type,
@@ -273,12 +273,33 @@ export async function handleAiOperations(
       "SELECT id FROM ai_operations WHERE id = ? AND user_id = ?",
     ).bind(pathParts[0], userId).first<{ id: string }>()
     if (!operation) return jsonError("Operation not found", 404)
-    const events = await env.DB.prepare(
-      "SELECT id, actor_id, event_type, details_json, created_at FROM ai_operation_events WHERE operation_id = ? ORDER BY created_at ASC",
-    ).bind(operation.id).all<{ id: string; actor_id: string | null; event_type: string; details_json: string; created_at: string }>()
+    const events = await env.DB.prepare(`
+      SELECT
+        e.id,
+        e.actor_id,
+        u.name AS actor_name,
+        u.nickname AS actor_nickname,
+        e.event_type,
+        e.details_json,
+        e.created_at
+      FROM ai_operation_events e
+      LEFT JOIN users u ON u.id = e.actor_id
+      WHERE e.operation_id = ?
+      ORDER BY e.created_at ASC, e.rowid ASC
+    `).bind(operation.id).all<{
+      id: string;
+      actor_id: string | null;
+      actor_name: string | null;
+      actor_nickname: string | null;
+      event_type: string;
+      details_json: string;
+      created_at: string;
+    }>()
     return Response.json({ events: events.results.map(event => ({
       id: event.id,
       actor_id: event.actor_id,
+      actor_name: event.actor_name,
+      actor_nickname: event.actor_nickname,
       event_type: event.event_type,
       details: JSON.parse(event.details_json),
       created_at: event.created_at,
