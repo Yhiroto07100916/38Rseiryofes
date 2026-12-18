@@ -1,5 +1,6 @@
 import { isFileLinkConflict } from "./lib/file-link-errors"
 import { handleUsers } from "./routes/users"
+import { handleAi } from "./routes/ai"
 import { handleAdminSetPassword, handleAuth } from "./routes/auth"
 import { handleRoles, handleUserRole, handleUserRoles } from "./routes/roles"
 import { handleAccountRoles, handleUserAccountRoles } from "./routes/account-roles"
@@ -420,6 +421,20 @@ export default {
     const siteAccessError = await enforceSiteAccess(request, env, url.pathname)
     if (siteAccessError) {
       return withCors(request, siteAccessError)
+    }
+
+    if (url.pathname === "/api/ai" || url.pathname.startsWith("/api/ai/")) {
+      const path = url.pathname.slice("/api/ai".length)
+      const pathParts = path.split("/").filter(Boolean)
+      try {
+        return withCors(request, await handleAi(request, env, pathParts))
+      } catch (error) {
+        console.error("AI API error:", error)
+        return withCors(
+          request,
+          Response.json({ error: "Internal Server Error" }, { status: 500 }),
+        )
+      }
     }
 
     if (url.pathname === "/health/db") {
