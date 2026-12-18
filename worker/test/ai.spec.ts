@@ -22,7 +22,7 @@ async function createContextFixture() {
     userIds: [crypto.randomUUID(), crypto.randomUUID()],
     roleId: crypto.randomUUID(),
     taskId: crypto.randomUUID(),
-    taskIds: [],
+    taskIds: [] as string[],
     eventId: crypto.randomUUID(),
   };
   fixture.taskIds = [
@@ -138,6 +138,7 @@ describe("AI authorized context", () => {
     const context = result.context as {
       current_user: { id: string; roles: Array<{ id: string }> };
       tasks: {
+        truncated: boolean;
         items: Array<{
           id: string;
           assignees: Array<{ id: string }>;
