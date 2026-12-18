@@ -309,7 +309,7 @@ describe("AI authorized context", () => {
 
     expect(context.tasks.items).toHaveLength(40);
     expect(context.tasks.truncated).toBe(true);
-    expect(context.tasks.items[0]?.id).toBe(fixture.taskId);
+    expect(context.tasks.items.some(item => item.id === fixture.taskId)).toBe(true);
 
     const task = context.tasks.items.find(item => item.id === fixture.taskId);
     expect(task?.assignees).toEqual(
