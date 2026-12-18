@@ -328,7 +328,7 @@ async function sendMessage() {
       ? Number((error as { statusCode?: unknown }).statusCode)
       : 0
     errorMessage.value = status === 429
-      ? '本日のAI利用枠に達しました。UTC 0時以降にもう一度お試しください。'
+      ? '本日のAI利用枠に達しました。日本時間の午前9時以降にもう一度お試しください。'
       : 'AIから応答を取得できませんでした。少し時間をおいて再度お試しください。'
     draft.value = message
   } finally {
