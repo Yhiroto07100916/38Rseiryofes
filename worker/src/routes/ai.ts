@@ -241,6 +241,10 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     return Response.json({ error: "Invalid JSON" }, { status: 400 })
   }
 
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return Response.json({ error: "Invalid request body" }, { status: 400 })
+  }
+
   if (typeof body.message !== "string" || !body.message.trim()) {
     return Response.json({ error: "message is required" }, { status: 400 })
   }
