@@ -54,6 +54,18 @@
               <v-list-item-subtitle class="text-caption">
                 {{ conversation.last_message || '会話を開始しました' }}
               </v-list-item-subtitle>
+              <template #append>
+                <v-btn
+                  icon="mdi-delete-outline"
+                  size="small"
+                  variant="text"
+                  color="medium-emphasis"
+                  :disabled="deleting"
+                  aria-label="会話を削除"
+                  title="会話を削除"
+                  @click.stop="requestDeleteConversation(conversation)"
+                />
+              </template>
             </v-list-item>
           </v-list>
           <div v-else class="pa-5 text-body-2 text-medium-emphasis text-center">
@@ -200,6 +212,34 @@
         </v-card>
       </v-col>
     </v-row>
+
+    <v-dialog v-model="deleteDialog" max-width="420" :persistent="deleting">
+      <v-card rounded="xl">
+        <v-card-title class="text-h6">会話を削除しますか？</v-card-title>
+        <v-card-text>
+          「{{ conversationToDelete?.title }}」と、この会話のメッセージを削除します。
+          削除した会話は元に戻せません。
+        </v-card-text>
+        <v-card-actions class="px-5 pb-4">
+          <v-spacer />
+          <v-btn
+            variant="text"
+            :disabled="deleting"
+            @click="deleteDialog = false"
+          >
+            キャンセル
+          </v-btn>
+          <v-btn
+            color="error"
+            variant="flat"
+            :loading="deleting"
+            @click="deleteConversation"
+          >
+            削除する
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
   </v-container>
 </template>
 
@@ -237,6 +277,9 @@ const draft = ref('')
 const loading = ref(false)
 const errorMessage = ref('')
 const messageContainer = ref<HTMLElement | null>(null)
+const deleteDialog = ref(false)
+const deleting = ref(false)
+const conversationToDelete = ref<AiConversation | null>(null)
 
 const suggestedPrompts = [
   '今の準備状況をまとめて',
@@ -279,6 +322,41 @@ function startNewConversation() {
   sources.value = []
   draft.value = ''
   errorMessage.value = ''
+}
+
+function requestDeleteConversation(conversation: AiConversation) {
+  if (loading.value || deleting.value) return
+  conversationToDelete.value = conversation
+  deleteDialog.value = true
+}
+
+async function deleteConversation() {
+  const conversation = conversationToDelete.value
+  if (!conversation || deleting.value) return
+
+  deleting.value = true
+  errorMessage.value = ''
+  try {
+    await apiFetch(`/api/ai/conversations/${conversation.id}`, {
+      method: 'DELETE',
+    })
+    conversations.value = conversations.value.filter(item => item.id !== conversation.id)
+
+    if (activeConversationId.value === conversation.id) {
+      activeConversationId.value = null
+      messages.value = []
+      sources.value = []
+      draft.value = ''
+    }
+
+    deleteDialog.value = false
+    conversationToDelete.value = null
+  } catch {
+    errorMessage.value = '会話を削除できませんでした。時間をおいて再度お試しください。'
+    deleteDialog.value = false
+  } finally {
+    deleting.value = false
+  }
 }
 
 async function scrollToBottom() {
