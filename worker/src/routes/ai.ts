@@ -197,7 +197,7 @@ function createId(): string {
 }
 
 export function getExplicitTaskStatusTarget(message: string): TaskStatus | null {
-  const suffix = String.raw`\s*(?:にして|に変更(?:して)?|へ変更(?:して)?|に更新(?:して)?|に設定(?:して)?|して(?:ください|ほしい|くれ))`
+  const suffix = String.raw`\s*(?:にして|に戻して|に変更(?:して)?|へ変更(?:して)?|に更新(?:して)?|に設定(?:して)?|して(?:ください|ほしい|くれ))`
   const patterns: Array<[TaskStatus, RegExp]> = [
     ["todo", new RegExp(String.raw`(?:未着手|未対応|todo)${suffix}`, "i")],
     ["in_progress", new RegExp(String.raw`(?:進行中|作業中|着手|開始|in_progress)${suffix}`, "i")],
