@@ -133,6 +133,36 @@ function buildOperationalRecommendations(
           source_types: ["tasks"],
         })
         break
+      case "budget_overrun":
+        recommendations.push({
+          id: signal.key, priority: "high",
+          title: "会計全体の予算超過を確認する",
+          reason: "登録予算額より購入記録の合計が大きくなっています。",
+          evidence: signal.description,
+          action: "予算の登録漏れ・購入記録の重複・集計対象期間を会計画面で確認する。AIは金額や記録を変更しません。",
+          source_types: ["accounting"],
+        })
+        break
+      case "budget_item_overrun":
+        recommendations.push({
+          id: signal.key, priority: "high",
+          title: "予算項目ごとの超過を確認する",
+          reason: "予算額を購入記録の利用額が上回っている項目があります。",
+          evidence: signal.description,
+          action: "対象項目の購入内容と予算配分を確認し、会計担当者間で対応を相談する。",
+          source_types: ["accounting"],
+        })
+        break
+      case "pending_reimbursements":
+        recommendations.push({
+          id: signal.key, priority: "medium",
+          title: "未精算の立替申請を確認する",
+          reason: "精算状態が未処理の立替申請があります。",
+          evidence: signal.description,
+          action: "申請内容と証憑を会計画面で確認し、承認権限を持つ担当者が対応状況を判断する。",
+          source_types: ["accounting"],
+        })
+        break
       case "upcoming_events":
         recommendations.push({
           id: signal.key, priority: "low",
@@ -225,7 +255,7 @@ export async function getAuthorizedContext(
   }
   const crossDomainSignals: Array<{
     key: string
-    domain: "tasks" | "calendar" | "submissions"
+    domain: "tasks" | "calendar" | "submissions" | "accounting"
     severity: "attention" | "notice"
     count: number
     description: string
@@ -252,12 +282,13 @@ export async function getAuthorizedContext(
     }
   }
 
-  const [canViewTasks, canViewCalendar, canViewNews, canViewMinutes, canViewSubmissions] = await Promise.all([
+  const [canViewTasks, canViewCalendar, canViewNews, canViewMinutes, canViewSubmissions, canViewAccounting] = await Promise.all([
     hasPermission(env, userId, "tasks.view"),
     hasPermission(env, userId, "schedule.view"),
     hasPermission(env, userId, "news.view"),
     hasPermission(env, userId, "minutes.view"),
     hasPermission(env, userId, "submissions.view"),
+    hasPermission(env, userId, "accounting.view"),
   ])
 
   if (canViewTasks) {
@@ -618,6 +649,79 @@ export async function getAuthorizedContext(
     })
   }
 
+  if (canViewAccounting) {
+    const [budget, purchases, reimbursementSummary, budgetItems] = await Promise.all([
+      env.DB.prepare("SELECT COALESCE(SUM(amount), 0) AS amount FROM budget_sources")
+        .first<{ amount: number }>(),
+      env.DB.prepare("SELECT COALESCE(SUM(total_amount), 0) AS amount, COUNT(*) AS count FROM receipts")
+        .first<{ amount: number; count: number }>(),
+      env.DB.prepare(
+        "SELECT status, COUNT(*) AS count, COALESCE(SUM(amount), 0) AS amount " +
+        "FROM receipt_reimbursements GROUP BY status ORDER BY status",
+      ).all<{ status: string; count: number; amount: number }>(),
+      env.DB.prepare(
+        "SELECT bi.id, bi.name, bi.category, bi.budgeted_amount, " +
+        "COALESCE(SUM(ri.amount), 0) AS used_amount, " +
+        "bi.budgeted_amount - COALESCE(SUM(ri.amount), 0) AS remaining_amount " +
+        "FROM budget_items bi LEFT JOIN receipt_items ri ON ri.budget_item_id = bi.id " +
+        "GROUP BY bi.id, bi.name, bi.category, bi.budgeted_amount " +
+        "ORDER BY bi.name ASC, bi.id ASC LIMIT 30",
+      ).all<{
+        id: string; name: string; category: string | null
+        budgeted_amount: number; used_amount: number; remaining_amount: number
+      }>(),
+    ])
+    const budgetAmount = Number(budget?.amount ?? 0)
+    const purchaseAmount = Number(purchases?.amount ?? 0)
+    const reimbursements = reimbursementSummary.results.map(item => ({
+      status: item.status, count: Number(item.count), amount: Number(item.amount),
+    }))
+    const pending = reimbursements.find(item => item.status === "pending")
+    const overBudgetItems = budgetItems.results.filter(item => Number(item.remaining_amount) < 0)
+    const remainingBudget = budgetAmount - purchaseAmount
+
+    if (remainingBudget < 0) {
+      crossDomainSignals.push({
+        key: "budget_overrun", domain: "accounting", severity: "attention", count: 1,
+        description: `登録予算 ${budgetAmount.toLocaleString("ja-JP")}円に対し購入記録 ${purchaseAmount.toLocaleString("ja-JP")}円（差額 ${Math.abs(remainingBudget).toLocaleString("ja-JP")}円）`,
+      })
+    }
+    if (overBudgetItems.length > 0) {
+      crossDomainSignals.push({
+        key: "budget_item_overrun", domain: "accounting", severity: "attention",
+        count: overBudgetItems.length,
+        description: `予算額を利用額が超えている予算項目：${overBudgetItems.length}件（最大30項目を確認）`,
+      })
+    }
+    if (Number(pending?.count ?? 0) > 0) {
+      crossDomainSignals.push({
+        key: "pending_reimbursements", domain: "accounting", severity: "notice",
+        count: Number(pending?.count ?? 0),
+        description: `未精算の立替申請：${pending?.count ?? 0}件・合計 ${Number(pending?.amount ?? 0).toLocaleString("ja-JP")}円`,
+      })
+    }
+    context.accounting = {
+      generated_at: nowIso,
+      summary: {
+        budget_amount: budgetAmount,
+        purchase_amount: purchaseAmount,
+        remaining_budget: remainingBudget,
+        receipt_count: Number(purchases?.count ?? 0),
+        reimbursements,
+      },
+      budget_items: budgetItems.results.map(item => ({
+        name: item.name, category: item.category,
+        budgeted_amount: Number(item.budgeted_amount),
+        used_amount: Number(item.used_amount),
+        remaining_amount: Number(item.remaining_amount),
+      })),
+      over_budget_item_count_in_sample: overBudgetItems.length,
+      budget_items_truncated: budgetItems.results.length === 30,
+      interpretation_note: "予算額はbudget_sourcesの登録額合計、購入額は全receipts.total_amountの合計です。残額は登録予算額−購入記録額であり、銀行口座残高や現金残高ではありません。立替精算額は購入額に加算せず、別の精算状況として示します。予算項目は最大30件です。",
+    }
+    sources.push({ type: "accounting", label: "会計", href: "/accounting", count: budgetItems.results.length })
+  }
+
   if (canViewNews) {
     const news = await env.DB.prepare(
       "SELECT id, title, substr(detail, 1, 700) AS detail, is_important, created_at " +
@@ -760,6 +864,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "提出物の未完了はcompleted・cancelled以外の状態です。提出物一覧は最大20件、議事録一覧は最大10件の抜粋なので、抜粋だけから全体件数を推測しないでください。",
       "cross_domain_analysis.signals は複数領域の集計から抽出した確認候補です。異なる領域の件数を単純合算せず、同じ案件の重複や因果関係を推測しないでください。各シグナルの根拠となる領域の情報を照合し、確認できる事実・可能性・提案を分けてください。権限がない領域は情報が存在しないのではなく、参照できない可能性があります。",
       "operational_recommendations はWorkerが権限のある集計値から作った確認候補です。回答では必要に応じて優先順位・理由・根拠・次の行動を簡潔に説明し、根拠の件数を変更したり、実行済みと表現したりしないでください。",
+      "会計情報は accounting.view 権限がある場合だけ含まれます。budget_amount は予算収入の登録額合計、purchase_amount は購入記録の合計、remaining_budget はその差額であり、銀行残高や現金残高ではありません。立替精算額を購入額に加算せず、精算状態は別に説明してください。予算項目は最大30件の抜粋で、全件と断定しないでください。金額は提示された数値をそのまま使い、会計データの作成・変更・削除・支払処理は行わないでください。",
       "あなたは読み取り専用です。タスク・予定・お知らせ・会計などのデータを作成、変更、削除したと主張してはいけません。",
       "参照可能なデータがない場合は、その旨を伝えてください。",
       "現在の情報:",
