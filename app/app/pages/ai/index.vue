@@ -1,0 +1,426 @@
+<template>
+  <v-container class="ai-page py-5">
+    <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-5">
+      <div class="d-flex align-center ga-3">
+        <v-avatar color="primary" variant="tonal" rounded="lg" size="48">
+          <v-icon icon="mdi-robot-outline" size="26" />
+        </v-avatar>
+        <div>
+          <h1 class="text-h5 font-weight-bold">AI運営パートナー</h1>
+          <p class="text-body-2 text-medium-emphasis mt-1">
+            38Rの準備状況を整理し、次の一手を一緒に考えます。
+          </p>
+        </div>
+      </div>
+      <v-btn
+        color="primary"
+        variant="flat"
+        prepend-icon="mdi-plus"
+        rounded="lg"
+        @click="startNewConversation"
+      >
+        新しい会話
+      </v-btn>
+    </div>
+
+    <v-alert
+      type="info"
+      variant="tonal"
+      density="comfortable"
+      class="mb-4"
+    >
+      現在は読み取り専用です。AIがタスクや予定を勝手に変更することはありません。
+      利用上限は1日5回です。
+    </v-alert>
+
+    <v-row>
+      <v-col cols="12" md="4">
+        <v-card rounded="xl" variant="outlined" class="conversation-panel">
+          <v-card-title class="text-subtitle-1 font-weight-bold">
+            会話履歴
+          </v-card-title>
+          <v-divider />
+          <v-list v-if="conversations.length" density="comfortable" class="py-1">
+            <v-list-item
+              v-for="conversation in conversations"
+              :key="conversation.id"
+              :active="activeConversationId === conversation.id"
+              rounded="lg"
+              @click="openConversation(conversation.id)"
+            >
+              <v-list-item-title class="text-body-2 font-weight-medium">
+                {{ conversation.title }}
+              </v-list-item-title>
+              <v-list-item-subtitle class="text-caption">
+                {{ conversation.last_message || '会話を開始しました' }}
+              </v-list-item-subtitle>
+            </v-list-item>
+          </v-list>
+          <div v-else class="pa-5 text-body-2 text-medium-emphasis text-center">
+            まだ会話はありません。
+          </div>
+        </v-card>
+      </v-col>
+
+      <v-col cols="12" md="8">
+        <v-card rounded="xl" variant="outlined" class="chat-panel">
+          <div class="chat-messages pa-4" ref="messageContainer">
+            <div v-if="!messages.length" class="empty-state">
+              <v-avatar color="primary" variant="tonal" size="64">
+                <v-icon icon="mdi-robot-outline" size="34" />
+              </v-avatar>
+              <div class="text-h6 font-weight-bold mt-4">
+                何から確認しよう？
+              </div>
+              <p class="text-body-2 text-medium-emphasis mt-2">
+                タスク・予定・お知らせのうち、閲覧権限がある情報をもとに回答します。
+              </p>
+              <div class="d-flex flex-wrap justify-center ga-2 mt-4">
+                <v-chip
+                  v-for="prompt in suggestedPrompts"
+                  :key="prompt"
+                  variant="outlined"
+                  color="primary"
+                  @click="draft = prompt"
+                >
+                  {{ prompt }}
+                </v-chip>
+              </div>
+            </div>
+
+            <div
+              v-for="message in messages"
+              :key="message.id"
+              class="message-row"
+              :class="message.role === 'user' ? 'message-row-user' : 'message-row-assistant'"
+            >
+              <v-avatar
+                v-if="message.role === 'assistant'"
+                color="primary"
+                variant="tonal"
+                size="32"
+              >
+                <v-icon icon="mdi-robot-outline" size="18" />
+              </v-avatar>
+              <div class="message-content">
+                <div class="text-caption text-medium-emphasis mb-1">
+                  {{ message.role === 'user' ? 'あなた' : 'AI運営パートナー' }}
+                </div>
+                <v-card
+                  rounded="lg"
+                  :color="message.role === 'user' ? 'primary' : undefined"
+                  :variant="message.role === 'user' ? 'flat' : 'tonal'"
+                  class="message-bubble"
+                >
+                  <div
+                    class="message-text pa-3"
+                    :class="message.role === 'user' ? 'text-white' : ''"
+                  >
+                    {{ message.content }}
+                  </div>
+                </v-card>
+              </div>
+              <v-avatar
+                v-if="message.role === 'user'"
+                color="secondary"
+                variant="tonal"
+                size="32"
+              >
+                <v-icon icon="mdi-account" size="18" />
+              </v-avatar>
+            </div>
+
+            <div v-if="loading" class="message-row message-row-assistant">
+              <v-avatar color="primary" variant="tonal" size="32">
+                <v-icon icon="mdi-robot-outline" size="18" />
+              </v-avatar>
+              <v-card rounded="lg" variant="tonal" class="pa-3">
+                <v-progress-circular indeterminate size="18" width="2" />
+                <span class="text-body-2 ml-2">考えています…</span>
+              </v-card>
+            </div>
+          </div>
+
+          <div v-if="sources.length" class="px-4 pb-3">
+            <div class="text-caption text-medium-emphasis mb-2">今回参照した情報</div>
+            <div class="d-flex flex-wrap ga-2">
+              <v-chip
+                v-for="source in sources"
+                :key="source.type"
+                :to="source.href"
+                :prepend-icon="source.type === 'tasks' ? 'mdi-format-list-checks' : source.type === 'calendar' ? 'mdi-calendar-month' : 'mdi-bullhorn'"
+                variant="outlined"
+                size="small"
+              >
+                {{ source.label }}（{{ source.count }}件）
+              </v-chip>
+            </div>
+          </div>
+
+          <v-divider />
+          <div class="pa-3">
+            <v-alert
+              v-if="errorMessage"
+              type="error"
+              variant="tonal"
+              density="compact"
+              class="mb-3"
+            >
+              {{ errorMessage }}
+            </v-alert>
+            <div class="d-flex align-end ga-2">
+              <v-textarea
+                v-model="draft"
+                placeholder="準備状況について聞いてみよう…"
+                rows="2"
+                max-rows="5"
+                auto-grow
+                hide-details
+                variant="outlined"
+                rounded="lg"
+                :disabled="loading"
+                @keydown.ctrl.enter.prevent="sendMessage"
+                @keydown.meta.enter.prevent="sendMessage"
+              />
+              <v-btn
+                color="primary"
+                icon="mdi-send"
+                size="large"
+                rounded="lg"
+                :disabled="!draft.trim() || loading"
+                :loading="loading"
+                aria-label="送信"
+                @click="sendMessage"
+              />
+            </div>
+            <div class="text-caption text-medium-emphasis mt-2">
+              Enterで改行・⌘EnterまたはCtrl+Enterで送信
+            </div>
+          </div>
+        </v-card>
+      </v-col>
+    </v-row>
+  </v-container>
+</template>
+
+<script setup lang="ts">
+import { nextTick, onMounted, ref } from 'vue'
+
+interface AiMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  created_at?: string
+}
+
+interface AiConversation {
+  id: string
+  title: string
+  created_at: string
+  updated_at: string
+  last_message: string | null
+}
+
+interface AiSource {
+  type: 'tasks' | 'calendar' | 'news'
+  label: string
+  href: string
+  count: number
+}
+
+const { apiFetch } = useApi()
+const conversations = ref<AiConversation[]>([])
+const activeConversationId = ref<string | null>(null)
+const messages = ref<AiMessage[]>([])
+const sources = ref<AiSource[]>([])
+const draft = ref('')
+const loading = ref(false)
+const errorMessage = ref('')
+const messageContainer = ref<HTMLElement | null>(null)
+
+const suggestedPrompts = [
+  '今の準備状況をまとめて',
+  '期限が近いタスクを教えて',
+  '今後30日間の予定を整理して',
+]
+
+async function loadConversations() {
+  try {
+    const response = await apiFetch<{ conversations: AiConversation[] }>('/api/ai/conversations')
+    conversations.value = response.conversations
+  } catch {
+    errorMessage.value = '会話履歴を読み込めませんでした。ログイン状態を確認してください。'
+  }
+}
+
+async function openConversation(conversationId: string) {
+  if (loading.value) return
+  errorMessage.value = ''
+  sources.value = []
+  try {
+    const response = await apiFetch<{
+      conversation: AiConversation
+      messages: AiMessage[]
+    }>(`/api/ai/conversations/${conversationId}`)
+    activeConversationId.value = response.conversation.id
+    messages.value = response.messages
+    await scrollToBottom()
+  } catch {
+    errorMessage.value = 'この会話を読み込めませんでした。'
+  }
+}
+
+function startNewConversation() {
+  if (loading.value) return
+  activeConversationId.value = null
+  messages.value = []
+  sources.value = []
+  draft.value = ''
+  errorMessage.value = ''
+}
+
+async function scrollToBottom() {
+  await nextTick()
+  if (messageContainer.value) {
+    messageContainer.value.scrollTop = messageContainer.value.scrollHeight
+  }
+}
+
+async function sendMessage() {
+  const message = draft.value.trim()
+  if (!message || loading.value) return
+
+  const temporaryId = `pending-${Date.now()}`
+  messages.value.push({
+    id: temporaryId,
+    role: 'user',
+    content: message,
+  })
+  draft.value = ''
+  errorMessage.value = ''
+  loading.value = true
+  await scrollToBottom()
+
+  try {
+    const response = await apiFetch<{
+      conversation_id: string
+      message: AiMessage
+      sources: AiSource[]
+    }>('/api/ai/chat', {
+      method: 'POST',
+      body: {
+        conversation_id: activeConversationId.value,
+        message,
+      },
+    })
+    activeConversationId.value = response.conversation_id
+    messages.value = messages.value.filter(item => item.id !== temporaryId)
+    messages.value.push(
+      { id: `user-${temporaryId}`, role: 'user', content: message },
+      response.message,
+    )
+    sources.value = response.sources
+    await loadConversations()
+    await scrollToBottom()
+  } catch (error: unknown) {
+    messages.value = messages.value.filter(item => item.id !== temporaryId)
+    const status = typeof error === 'object' && error !== null && 'statusCode' in error
+      ? Number((error as { statusCode?: unknown }).statusCode)
+      : 0
+    errorMessage.value = status === 429
+      ? '本日のAI利用上限に達しました。明日以降にもう一度お試しください。'
+      : 'AIから応答を取得できませんでした。少し時間をおいて再度お試しください。'
+    draft.value = message
+  } finally {
+    loading.value = false
+    await scrollToBottom()
+  }
+}
+
+onMounted(() => {
+  void loadConversations()
+})
+</script>
+
+<style scoped>
+.ai-page {
+  max-width: 1180px;
+}
+
+.conversation-panel,
+.chat-panel {
+  overflow: hidden;
+}
+
+.conversation-panel {
+  min-height: 260px;
+}
+
+.chat-panel {
+  display: flex;
+  min-height: min(72vh, 760px);
+  flex-direction: column;
+}
+
+.chat-messages {
+  display: flex;
+  min-height: 300px;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 18px;
+  overflow-y: auto;
+}
+
+.empty-state {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 12px;
+  text-align: center;
+}
+
+.message-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.message-row-user {
+  justify-content: flex-end;
+}
+
+.message-row-assistant {
+  justify-content: flex-start;
+}
+
+.message-content {
+  max-width: min(88%, 680px);
+  min-width: 0;
+}
+
+.message-bubble {
+  overflow-wrap: anywhere;
+}
+
+.message-text {
+  white-space: pre-wrap;
+  line-height: 1.7;
+}
+
+@media (max-width: 600px) {
+  .chat-panel {
+    min-height: 65vh;
+  }
+
+  .chat-messages {
+    min-height: 280px;
+    padding: 12px !important;
+  }
+
+  .message-content {
+    max-width: 86%;
+  }
+}
+</style>
