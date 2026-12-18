@@ -817,7 +817,7 @@ export async function getAuthorizedContext(
           "LEFT JOIN tasks t ON t.id = tce.task_id " +
           "WHERE e.starts_at < ? AND (e.ends_at IS NULL OR e.ends_at >= ?) " +
           "GROUP BY e.id, e.title, e.starts_at " +
-          "ORDER BY e.starts_at ASC LIMIT 30",
+          "ORDER BY e.starts_at ASC LIMIT 31",
         ).bind(futureIso, nowIso).all<{
           event_id: string
           event_title: string
@@ -843,11 +843,11 @@ export async function getAuthorizedContext(
         upcoming_30_days_count: Number(calendarLoad?.next_30_days_count ?? 0),
         ...(taskRelationships ? {
           task_relationships: {
-            event_count: taskRelationships.results.length,
+            event_count: Math.min(taskRelationships.results.length, 30),
             events_with_tasks_count: taskRelationships.results.filter(item => Number(item.linked_task_count) > 0).length,
             events_without_tasks_count: taskRelationships.results.filter(item => Number(item.linked_task_count) === 0).length,
             linked_task_count: taskRelationships.results.reduce((total, item) => total + Number(item.linked_task_count), 0),
-            events: taskRelationships.results.map(item => ({
+            events: taskRelationships.results.slice(0, 30).map(item => ({
               event_id: item.event_id,
               event_title: item.event_title,
               starts_at: item.starts_at,
@@ -855,8 +855,8 @@ export async function getAuthorizedContext(
               open_linked_task_count: Number(item.open_linked_task_count),
               completed_linked_task_count: Number(item.completed_linked_task_count),
             })),
-            truncated: taskRelationships.results.length === 30,
-            note: "タスクとの関連付け件数です。予定にタスクがないこと自体は準備漏れを意味しません。関連タスク数はイベントごとの関連数であり、全体のユニークタスク数ではありません。",
+            truncated: taskRelationships.results.length > 30,
+            note: "タスクとの関連付け件数です。予定にタスクがないこと自体は準備漏れを意味しません。イベントは最大30件の抜粋で、truncated=trueの場合、集計値は返却された30件分のみです。",
           },
         } : {}),
       },
