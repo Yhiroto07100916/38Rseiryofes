@@ -230,6 +230,42 @@
                     {{ message.content }}
                   </div>
                 </v-card>
+                <v-card
+                  v-if="message.role === 'assistant' && message.operation_proposal"
+                  variant="outlined"
+                  rounded="lg"
+                  class="mt-2"
+                >
+                  <v-card-text class="py-3">
+                    <div class="d-flex align-center ga-2 mb-2">
+                      <v-icon icon="mdi-file-edit-outline" color="primary" />
+                      <span class="text-subtitle-2 font-weight-bold">タスク進捗の変更提案</span>
+                      <v-spacer />
+                      <v-chip size="x-small" color="info" variant="tonal">承認必須</v-chip>
+                    </div>
+                    <div class="text-body-2 font-weight-medium">{{ message.operation_proposal.task_title }}</div>
+                    <div class="text-body-2 mt-1">
+                      {{ statusLabel(message.operation_proposal.current_status) }}
+                      → {{ statusLabel(message.operation_proposal.target_status) }}
+                    </div>
+                    <div class="text-caption text-medium-emphasis mt-1">{{ message.operation_proposal.reason }}</div>
+                    <v-btn
+                      v-if="!message.operation_created"
+                      class="mt-3"
+                      size="small"
+                      color="primary"
+                      variant="flat"
+                      :loading="creatingOperation"
+                      :disabled="creatingOperation || operationBusy"
+                      @click="createOperationFromMessage(message)"
+                    >
+                      この内容で操作提案を作成
+                    </v-btn>
+                    <v-chip v-else class="mt-3" size="small" color="success" variant="tonal">
+                      承認待ちに追加済み
+                    </v-chip>
+                  </v-card-text>
+                </v-card>
               </div>
               <v-avatar
                 v-if="message.role === 'user'"
@@ -404,11 +440,21 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 
+interface AiOperationProposal {
+  task_id: string
+  task_title: string
+  current_status: string
+  target_status: string
+  reason: string
+}
+
 interface AiMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
   created_at?: string
+  operation_proposal?: AiOperationProposal | null
+  operation_created?: boolean
 }
 
 interface AiConversation {
@@ -552,6 +598,29 @@ async function loadOperations() {
     operationError.value = '操作履歴を読み込めませんでした。tasks.edit権限を確認してください。'
   } finally {
     operationsLoading.value = false
+  }
+}
+
+async function createOperationFromMessage(message: AiMessage) {
+  const proposal = message.operation_proposal
+  if (!proposal || creatingOperation.value || message.operation_created) return
+  creatingOperation.value = true
+  operationError.value = ''
+  try {
+    await apiFetch('/api/ai/operations', {
+      method: 'POST',
+      body: {
+        type: 'task.status.update',
+        task_id: proposal.task_id,
+        status: proposal.target_status,
+      },
+    })
+    message.operation_created = true
+    await loadOperations()
+  } catch (error: unknown) {
+    operationError.value = error instanceof Error ? error.message : 'AIの操作提案を作成できませんでした。'
+  } finally {
+    creatingOperation.value = false
   }
 }
 
