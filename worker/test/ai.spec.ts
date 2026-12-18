@@ -17,6 +17,10 @@ const fixtures: Array<{
   eventId: string;
   minuteId: string;
   submissionId: string;
+  budgetId: string;
+  budgetItemId: string;
+  receiptId: string;
+  reimbursementId: string;
 }> = [];
 
 async function createContextFixture() {
@@ -28,6 +32,10 @@ async function createContextFixture() {
     eventId: crypto.randomUUID(),
     minuteId: crypto.randomUUID(),
     submissionId: crypto.randomUUID(),
+    budgetId: crypto.randomUUID(),
+    budgetItemId: crypto.randomUUID(),
+    receiptId: crypto.randomUUID(),
+    reimbursementId: crypto.randomUUID(),
   };
   fixture.taskIds = [
     fixture.taskId,
@@ -108,9 +116,21 @@ async function createContextFixture() {
       fixture.roleId,
       actorId,
     ),
+    env.DB.prepare("INSERT INTO budgets (id, name, amount, created_by) VALUES (?, ?, ?, ?)")
+      .bind(fixture.budgetId, "AIテスト予算", 10000, actorId),
+    env.DB.prepare("INSERT INTO budget_sources (id, budget_id, source_type, amount) VALUES (?, ?, 'class_collection', ?)")
+      .bind(crypto.randomUUID(), fixture.budgetId, 10000),
+    env.DB.prepare("INSERT INTO budget_items (id, budget_id, name, budgeted_amount, category) VALUES (?, ?, ?, ?, ?)")
+      .bind(fixture.budgetItemId, fixture.budgetId, "AIテスト備品", 5000, "備品"),
+    env.DB.prepare("INSERT INTO receipts (id, purchased_at, store_name, total_amount, created_by) VALUES (?, ?, ?, ?, ?)")
+      .bind(fixture.receiptId, new Date().toISOString(), "AIテスト店舗", 12000, actorId),
+    env.DB.prepare("INSERT INTO receipt_items (id, receipt_id, budget_item_id, name, unit_price, quantity, amount) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(crypto.randomUUID(), fixture.receiptId, fixture.budgetItemId, "AIテスト備品", 7000, 1, 7000),
+    env.DB.prepare("INSERT INTO receipt_reimbursements (id, receipt_id, user_id, amount, status) VALUES (?, ?, ?, ?, 'pending')")
+      .bind(fixture.reimbursementId, fixture.receiptId, actorId, 7000),
   ]);
 
-  for (const permission of ["tasks.view", "schedule.view", "minutes.view", "submissions.view"]) {
+  for (const permission of ["tasks.view", "schedule.view", "minutes.view", "submissions.view", "accounting.view"]) {
     await env.DB.prepare(
       "INSERT INTO user_permissions (user_id, permission_id, effect) " +
       "SELECT ?, id, 'allow' FROM permissions WHERE key = ?",
@@ -127,6 +147,12 @@ afterEach(async () => {
       env.DB.prepare("DELETE FROM calendar_events WHERE id = ?").bind(fixture.eventId),
       env.DB.prepare("DELETE FROM minutes WHERE id = ?").bind(fixture.minuteId),
       env.DB.prepare("DELETE FROM submissions WHERE id = ?").bind(fixture.submissionId),
+      env.DB.prepare("DELETE FROM receipt_reimbursements WHERE id = ?").bind(fixture.reimbursementId),
+      env.DB.prepare("DELETE FROM receipt_items WHERE receipt_id = ?").bind(fixture.receiptId),
+      env.DB.prepare("DELETE FROM receipts WHERE id = ?").bind(fixture.receiptId),
+      env.DB.prepare("DELETE FROM budget_items WHERE id = ?").bind(fixture.budgetItemId),
+      env.DB.prepare("DELETE FROM budget_sources WHERE budget_id = ?").bind(fixture.budgetId),
+      env.DB.prepare("DELETE FROM budgets WHERE id = ?").bind(fixture.budgetId),
       env.DB.prepare("DELETE FROM task_assignees WHERE task_id = ?").bind(fixture.taskId),
       env.DB.prepare("DELETE FROM task_roles WHERE task_id = ?").bind(fixture.taskId),
       env.DB.prepare(
@@ -223,6 +249,16 @@ describe("AI authorized context", () => {
           due_next_7_days_open_count: number;
         };
         items: Array<{ id: string; assigned_role_name: string | null }>;
+      };
+      accounting: {
+        summary: {
+          budget_amount: number; purchase_amount: number; remaining_budget: number;
+          receipt_count: number;
+          reimbursements: Array<{ status: string; count: number; amount: number }>;
+        };
+        budget_items: Array<{ name: string; budgeted_amount: number; used_amount: number; remaining_amount: number }>;
+        over_budget_item_count_in_sample: number;
+        budget_items_truncated: boolean;
       };
       cross_domain_analysis: {
         signals: Array<{
@@ -321,6 +357,21 @@ describe("AI authorized context", () => {
         expect.objectContaining({ id: "unassigned_tasks", priority: "medium" }),
       ]),
     );
+    expect(context.accounting.summary).toEqual({
+      budget_amount: 10000, purchase_amount: 12000, remaining_budget: -2000,
+      receipt_count: 1,
+      reimbursements: [{ status: "pending", count: 1, amount: 7000 }],
+    });
+    expect(context.accounting.budget_items).toEqual([
+      expect.objectContaining({ name: "AIテスト備品", budgeted_amount: 5000, used_amount: 7000, remaining_amount: -2000 }),
+    ]);
+    expect(context.accounting.over_budget_item_count_in_sample).toBe(1);
+    expect(result.sources).toEqual(expect.arrayContaining([expect.objectContaining({ type: "accounting", href: "/accounting" })]));
+    expect(result.recommendations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "budget_overrun", priority: "high" }),
+      expect.objectContaining({ id: "budget_item_overrun", priority: "high" }),
+      expect.objectContaining({ id: "pending_reimbursements", priority: "medium" }),
+    ]));
     expect(result.recommendations[0]?.priority).toBe("high");
     expect(result.recommendations.length).toBeLessThanOrEqual(5);
 
@@ -357,6 +408,9 @@ describe("AI authorized context", () => {
         severity: "attention",
         count: 1,
       }),
+      expect.objectContaining({ key: "budget_overrun", domain: "accounting", severity: "attention", count: 1 }),
+      expect.objectContaining({ key: "budget_item_overrun", domain: "accounting", count: 1 }),
+      expect.objectContaining({ key: "pending_reimbursements", domain: "accounting", count: 1 }),
     ]);
   });
 
@@ -368,6 +422,7 @@ describe("AI authorized context", () => {
     expect(result.context).not.toHaveProperty("calendar");
     expect(result.context).not.toHaveProperty("minutes");
     expect(result.context).not.toHaveProperty("submissions");
+    expect(result.context).not.toHaveProperty("accounting");
     expect(result.context).not.toHaveProperty("cross_domain_analysis");
     expect(result.sources).toEqual([]);
     expect(result.recommendations).toEqual([]);
