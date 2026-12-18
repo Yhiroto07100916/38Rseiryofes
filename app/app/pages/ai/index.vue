@@ -101,8 +101,10 @@
               :items="assignableUsers"
               item-title="label"
               item-value="id"
-              label="変更後の担当者"
-              placeholder="担当者を選択"
+              label="変更後の直接担当者"
+              placeholder="選択した担当者に置き換え"
+              hint="選択した人だけを直接担当者に設定します。担当ロールは維持されます。"
+              persistent-hint
               variant="outlined"
               density="comfortable"
               hide-details
