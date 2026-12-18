@@ -48,7 +48,7 @@ interface StoredMessage {
 }
 
 interface AiSource {
-  type: "tasks" | "calendar" | "news" | "minutes" | "submissions"
+  type: "tasks" | "calendar" | "news" | "minutes" | "submissions" | "accounting"
   label: string
   href: string
   count: number
