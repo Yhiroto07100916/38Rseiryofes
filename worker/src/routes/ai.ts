@@ -9,6 +9,7 @@ const MAX_HISTORY_MESSAGES = 8
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
+type OperationType = "task.status.update" | "task.assignees.update" | "task.deadline.update"
 
 type AiOperationProposal =
   | {
