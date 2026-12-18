@@ -531,6 +531,7 @@ interface AiOperation {
   status: 'pending' | 'approved' | 'executed' | 'rejected' | 'expired' | 'failed'
   created_at: string
   expires_at: string
+  source_message_id: string | null
   failure_reason: string | null
 }
 
@@ -643,6 +644,13 @@ function operationForMessage(message: AiMessage) {
 
 function syncMessageOperationStatuses() {
   for (const message of messages.value) {
+    if (message.operation_proposal && !message.operation_id) {
+      const linkedOperation = operations.value.find(operation => operation.source_message_id === message.id)
+      if (linkedOperation) {
+        message.operation_id = linkedOperation.id
+        message.operation_created = true
+      }
+    }
     if (!message.operation_id) continue
     const operation = operationForMessage(message)
     if (operation) message.operation_status = operation.status
@@ -671,6 +679,7 @@ async function createOperationFromMessage(message: AiMessage) {
         type: 'task.status.update',
         task_id: proposal.task_id,
         status: proposal.target_status,
+        source_message_id: message.id,
       },
     })
     message.operation_id = response.operation.id
@@ -762,6 +771,7 @@ async function openConversation(conversationId: string) {
     }>(`/api/ai/conversations/${conversationId}`)
     activeConversationId.value = response.conversation.id
     messages.value = response.messages
+    syncMessageOperationStatuses()
     await scrollToBottom()
   } catch {
     errorMessage.value = 'この会話を読み込めませんでした。'
