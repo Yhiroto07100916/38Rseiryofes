@@ -180,8 +180,10 @@ describe("AI approval-gated operations", () => {
 
   it("changes direct assignees only after approval and preserves role assignments", async () => {
     const fixture = await createFixture();
-    await env.DB.prepare("INSERT INTO task_roles (task_id, role_id) VALUES (?, ?)")
-      .bind(fixture.taskId, fixture.roleId).run();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO task_roles (task_id, role_id) VALUES (?, ?)").bind(fixture.taskId, fixture.roleId),
+      env.DB.prepare("INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)").bind(fixture.taskId, fixture.userId),
+    ]);
     const response = await SELF.fetch("http://example.com/api/ai/operations", {
       method: "POST",
       headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
@@ -195,7 +197,9 @@ describe("AI approval-gated operations", () => {
     const body = await response.json() as { operation: { id: string; status: string; type: string } };
     expect(body.operation).toMatchObject({ status: "pending", type: "task.assignees.update" });
     expect(await env.DB.prepare("SELECT user_id FROM task_assignees WHERE task_id = ?")
-      .bind(fixture.taskId).all<{ user_id: string }>()).toMatchObject({ results: [] });
+      .bind(fixture.taskId).all<{ user_id: string }>()).toMatchObject({
+        results: [{ user_id: fixture.userId }],
+      });
 
     const approved = await SELF.fetch(
       `http://example.com/api/ai/operations/${body.operation.id}/approve`,
