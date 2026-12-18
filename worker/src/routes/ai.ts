@@ -165,11 +165,12 @@ async function getAuthorizedContext(
     ])
 
     const taskIds = tasks.results.map(task => task.id)
+    const taskPlaceholders = taskIds.map(() => "?").join(", ")
     const assignees = taskIds.length
       ? await env.DB.prepare(
           "SELECT ta.task_id, u.id, u.name, u.nickname " +
           "FROM task_assignees ta INNER JOIN users u ON u.id = ta.user_id " +
-          "WHERE ta.task_id IN (${taskIds.map(() => "?").join(", ")}) " +
+          "WHERE ta.task_id IN (" + taskPlaceholders + ") " +
           "ORDER BY ta.task_id, u.name",
         ).bind(...taskIds).all<{
           task_id: string
