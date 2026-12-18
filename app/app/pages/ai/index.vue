@@ -59,7 +59,7 @@
                   icon="mdi-delete-outline"
                   size="small"
                   variant="text"
-                  color="medium-emphasis"
+                  color="secondary"
                   :disabled="deleting"
                   aria-label="会話を削除"
                   title="会話を削除"
@@ -85,7 +85,7 @@
                 何から確認しよう？
               </div>
               <p class="text-body-2 text-medium-emphasis mt-2">
-                タスク・予定・お知らせのうち、閲覧権限がある情報をもとに回答します。
+                タスク・予定・お知らせ・議事録・提出物のうち、閲覧権限がある情報をもとに回答します。
               </p>
               <div class="d-flex flex-wrap justify-center ga-2 mt-4">
                 <v-chip
@@ -356,6 +356,7 @@ async function deleteConversation() {
   } catch {
     errorMessage.value = '会話を削除できませんでした。時間をおいて再度お試しください。'
     deleteDialog.value = false
+    conversationToDelete.value = null
   } finally {
     deleting.value = false
   }
