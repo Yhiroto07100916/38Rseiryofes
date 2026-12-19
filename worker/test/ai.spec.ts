@@ -2,7 +2,7 @@ declare const __D1_MIGRATIONS__: string;
 
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { buildOperationalRecommendations, extractOperationProposal, getAuthorizedContext, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent } from "../src/routes/ai";
+import { buildOperationalRecommendations, extractOperationProposal, getAuthorizedContext, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent, isExplicitNewsCreateIntent } from "../src/routes/ai";
 
 describe("AI operational recommendations", () => {
   it("keeps role-specific recommendations distinct when multiple roles share a signal key", () => {
@@ -699,6 +699,36 @@ describe("AI operation proposal extraction", () => {
     expect(isExplicitTaskCreateIntent("代表者向けのタスクを追加して")).toBe(true);
     expect(isExplicitTaskCreateIntent("タスクの作成方法を教えて")).toBe(false);
     expect(isExplicitTaskCreateIntent("タスクを作成して")).toBe(false);
+  });
+
+  it("extracts news creation proposals only when news creation is authorized", () => {
+    const answer = "<operation_proposal>{\\"type\\":\\"news.create\\",\\"title\\":\\"衣装合わせのお知らせ\\",\\"detail\\":\\"次回の活動で衣装合わせを行います。\\",\\"author\\":null,\\"is_important\\":true,\\"reason\\":\\"依頼されたため\\"}</operation_proposal>";
+    const allowed = extractOperationProposal(answer, allowedTasks, allowedUsers, false, false, true);
+    expect(allowed.proposal).toEqual({
+      type: "news.create",
+      title: "衣装合わせのお知らせ",
+      detail: "次回の活動で衣装合わせを行います。",
+      author: null,
+      is_important: true,
+      reason: "依頼されたため",
+    });
+    expect(extractOperationProposal(answer, allowedTasks, allowedUsers, false, false, false).proposal).toBeNull();
+    const invalid = extractOperationProposal(
+      "<operation_proposal>{\\"type\\":\\"news.create\\",\\"title\\":\\"お知らせ\\",\\"detail\\":\\"本文\\",\\"author\\":null,\\"is_important\\":\\"true\\"}</operation_proposal>",
+      allowedTasks,
+      allowedUsers,
+      false,
+      false,
+      true,
+    );
+    expect(invalid.proposal).toBeNull();
+  });
+
+  it("requires explicit news creation wording", () => {
+    expect(isExplicitNewsCreateIntent("お知らせを作成して")).toBe(true);
+    expect(isExplicitNewsCreateIntent("次の内容でニュースを投稿して")).toBe(true);
+    expect(isExplicitNewsCreateIntent("お知らせの作成方法を教えて")).toBe(false);
+    expect(isExplicitNewsCreateIntent("お知らせを作成できる？")).toBe(false);
   });
 
   it("extracts a calendar event proposal only when calendar creation is authorized", () => {
