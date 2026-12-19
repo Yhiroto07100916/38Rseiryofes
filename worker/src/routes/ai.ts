@@ -1556,7 +1556,7 @@ async function handleAiMemories(request: Request, env: Env, userId: string, path
   }
 
   if (pathParts.length === 1) {
-    const memoryId = pathParts[1]
+    const memoryId = pathParts[0]
     if (request.method === "PUT") {
       let body: { content?: unknown; category?: unknown }
       try { body = await request.json() } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }) }
