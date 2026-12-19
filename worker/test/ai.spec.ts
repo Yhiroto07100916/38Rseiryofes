@@ -2,7 +2,25 @@ declare const __D1_MIGRATIONS__: string;
 
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { extractOperationProposal, getAuthorizedContext, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent } from "../src/routes/ai";
+import { buildOperationalRecommendations, extractOperationProposal, getAuthorizedContext, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent } from "../src/routes/ai";
+
+describe("AI operational recommendations", () => {
+  it("keeps role-specific recommendations distinct when multiple roles share a signal key", () => {
+    const recommendations = buildOperationalRecommendations([
+      { key: "role_overdue_tasks", count: 2, description: "ロール「衣装」に割り当てられた期限超過の未完了タスク" },
+      { key: "role_overdue_tasks", count: 1, description: "ロール「照明」に割り当てられた期限超過の未完了タスク" },
+      { key: "role_tasks_due_soon", count: 3, description: "ロール「音響」に割り当てられた7日以内期限の未完了タスク" },
+    ]);
+
+    expect(recommendations).toHaveLength(3);
+    expect(new Set(recommendations.map(item => item.id)).size).toBe(3);
+    expect(recommendations.map(item => item.title)).toEqual([
+      "ロール別の期限超過タスクを確認する",
+      "ロール別の期限超過タスクを確認する",
+      "ロール別の近日締切タスクを確認する",
+    ]);
+  });
+});
 
 beforeAll(async () => {
   const migrations = JSON.parse(__D1_MIGRATIONS__);
