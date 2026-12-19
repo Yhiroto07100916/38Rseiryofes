@@ -2,7 +2,7 @@ declare const __D1_MIGRATIONS__: string;
 
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { buildOperationalRecommendations, extractOperationProposal, getAuthorizedContext, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent, isExplicitNewsCreateIntent } from "../src/routes/ai";
+import { buildOperationalRecommendations, extractOperationProposal, getAuthorizedContext, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent, isExplicitNewsCreateIntent, getExplicitTaskPriorityTarget } from "../src/routes/ai";
 
 describe("AI operational recommendations", () => {
   it("keeps role-specific recommendations distinct when multiple roles share a signal key", () => {
@@ -616,9 +616,10 @@ describe("AI operation proposal extraction", () => {
       id: "task-1",
       title: "衣装資料を作成する",
       status: "todo",
+      priority: "medium",
       due_at: null,
       assignees: [],
-      allowed_operations: ["task.status.update", "task.deadline.update", "task.assignees.update"] as Array<"task.status.update" | "task.deadline.update" | "task.assignees.update">,
+      allowed_operations: ["task.status.update", "task.deadline.update", "task.assignees.update", "task.priority.update"] as Array<"task.status.update" | "task.deadline.update" | "task.assignees.update" | "task.priority.update">,
     },
   ];
   const allowedUsers = [{ id: "user-1", name: "山田太郎", nickname: null }];
@@ -638,6 +639,27 @@ describe("AI operation proposal extraction", () => {
       target_status: "in_progress",
       reason: "作業を開始したため",
     });
+  });
+
+  it("extracts task priority proposals only for authorized tasks and explicit targets", () => {
+    const answer = "<operation_proposal>{\"type\":\"task.priority.update\",\"task_id\":\"task-1\",\"priority\":\"high\",\"reason\":\"優先して確認するため\"}</operation_proposal>";
+    const extracted = extractOperationProposal(answer, allowedTasks);
+    expect(extracted.proposal).toEqual({
+      type: "task.priority.update",
+      task_id: "task-1",
+      task_title: "衣装資料を作成する",
+      current_priority: "medium",
+      target_priority: "high",
+      reason: "優先して確認するため",
+    });
+    const noPermission = extractOperationProposal(
+      answer,
+      [{ ...allowedTasks[0], allowed_operations: ["task.status.update"] }],
+    );
+    expect(noPermission.proposal).toBeNull();
+    expect(getExplicitTaskPriorityTarget("衣装資料を作成するタスクの優先度を高くして")).toBe("high");
+    expect(getExplicitTaskPriorityTarget("衣装資料を作成するタスクを最優先にして")).toBe("urgent");
+    expect(getExplicitTaskPriorityTarget("タスクの優先度を見直したい")).toBeNull();
   });
 
   it("extracts deadline and assignee proposals only from allowed fields", () => {
