@@ -385,8 +385,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
   const taskId = body.task_id.trim()
   if (!(await canAccessTask(env, userId, taskId))) return jsonError("Task not found or not accessible", 404)
   const task = await env.DB.prepare(
-    "SELECT id, title, status, due_at FROM tasks WHERE id = ?",
-  ).bind(taskId).first<{ id: string; title: string; status: TaskStatus; due_at: string | null }>()
+    "SELECT id, title, status, priority, due_at FROM tasks WHERE id = ?",
+  ).bind(taskId).first<{ id: string; title: string; status: TaskStatus; priority: TaskPriority; due_at: string | null }>()
   if (!task) return jsonError("Task not found", 404)
 
   let payload: Record<string, unknown>
