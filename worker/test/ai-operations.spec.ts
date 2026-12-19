@@ -159,6 +159,28 @@ describe("AI approval-gated operations", () => {
     });
   });
 
+  it("requires schedule.create permission to propose calendar events", async () => {
+    const fixture = await createFixture();
+    await env.DB.prepare(
+      "DELETE FROM user_permissions WHERE user_id = ? AND permission_id = (SELECT id FROM permissions WHERE key = 'schedule.create')",
+    ).bind(fixture.userId).run();
+    const response = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "calendar.event.create",
+        title: "予定",
+        starts_at: "2027-01-15T10:00:00+09:00",
+        ends_at: null,
+        is_all_day: false,
+        location: null,
+        description: null,
+        category_id: null,
+      }),
+    });
+    expect(response.status).toBe(403);
+  });
+
   it("rejects invalid calendar event proposals", async () => {
     const fixture = await createFixture();
     const invalidBodies = [
