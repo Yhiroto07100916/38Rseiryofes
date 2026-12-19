@@ -452,7 +452,7 @@
                     <div class="text-body-2 mb-3">{{ recommendation.evidence }}</div>
                     <div class="text-caption text-medium-emphasis mb-1">次の行動</div>
                     <div class="text-body-2 mb-3">{{ recommendation.action }}</div>
-                    <div v-if="recommendation.evidence_records?.length" class="mb-3">
+                    <div v-if="recommendation.evidence_records?.length || recommendation.evidence_note" class="mb-3">
                       <div class="text-caption text-medium-emphasis mb-1">対象レコード</div>
                       <v-list density="compact" class="pa-0 bg-transparent">
                         <v-list-item
