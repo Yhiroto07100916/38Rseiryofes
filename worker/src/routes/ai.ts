@@ -1641,8 +1641,13 @@ async function handleAiMemories(request: Request, env: Env, userId: string, path
       const category = body?.category
       if (!content || content.length > 500) return Response.json({ error: "content must be between 1 and 500 characters", max_length: 500 }, { status: 400 })
       if (typeof category !== "string" || !AI_MEMORY_CATEGORIES.includes(category as AiMemoryCategory)) return Response.json({ error: "Invalid category" }, { status: 400 })
-      if (body.expected_updated_at !== undefined && typeof body.expected_updated_at !== "string") return Response.json({ error: "Invalid expected_updated_at" }, { status: 400 })
-      const now = new Date().toISOString()
+      if (body.expected_updated_at !== undefined &&
+          (typeof body.expected_updated_at !== "string" || !Number.isFinite(Date.parse(body.expected_updated_at)))) {
+        return Response.json({ error: "Invalid expected_updated_at" }, { status: 400 })
+      }
+      const now = new Date(body.expected_updated_at === undefined
+        ? Date.now()
+        : Math.max(Date.now(), Date.parse(body.expected_updated_at as string) + 1)).toISOString()
       const updated = body.expected_updated_at === undefined
         ? await env.DB.prepare(
             "UPDATE ai_user_memories SET content = ?, category = ?, updated_at = ? WHERE id = ? AND user_id = ?",
