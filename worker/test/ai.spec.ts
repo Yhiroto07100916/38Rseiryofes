@@ -380,12 +380,12 @@ describe("AI authorized context", () => {
     expect(result.recommendations).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          id: "role_overdue_tasks",
+          id: expect.stringMatching(/^role_overdue_tasks:/),
           priority: "high",
           source_types: ["tasks"],
         }),
         expect.objectContaining({
-          id: "role_tasks_due_soon",
+          id: expect.stringMatching(/^role_tasks_due_soon:/),
           priority: "medium",
           source_types: ["tasks"],
         }),
