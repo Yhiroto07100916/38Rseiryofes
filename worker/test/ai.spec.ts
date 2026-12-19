@@ -455,8 +455,8 @@ describe("AI authorized context", () => {
     expect(overdueTaskRecommendation?.evidence_records).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          id: fixture.taskId,
-          href: "/tasks",
+          id: fixture.taskIds[2],
+          href: `/tasks/class/${encodeURIComponent(fixture.taskIds[2])}`,
         }),
       ]),
     )
