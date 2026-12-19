@@ -3,7 +3,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
-type OperationType = "task.status.update" | "task.assignees.update" | "task.deadline.update" | "calendar.event.create"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "calendar.event.create"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -133,6 +133,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
   let body: {
     type?: unknown
     task_id?: unknown
+    scope?: unknown
+    priority?: unknown
     status?: unknown
     due_at?: unknown
     assignee_user_ids?: unknown
@@ -161,7 +163,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
 
   const requiredPermission = operationType === "calendar.event.create"
     ? "schedule.create"
-    : operationType === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
+    : operationType === "task.create" ? "tasks.create"
+      : operationType === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
   if (!(await hasPermission(env, userId, requiredPermission))) {
     return jsonError(`Forbidden: ${requiredPermission} permission required`, 403)
   }
@@ -189,6 +192,59 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       }
       return jsonError("This message already has a completed operation proposal; ask the assistant again", 409)
     }
+  }
+
+  if (operationType === "task.create") {
+    if (typeof body.title !== "string" || !body.title.trim() || body.title.trim().length > 200) {
+      return jsonError("title must contain 1 to 200 characters", 400)
+    }
+    if (body.description !== undefined && body.description !== null &&
+        (typeof body.description !== "string" || body.description.length > 2000)) {
+      return jsonError("description must be at most 2000 characters", 400)
+    }
+    if (body.scope !== "class" && body.scope !== "class_representative") {
+      return jsonError("scope must be class or class_representative", 400)
+    }
+    const priority = body.priority === undefined ? "medium" : body.priority
+    if (priority !== "low" && priority !== "medium" && priority !== "high" && priority !== "urgent") {
+      return jsonError("Invalid task priority", 400)
+    }
+    if (body.due_at !== undefined && !isValidDeadline(body.due_at)) {
+      return jsonError("due_at must be a valid ISO date/time or null", 400)
+    }
+    const payload = {
+      title: body.title.trim(),
+      description: typeof body.description === "string" && body.description.trim() ? body.description.trim() : null,
+      scope: body.scope,
+      status: "todo",
+      priority,
+      due_at: normalizeDeadline(body.due_at === undefined ? null : body.due_at as string | null),
+    }
+    const taskId = crypto.randomUUID()
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    const expected = { task_must_not_exist: true }
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      ).bind(id, userId, sourceMessageId, operationType, taskId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare(
+        "INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)",
+      ).bind(crypto.randomUUID(), id, userId, JSON.stringify({ ...payload, expires_at: expiresAt })),
+    ])
+    return Response.json({
+      operation: {
+        id,
+        type: operationType,
+        resource_id: taskId,
+        task_id: taskId,
+        source_message_id: sourceMessageId,
+        payload,
+        expected_state: expected,
+        status: "pending",
+        expires_at: expiresAt,
+      },
+    }, { status: 201 })
   }
 
   if (operationType === "calendar.event.create") {
@@ -358,7 +414,8 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
   }
   const requiredPermission = operation.operation_type === "calendar.event.create"
     ? "schedule.create"
-    : operation.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
+    : operation.operation_type === "task.create" ? "tasks.create"
+      : operation.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
   if (!(await hasPermission(env, userId, requiredPermission))) {
     return jsonError(`Forbidden: ${requiredPermission} permission required`, 403)
   }
@@ -378,6 +435,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     return jsonError("Operation expired; create a new proposal", 410)
   }
   if (operation.operation_type !== "calendar.event.create" &&
+      operation.operation_type !== "task.create" &&
       !(await canAccessTask(env, userId, operation.resource_id))) {
     return jsonError("Task is no longer accessible", 403)
   }
@@ -414,7 +472,65 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
   }
 
   let result: Record<string, unknown>
-  if (operation.operation_type === "calendar.event.create") {
+  if (operation.operation_type === "task.create") {
+    const title = payload.title
+    const description = payload.description
+    const scope = payload.scope
+    const status = payload.status
+    const priority = payload.priority
+    const dueAt = payload.due_at
+    if (typeof title !== "string" || !title.trim() || title.length > 200 ||
+        !(description === null || (typeof description === "string" && description.length <= 2000)) ||
+        (scope !== "class" && scope !== "class_representative") ||
+        status !== "todo" ||
+        (priority !== "low" && priority !== "medium" && priority !== "high" && priority !== "urgent") ||
+        !isValidDeadline(dueAt) || expected.task_must_not_exist !== true) {
+      return failOperation(env, userId, operation.id, "Stored task creation payload is invalid")
+    }
+    const existingTask = await env.DB.prepare("SELECT id FROM tasks WHERE id = ?")
+      .bind(operation.resource_id).first<{ id: string }>()
+    if (existingTask) {
+      return failOperation(env, userId, operation.id, "Task ID already exists; create a new proposal", 409)
+    }
+    if (!(await hasPermission(env, operation.user_id, "tasks.create"))) {
+      return failOperation(env, userId, operation.id, "Proposer no longer has tasks.create permission", 403)
+    }
+    const finalizedAt = new Date().toISOString()
+    result = { task_id: operation.resource_id, title, scope, status, priority, due_at: dueAt }
+    const taskCommit = await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO tasks (id, title, description, scope, status, priority, due_at, created_by, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved') AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = ?)",
+      ).bind(operation.resource_id, title, description, scope, status, priority, dueAt, operation.user_id, finalizedAt, finalizedAt, operation.id, operation.resource_id),
+      env.DB.prepare(
+        "UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM tasks WHERE id = ? AND created_by = ?)",
+      ).bind(finalizedAt, JSON.stringify(result), operation.id, operation.resource_id, operation.user_id),
+      env.DB.prepare(
+        "INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')",
+      ).bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (taskCommit[0]?.meta.changes !== 1 || taskCommit[1]?.meta.changes !== 1 || taskCommit[2]?.meta.changes !== 1) {
+      return failOperation(env, userId, operation.id, "Task could not be created; refresh and create a new proposal", 409)
+    }
+    try {
+      const recipientUserIds = await getUsersWithPermission(env, "tasks.view")
+      await createNotificationsForUsers(env, {
+        recipientUserIds,
+        eventKey: "task.created",
+        category: "tasks",
+        title: "新しいタスクが作成されました",
+        body: title,
+        targetUrl: taskTargetUrl(scope, operation.resource_id),
+        requiredPermission: "tasks.view",
+        actorUserId: userId,
+        entityType: "task",
+        entityId: operation.resource_id,
+        dedupeKey: "task.created:" + operation.resource_id,
+      })
+    } catch (notificationError) {
+      console.error("Failed to create AI task notifications:", notificationError)
+    }
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
+  } else if (operation.operation_type === "calendar.event.create") {
     const title = payload.title
     const startsAt = payload.starts_at
     const endsAt = payload.ends_at
@@ -701,9 +817,10 @@ export async function handleAiOperations(
       if (item.user_id !== userId) {
         const requiredPermission = item.operation_type === "calendar.event.create"
           ? "schedule.create"
-          : item.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
+          : item.operation_type === "task.create" ? "tasks.create"
+            : item.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
         if (!important || !(await hasPermission(env, userId, requiredPermission))) continue
-        if (item.operation_type !== "calendar.event.create" &&
+        if (item.operation_type !== "calendar.event.create" && item.operation_type !== "task.create" &&
             !(await canAccessTask(env, userId, item.resource_id))) continue
       }
       visibleOperations.push({ ...item, can_approve: item.user_id === userId ? !important : important })
@@ -760,10 +877,11 @@ export async function handleAiOperations(
     if (operation.user_id !== userId) {
       const requiredPermission = operation.operation_type === "calendar.event.create"
         ? "schedule.create"
-        : operation.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
+        : operation.operation_type === "task.create" ? "tasks.create"
+          : operation.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
       if (!(await isImportantOperation(env, operation)) ||
           !(await hasPermission(env, userId, requiredPermission)) ||
-          (operation.operation_type !== "calendar.event.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
+          (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "task.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
         return jsonError("Operation not found", 404)
       }
     }
