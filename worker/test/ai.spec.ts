@@ -702,7 +702,7 @@ describe("AI operation proposal extraction", () => {
   });
 
   it("extracts news creation proposals only when news creation is authorized", () => {
-    const answer = "<operation_proposal>{\\"type\\":\\"news.create\\",\\"title\\":\\"衣装合わせのお知らせ\\",\\"detail\\":\\"次回の活動で衣装合わせを行います。\\",\\"author\\":null,\\"is_important\\":true,\\"reason\\":\\"依頼されたため\\"}</operation_proposal>";
+    const answer = "<operation_proposal>{\"type\":\"news.create\",\"title\":\"衣装合わせのお知らせ\",\"detail\":\"次回の活動で衣装合わせを行います。\",\"author\":null,\"is_important\":true,\"reason\":\"依頼されたため\"}</operation_proposal>";
     const allowed = extractOperationProposal(answer, allowedTasks, allowedUsers, false, false, true);
     expect(allowed.proposal).toEqual({
       type: "news.create",
@@ -714,7 +714,7 @@ describe("AI operation proposal extraction", () => {
     });
     expect(extractOperationProposal(answer, allowedTasks, allowedUsers, false, false, false).proposal).toBeNull();
     const invalid = extractOperationProposal(
-      "<operation_proposal>{\\"type\\":\\"news.create\\",\\"title\\":\\"お知らせ\\",\\"detail\\":\\"本文\\",\\"author\\":null,\\"is_important\\":\\"true\\"}</operation_proposal>",
+      "<operation_proposal>{\"type\":\"news.create\",\"title\":\"お知らせ\",\"detail\":\"本文\",\"author\":null,\"is_important\":\"true\"}</operation_proposal>",
       allowedTasks,
       allowedUsers,
       false,
