@@ -126,7 +126,7 @@ interface AiRecommendation {
   evidence_note?: string
 }
 
-function buildOperationalRecommendations(
+export function buildOperationalRecommendations(
   signals: Array<{ key: string; count: number; description: string }>,
 ): AiRecommendation[] {
   const recommendations: AiRecommendation[] = []
@@ -145,7 +145,7 @@ function buildOperationalRecommendations(
         break
       case "role_overdue_tasks":
         recommendations.push({
-          id: signal.key, priority: "high",
+          id: `${signal.key}:${signal.description}`, priority: "high",
           title: "ロール別の期限超過タスクを確認する",
           reason: "担当ロールに期限超過の未完了タスクがあるため、該当タスクと現在の進行状況を確認する必要があります。",
           evidence: signal.description + `：${signal.count}件（ロール間で同一タスクが重複する場合があります）`,
@@ -155,7 +155,7 @@ function buildOperationalRecommendations(
         break
       case "role_tasks_due_soon":
         recommendations.push({
-          id: signal.key, priority: "medium",
+          id: `${signal.key}:${signal.description}`, priority: "medium",
           title: "ロール別の近日締切タスクを確認する",
           reason: "担当ロールに7日以内が期限の未完了タスクがあるため、着手状況を先に確認すると進行を整理しやすくなります。",
           evidence: signal.description + `：${signal.count}件（ロール間で同一タスクが重複する場合があります）`,
@@ -1253,10 +1253,11 @@ export async function getAuthorizedContext(
   })
   for (const recommendation of recommendations) {
     if (recommendation.source_types.includes("tasks")) {
+      const recommendationKey = recommendation.id.split(":", 1)[0]
       const matchedTasks = taskItems.filter(task => {
         if (!isOpenTask(task)) return false
         const dueTime = task.due_at ? Date.parse(task.due_at) : Number.NaN
-        switch (recommendation.id) {
+        switch (recommendationKey) {
           case "overdue_tasks":
             return Number.isFinite(dueTime) && dueTime < nowTime
           case "role_overdue_tasks":
@@ -1282,9 +1283,9 @@ export async function getAuthorizedContext(
         if (item.status === "completed" || item.status === "cancelled" || !item.due_at) return false
         const dueTime = Date.parse(item.due_at)
         if (!Number.isFinite(dueTime)) return false
-        return recommendation.id === "overdue_submissions"
+        return recommendationKey === "overdue_submissions"
           ? dueTime < nowTime
-          : recommendation.id === "submissions_due_soon"
+          : recommendationKey === "submissions_due_soon"
             ? dueTime >= nowTime && dueTime < sevenDaysTime
             : false
       })
