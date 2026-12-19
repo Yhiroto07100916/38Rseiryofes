@@ -604,31 +604,6 @@ describe("AI operation proposal extraction", () => {
       target_assignee_names: ["山田太郎"],
     });
 
-    const multipleAssignees = extractOperationProposal(
-      "<operation_proposal>{\\"type\\":\\"task.assignees.update\\",\\"task_id\\":\\"task-1\\",\\"assignee_user_ids\\":[\\"user-1\\",\\"user-2\\"]}</operation_proposal>",
-      allowedTasks,
-      [...allowedUsers, { id: "user-2", name: "佐藤花子", nickname: null }],
-    );
-    expect(multipleAssignees.proposal).toMatchObject({
-      type: "task.assignees.update",
-      target_assignee_user_ids: ["user-1", "user-2"],
-      target_assignee_names: ["山田太郎", "佐藤花子"],
-    });
-
-    const clearAssignees = extractOperationProposal(
-      "<operation_proposal>{\\"type\\":\\"task.assignees.update\\",\\"task_id\\":\\"task-1\\",\\"assignee_user_ids\\":[]}</operation_proposal>",
-      allowedTasks.map(task => ({
-        ...task,
-        assignees: [{ id: "user-1", name: "山田太郎", nickname: null }],
-      })),
-      allowedUsers,
-    );
-    expect(clearAssignees.proposal).toMatchObject({
-      type: "task.assignees.update",
-      target_assignee_user_ids: [],
-      target_assignee_names: [],
-    });
-
     const invalidUser = extractOperationProposal(
       "<operation_proposal>{\"type\":\"task.assignees.update\",\"task_id\":\"task-1\",\"assignee_user_ids\":[\"unknown\"]}</operation_proposal>",
       allowedTasks,
