@@ -2,6 +2,7 @@ declare const __D1_MIGRATIONS__: string;
 
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { extractMemoryConflictProposal } from "../src/routes/ai";
 
 beforeAll(async () => {
   const migrations = JSON.parse(__D1_MIGRATIONS__);
@@ -50,6 +51,46 @@ afterEach(async () => {
       env.DB.prepare("DELETE FROM users WHERE id = ?").bind(fixture.userId),
     ]);
   }
+});
+
+describe("AI memory conflict proposals", () => {
+  it("accepts only a proposal for one of the user's saved memories", () => {
+    const memories = [{
+      id: "memory-owned",
+      content: "以前の内容",
+      updated_at: "2026-12-01T00:00:00.000Z",
+    }];
+    const answer = "内容が変わったようです。\n<memory_conflict_proposal>{\"memory_id\":\"memory-owned\",\"proposed_content\":\"新しい内容\",\"reason\":\"本人から訂正がありました\"}</memory_conflict_proposal>";
+    const result = extractMemoryConflictProposal(answer, memories);
+    expect(result.answer).toBe("内容が変わったようです。");
+    expect(result.proposal).toMatchObject({
+      memory_id: "memory-owned",
+      existing_content: "以前の内容",
+      proposed_content: "新しい内容",
+      expected_updated_at: "2026-12-01T00:00:00.000Z",
+    });
+  });
+
+  it("strips invalid proposal markers and never proposes unknown or unchanged memories", () => {
+    const memories = [{
+      id: "memory-owned",
+      content: "同じ内容",
+      updated_at: "2026-12-01T00:00:00.000Z",
+    }];
+    const unknown = extractMemoryConflictProposal(
+      '<memory_conflict_proposal>{"memory_id":"other-user-memory","proposed_content":"更新"}</memory_conflict_proposal>回答',
+      memories,
+    );
+    expect(unknown.answer).toBe("回答");
+    expect(unknown.proposal).toBeNull();
+
+    const unchanged = extractMemoryConflictProposal(
+      '<memory_conflict_proposal>{"memory_id":"memory-owned","proposed_content":"同じ内容"}</memory_conflict_proposal>回答',
+      memories,
+    );
+    expect(unchanged.answer).toBe("回答");
+    expect(unchanged.proposal).toBeNull();
+  });
 });
 
 describe("AI conversation ownership", () => {
