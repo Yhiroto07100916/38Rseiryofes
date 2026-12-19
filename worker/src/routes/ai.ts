@@ -1494,6 +1494,81 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
   }
 }
 
+type AiMemoryCategory = "preference" | "project_context" | "decision" | "other"
+const AI_MEMORY_CATEGORIES: AiMemoryCategory[] = ["preference", "project_context", "decision", "other"]
+const MAX_AI_MEMORIES_PER_USER = 30
+
+async function handleAiMemories(request: Request, env: Env, userId: string, pathParts: string[]): Promise<Response> {
+  if (pathParts.length === 1 && request.method === "GET") {
+    const result = await env.DB.prepare(
+      "SELECT id, content, category, source_conversation_id, source_message_id, created_at, updated_at " +
+      "FROM ai_user_memories WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?",
+    ).bind(userId, MAX_AI_MEMORIES_PER_USER).all()
+    return Response.json({ memories: result.results, limit: MAX_AI_MEMORIES_PER_USER })
+  }
+
+  if (pathParts.length === 1 && request.method === "POST") {
+    let body: { content?: unknown; category?: unknown; source_conversation_id?: unknown; source_message_id?: unknown }
+    try { body = await request.json() } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }) }
+    if (!body || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "Invalid request body" }, { status: 400 })
+    const content = typeof body.content === "string" ? body.content.trim() : ""
+    const category = body.category
+    if (!content || content.length > 500) return Response.json({ error: "content must be between 1 and 500 characters", max_length: 500 }, { status: 400 })
+    if (typeof category !== "string" || !AI_MEMORY_CATEGORIES.includes(category as AiMemoryCategory)) return Response.json({ error: "Invalid category" }, { status: 400 })
+    const conversationId = body.source_conversation_id === undefined || body.source_conversation_id === null ? null : body.source_conversation_id
+    const messageId = body.source_message_id === undefined || body.source_message_id === null ? null : body.source_message_id
+    if ((conversationId !== null && typeof conversationId !== "string") || (messageId !== null && typeof messageId !== "string") || (messageId !== null && conversationId === null)) {
+      return Response.json({ error: "Invalid source reference" }, { status: 400 })
+    }
+    if (conversationId !== null) {
+      const conversation = await env.DB.prepare("SELECT id FROM ai_conversations WHERE id = ? AND user_id = ?")
+        .bind(conversationId, userId).first<{ id: string }>()
+      if (!conversation) return Response.json({ error: "Source conversation not found" }, { status: 404 })
+    }
+    if (messageId !== null) {
+      const sourceMessage = await env.DB.prepare(
+        "SELECT id FROM ai_messages WHERE id = ? AND conversation_id = ?",
+      ).bind(messageId, conversationId).first<{ id: string }>()
+      if (!sourceMessage) return Response.json({ error: "Source message not found" }, { status: 404 })
+    }
+    const id = createId()
+    const now = new Date().toISOString()
+    const inserted = await env.DB.prepare(
+      "INSERT INTO ai_user_memories (id, user_id, content, category, source_conversation_id, source_message_id, created_at, updated_at) " +
+      "SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM ai_user_memories WHERE user_id = ?) < ?",
+    ).bind(id, userId, content, category, conversationId, messageId, now, now, userId, MAX_AI_MEMORIES_PER_USER).run()
+    if (inserted.meta.changes !== 1) return Response.json({ error: "Memory limit reached", limit: MAX_AI_MEMORIES_PER_USER }, { status: 409 })
+    return Response.json({ memory: { id, content, category, source_conversation_id: conversationId, source_message_id: messageId, created_at: now, updated_at: now } }, { status: 201 })
+  }
+
+  if (pathParts.length === 2) {
+    const memoryId = pathParts[1]
+    if (request.method === "PUT") {
+      let body: { content?: unknown; category?: unknown }
+      try { body = await request.json() } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }) }
+      const content = typeof body?.content === "string" ? body.content.trim() : ""
+      const category = body?.category
+      if (!content || content.length > 500) return Response.json({ error: "content must be between 1 and 500 characters", max_length: 500 }, { status: 400 })
+      if (typeof category !== "string" || !AI_MEMORY_CATEGORIES.includes(category as AiMemoryCategory)) return Response.json({ error: "Invalid category" }, { status: 400 })
+      const now = new Date().toISOString()
+      const updated = await env.DB.prepare(
+        "UPDATE ai_user_memories SET content = ?, category = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+      ).bind(content, category, now, memoryId, userId).run()
+      if (updated.meta.changes !== 1) return Response.json({ error: "Memory not found" }, { status: 404 })
+      const memory = await env.DB.prepare(
+        "SELECT id, content, category, source_conversation_id, source_message_id, created_at, updated_at FROM ai_user_memories WHERE id = ? AND user_id = ?",
+      ).bind(memoryId, userId).first()
+      return Response.json({ memory })
+    }
+    if (request.method === "DELETE") {
+      const deleted = await env.DB.prepare("DELETE FROM ai_user_memories WHERE id = ? AND user_id = ?")
+        .bind(memoryId, userId).run()
+      if (deleted.meta.changes !== 1) return Response.json({ error: "Memory not found" }, { status: 404 })
+      return Response.json({ success: true })
+    }
+  }
+  return Response.json({ error: "Not Found" }, { status: 404 })
+}
 export async function handleAi(
   request: Request,
   env: Env,
@@ -1505,6 +1580,10 @@ export async function handleAi(
 
   const auth = await requireAuth(request, env)
   if (auth instanceof Response) return auth
+
+  if (pathParts[0] === "memories") {
+    return handleAiMemories(request, env, auth.user.id, pathParts.slice(1))
+  }
 
   if (pathParts.length === 1 && pathParts[0] === "chat" && request.method === "POST") {
     return handleChat(request, env, auth.user.id)
@@ -1554,6 +1633,9 @@ export async function handleAi(
       }
 
       await env.DB.batch([
+        env.DB.prepare(
+          "UPDATE ai_user_memories SET source_conversation_id = NULL, source_message_id = NULL WHERE user_id = ? AND source_conversation_id = ?",
+        ).bind(auth.user.id, conversationId),
         env.DB.prepare(
           "DELETE FROM ai_messages WHERE conversation_id = ?",
         ).bind(conversationId),
