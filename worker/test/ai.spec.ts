@@ -2,7 +2,7 @@ declare const __D1_MIGRATIONS__: string;
 
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { extractOperationProposal, getAuthorizedContext, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId } from "../src/routes/ai";
+import { extractOperationProposal, getAuthorizedContext, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent } from "../src/routes/ai";
 
 beforeAll(async () => {
   const migrations = JSON.parse(__D1_MIGRATIONS__);
@@ -668,6 +668,21 @@ describe("AI operation proposal extraction", () => {
     );
     expect(result.answer).toBe("回答です。");
     expect(result.proposal).toBeNull();
+  });
+});
+
+
+describe("AI explicit calendar creation intent", () => {
+  it("accepts direct requests to create or add an event", () => {
+    expect(isExplicitCalendarCreateIntent("明日10時に会議を入れて")).toBe(true);
+    expect(isExplicitCalendarCreateIntent("リハーサルの予定を作成して")).toBe(true);
+    expect(isExplicitCalendarCreateIntent("カレンダーに予定を追加して")).toBe(true);
+  });
+
+  it("does not treat questions about how to create events as execution requests", () => {
+    expect(isExplicitCalendarCreateIntent("予定を作成する方法を教えて")).toBe(false);
+    expect(isExplicitCalendarCreateIntent("カレンダーに予定を追加できる？")).toBe(false);
+    expect(isExplicitCalendarCreateIntent("明日の会議について教えて")).toBe(false);
   });
 });
 
