@@ -1,0 +1,1091 @@
+import { getUsersWithPermission, hasPermission, requireAuth } from "../lib/authz"
+import { createNotificationsForUsers } from "../lib/notifications"
+
+const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
+type TaskStatus = typeof VALID_TASK_STATUSES[number]
+type TaskPriority = "low" | "medium" | "high" | "urgent"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "task.priority.update" | "calendar.event.create" | "news.create"
+type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
+
+interface OperationRow {
+  id: string
+  user_id: string
+  source_message_id: string | null
+  operation_type: OperationType
+  resource_id: string
+  payload_json: string
+  expected_state_json: string
+  status: OperationStatus
+  created_at: string
+  expires_at: string
+  approved_by: string | null
+  approved_at: string | null
+  executed_at: string | null
+  result_json: string | null
+  failure_reason: string | null
+}
+
+function taskTargetUrl(scope: string, taskId: string): string {
+  const section = scope === "class_representative" ? "class-representative" : "class"
+  return `/tasks/${section}/${taskId}`
+}
+
+async function getTaskNotificationRecipientIds(env: Env, taskId: string): Promise<string[]> {
+  const result = await env.DB.prepare(
+    "SELECT user_id FROM task_assignees WHERE task_id = ? " +
+    "UNION SELECT ur.user_id FROM task_roles tr INNER JOIN user_roles ur ON ur.role_id = tr.role_id WHERE tr.task_id = ?",
+  ).bind(taskId, taskId).all<{ user_id: string }>()
+  return [...new Set(result.results.map(row => row.user_id))]
+}
+
+function jsonError(error: string, status: number): Response {
+  return Response.json({ error }, { status })
+}
+
+async function isImportantOperation(env: Env, operation: OperationRow): Promise<boolean> {
+  const categoryPrefixes: Array<[string, string]> = [
+    ["task.", "tasks"],
+    ["calendar.", "calendar"],
+    ["script.", "scripts"],
+    ["minutes.", "minutes"],
+    ["ai.analysis.", "ai_analysis"],
+    ["news.", "news"],
+    ["accounting.", "accounting"],
+    ["equipment.", "equipment"],
+    ["attendance.", "attendance"],
+    ["survey.", "surveys"],
+    ["file.", "files"],
+    ["submission.", "submissions"],
+    ["decision.", "decisions"],
+    ["tool_rental.", "tool_rental"],
+    ["wishlist.", "wishlist"],
+    ["milk_collection.", "milk_collection"],
+    ["member.", "members"],
+    ["account_admin.", "account_admin"],
+  ]
+  const category = categoryPrefixes.find(([prefix]) => operation.operation_type.startsWith(prefix))?.[1]
+  if (!category) return true
+  const row = await env.DB.prepare(
+    "SELECT value FROM site_settings WHERE key = 'ai_approval_settings'",
+  ).first<{ value: string }>()
+  if (!row) return false
+  try {
+    const settings = JSON.parse(row.value) as Record<string, unknown>
+    return typeof settings[category] === "boolean" ? settings[category] as boolean : true
+  } catch {
+    return true
+  }
+}
+
+async function canAccessTask(env: Env, userId: string, taskId: string): Promise<boolean> {
+  const result = await env.DB.prepare(`
+    SELECT 1
+    FROM tasks t
+    LEFT JOIN task_assignees ta ON ta.task_id = t.id
+    LEFT JOIN task_roles tr ON tr.task_id = t.id
+    LEFT JOIN user_roles ur ON ur.role_id = tr.role_id AND ur.user_id = ?
+    WHERE t.id = ?
+      AND (t.created_by = ? OR ta.user_id = ? OR ur.user_id IS NOT NULL)
+    LIMIT 1
+  `).bind(userId, taskId, userId, userId).first<{ 1: number }>()
+  return Boolean(result)
+}
+
+async function addEvent(
+  env: Env,
+  operationId: string,
+  actorId: string | null,
+  eventType: "proposed" | "approved" | "executed" | "rejected" | "expired" | "failed",
+  details: Record<string, unknown>,
+) {
+  await env.DB.prepare(
+    "INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, ?, ?)",
+  ).bind(crypto.randomUUID(), operationId, actorId, eventType, JSON.stringify(details)).run()
+}
+
+function isValidDeadline(value: unknown): value is string | null {
+  if (value === null) return true
+  if (typeof value !== "string" || value.length > 40) return false
+  if (!/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/.test(value)) return false
+  if (value.includes("T") && !/(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return false
+  if (!Number.isFinite(Date.parse(value))) return false
+  const datePart = value.slice(0, 10)
+  const timestamp = Date.parse(datePart)
+  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString().slice(0, 10) !== datePart) return false
+  const year = Number(datePart.slice(0, 4))
+  return year >= 2000 && year <= 2100
+}
+
+function normalizeDeadline(value: string | null): string | null {
+  if (value === null) return null
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return new Date(`${value}T23:59:00+09:00`).toISOString()
+  }
+  return value
+}
+
+function normalizeIds(value: unknown, max = 10): string[] | null {
+  if (!Array.isArray(value) || value.length > max ||
+      !value.every(item => typeof item === "string" && item.trim().length > 0)) return null
+  return [...new Set(value.map(item => (item as string).trim()))].sort()
+}
+
+async function createOperation(request: Request, env: Env, userId: string): Promise<Response> {
+  let body: {
+    type?: unknown
+    task_id?: unknown
+    scope?: unknown
+    priority?: unknown
+    status?: unknown
+    due_at?: unknown
+    assignee_user_ids?: unknown
+    title?: unknown
+    description?: unknown
+    starts_at?: unknown
+    ends_at?: unknown
+    is_all_day?: unknown
+    location?: unknown
+    category_id?: unknown
+    detail?: unknown
+    author?: unknown
+    is_important?: unknown
+    source_message_id?: unknown
+  }
+  try {
+    body = await request.json()
+  } catch {
+    return jsonError("Invalid JSON", 400)
+  }
+
+  const operationType = body.type
+  if (operationType !== "task.status.update" &&
+      operationType !== "task.assignees.update" &&
+      operationType !== "task.deadline.update" &&
+      operationType !== "task.priority.update" &&
+      operationType !== "task.create" &&
+      operationType !== "calendar.event.create" &&
+      operationType !== "news.create") {
+    return jsonError("Unsupported operation type", 400)
+  }
+
+  const requiredPermission = operationType === "calendar.event.create"
+    ? "schedule.create"
+    : operationType === "news.create" ? "news.create"
+      : operationType === "task.create" ? "tasks.create"
+        : operationType === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
+  if (!(await hasPermission(env, userId, requiredPermission))) {
+    return jsonError(`Forbidden: ${requiredPermission} permission required`, 403)
+  }
+  let sourceMessageId: string | null = null
+  if (body.source_message_id !== undefined && body.source_message_id !== null) {
+    if (typeof body.source_message_id !== "string" || !body.source_message_id.trim()) {
+      return jsonError("Invalid source_message_id", 400)
+    }
+    sourceMessageId = body.source_message_id.trim()
+    const sourceMessage = await env.DB.prepare(`
+      SELECT m.id
+      FROM ai_messages m
+      INNER JOIN ai_conversations c ON c.id = m.conversation_id
+      WHERE m.id = ? AND c.user_id = ? AND m.role = 'assistant'
+      LIMIT 1
+    `).bind(sourceMessageId, userId).first<{ id: string }>()
+    if (!sourceMessage) return jsonError("Source message not found", 404)
+
+    const existing = await env.DB.prepare(
+      "SELECT id, status FROM ai_operations WHERE source_message_id = ? AND user_id = ?",
+    ).bind(sourceMessageId, userId).first<{ id: string; status: OperationStatus }>()
+    if (existing) {
+      if (existing.status === "pending" || existing.status === "approved" || existing.status === "executed") {
+        return Response.json({ operation: { id: existing.id, status: existing.status } })
+      }
+      return jsonError("This message already has a completed operation proposal; ask the assistant again", 409)
+    }
+  }
+
+  if (operationType === "task.create") {
+    if (typeof body.title !== "string" || !body.title.trim() || body.title.trim().length > 200) {
+      return jsonError("title must contain 1 to 200 characters", 400)
+    }
+    if (body.description !== undefined && body.description !== null &&
+        (typeof body.description !== "string" || body.description.length > 2000)) {
+      return jsonError("description must be at most 2000 characters", 400)
+    }
+    if (body.scope !== "class" && body.scope !== "class_representative") {
+      return jsonError("scope must be class or class_representative", 400)
+    }
+    const priority = body.priority === undefined ? "medium" : body.priority
+    if (priority !== "low" && priority !== "medium" && priority !== "high" && priority !== "urgent") {
+      return jsonError("Invalid task priority", 400)
+    }
+    if (body.due_at !== undefined && !isValidDeadline(body.due_at)) {
+      return jsonError("due_at must be a valid ISO date/time or null", 400)
+    }
+    const payload = {
+      title: body.title.trim(),
+      description: typeof body.description === "string" && body.description.trim() ? body.description.trim() : null,
+      scope: body.scope,
+      status: "todo",
+      priority,
+      due_at: normalizeDeadline(body.due_at === undefined ? null : body.due_at as string | null),
+    }
+    const taskId = crypto.randomUUID()
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    const expected = { task_must_not_exist: true }
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      ).bind(id, userId, sourceMessageId, operationType, taskId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare(
+        "INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)",
+      ).bind(crypto.randomUUID(), id, userId, JSON.stringify({ ...payload, expires_at: expiresAt })),
+    ])
+    return Response.json({
+      operation: {
+        id,
+        type: operationType,
+        resource_id: taskId,
+        task_id: taskId,
+        source_message_id: sourceMessageId,
+        payload,
+        expected_state: expected,
+        status: "pending",
+        expires_at: expiresAt,
+      },
+    }, { status: 201 })
+  }
+
+  if (operationType === "news.create") {
+    if (typeof body.title !== "string" || !body.title.trim() || body.title.trim().length > 100) {
+      return jsonError("title must contain 1 to 100 characters", 400)
+    }
+    if (typeof body.detail !== "string" || !body.detail.trim() || body.detail.trim().length > 10000) {
+      return jsonError("detail must contain 1 to 10000 characters", 400)
+    }
+    if (body.author !== undefined && body.author !== null &&
+        (typeof body.author !== "string" || !body.author.trim() || body.author.trim().length > 100)) {
+      return jsonError("author must contain 1 to 100 characters", 400)
+    }
+    if (body.is_important !== undefined && typeof body.is_important !== "boolean") {
+      return jsonError("is_important must be a boolean", 400)
+    }
+    const proposer = await env.DB.prepare(
+      "SELECT name, nickname FROM users WHERE id = ?",
+    ).bind(userId).first<{ name: string; nickname: string | null }>()
+    if (!proposer) return jsonError("Proposer not found", 404)
+    const author = typeof body.author === "string" && body.author.trim()
+      ? body.author.trim()
+      : (proposer.nickname?.trim() || proposer.name.trim())
+    if (!author || author.length > 100) return jsonError("A valid author name is required", 400)
+    const payload = {
+      title: body.title.trim(),
+      detail: body.detail.trim(),
+      author,
+      is_important: body.is_important === true ? 1 : 0,
+    }
+    const newsId = crypto.randomUUID()
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    const expected = { news_must_not_exist: true }
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      ).bind(id, userId, sourceMessageId, operationType, newsId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare(
+        "INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)",
+      ).bind(crypto.randomUUID(), id, userId, JSON.stringify({ ...payload, expires_at: expiresAt })),
+    ])
+    return Response.json({
+      operation: {
+        id,
+        type: operationType,
+        resource_id: newsId,
+        source_message_id: sourceMessageId,
+        payload,
+        expected_state: expected,
+        status: "pending",
+        expires_at: expiresAt,
+      },
+    }, { status: 201 })
+  }
+
+  if (operationType === "calendar.event.create") {
+    if (typeof body.title !== "string" || !body.title.trim() || body.title.trim().length > 200) {
+      return jsonError("title must contain 1 to 200 characters", 400)
+    }
+    if (typeof body.starts_at !== "string" || !Number.isFinite(Date.parse(body.starts_at)) || body.starts_at.length > 40) {
+      return jsonError("starts_at must be a valid date", 400)
+    }
+    if (body.ends_at !== undefined && body.ends_at !== null &&
+        (typeof body.ends_at !== "string" || !Number.isFinite(Date.parse(body.ends_at)) || body.ends_at.length > 40)) {
+      return jsonError("ends_at must be a valid date or null", 400)
+    }
+    if (typeof body.ends_at === "string" && Date.parse(body.ends_at) < Date.parse(body.starts_at)) {
+      return jsonError("ends_at must not precede starts_at", 400)
+    }
+    if (body.is_all_day !== undefined && typeof body.is_all_day !== "boolean") {
+      return jsonError("is_all_day must be a boolean", 400)
+    }
+    if (body.description !== undefined && body.description !== null &&
+        (typeof body.description !== "string" || body.description.length > 2000)) {
+      return jsonError("description must be at most 2000 characters", 400)
+    }
+    if (body.location !== undefined && body.location !== null &&
+        (typeof body.location !== "string" || body.location.length > 200)) {
+      return jsonError("location must be at most 200 characters", 400)
+    }
+    if (body.category_id !== undefined && body.category_id !== null &&
+        (typeof body.category_id !== "string" || body.category_id.length > 100)) {
+      return jsonError("category_id must be a string or null", 400)
+    }
+    const categoryValue = typeof body.category_id === "string" ? body.category_id.trim() : ""
+    const categoryId = categoryValue || null
+    if (categoryId) {
+      const category = await env.DB.prepare(
+        "SELECT id FROM calendar_categories WHERE id = ? AND is_active = 1",
+      ).bind(categoryId).first<{ id: string }>()
+      if (!category) return jsonError("Calendar category not found or inactive", 400)
+    }
+
+    const eventId = crypto.randomUUID()
+    const payload = {
+      title: body.title.trim(),
+      description: typeof body.description === "string" && body.description.trim() ? body.description.trim() : null,
+      starts_at: body.starts_at,
+      ends_at: typeof body.ends_at === "string" && body.ends_at ? body.ends_at : null,
+      is_all_day: body.is_all_day === true,
+      location: typeof body.location === "string" && body.location.trim() ? body.location.trim() : null,
+      category_id: categoryId,
+    }
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    const eventDetails = { ...payload, expires_at: expiresAt }
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      ).bind(id, userId, sourceMessageId, operationType, eventId, JSON.stringify(payload), JSON.stringify({ event_id_must_not_exist: true }), expiresAt),
+      env.DB.prepare(
+        "INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)",
+      ).bind(crypto.randomUUID(), id, userId, JSON.stringify(eventDetails)),
+    ])
+    return Response.json({
+      operation: {
+        id,
+        type: operationType,
+        resource_id: eventId,
+        source_message_id: sourceMessageId,
+        payload,
+        expected_state: { event_id_must_not_exist: true },
+        status: "pending",
+        expires_at: expiresAt,
+      },
+    }, { status: 201 })
+  }
+
+  if (typeof body.task_id !== "string" || !body.task_id.trim()) return jsonError("task_id is required", 400)
+  const taskId = body.task_id.trim()
+  if (!(await canAccessTask(env, userId, taskId))) return jsonError("Task not found or not accessible", 404)
+  const task = await env.DB.prepare(
+    "SELECT id, title, status, priority, due_at FROM tasks WHERE id = ?",
+  ).bind(taskId).first<{ id: string; title: string; status: TaskStatus; priority: TaskPriority; due_at: string | null }>()
+  if (!task) return jsonError("Task not found", 404)
+
+  let payload: Record<string, unknown>
+  let expected: Record<string, unknown>
+  let eventDetails: Record<string, unknown>
+
+  if (operationType === "task.priority.update") {
+    if (body.priority !== "low" && body.priority !== "medium" &&
+        body.priority !== "high" && body.priority !== "urgent") {
+      return jsonError("Invalid task priority", 400)
+    }
+    if (task.priority === body.priority) return jsonError("Task already has the requested priority", 409)
+    payload = { priority: body.priority }
+    expected = { priority: task.priority }
+    eventDetails = { task_title: task.title, from_priority: task.priority, to_priority: body.priority }
+  } else if (operationType === "task.status.update") {
+    if (typeof body.status !== "string" || !VALID_TASK_STATUSES.includes(body.status as TaskStatus)) {
+      return jsonError("Invalid task status", 400)
+    }
+    if (task.status === body.status) return jsonError("Task already has the requested status", 409)
+    payload = { status: body.status }
+    expected = { status: task.status }
+    eventDetails = { task_title: task.title, from_status: task.status, to_status: body.status }
+  } else if (operationType === "task.deadline.update") {
+    if (!isValidDeadline(body.due_at)) return jsonError("due_at must be a valid ISO date/time or null", 400)
+    const targetDeadline = normalizeDeadline(body.due_at)
+    if (task.due_at === targetDeadline) return jsonError("Task already has the requested deadline", 409)
+    payload = { due_at: targetDeadline }
+    expected = { due_at: task.due_at }
+    eventDetails = { task_title: task.title, from_due_at: task.due_at, to_due_at: targetDeadline }
+  } else {
+    const targetUserIds = normalizeIds(body.assignee_user_ids)
+    if (!targetUserIds || targetUserIds.length === 0) {
+      return jsonError("assignee_user_ids must contain 1 to 10 user IDs", 400)
+    }
+    const currentAssignments = await env.DB.prepare(
+      "SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id",
+    ).bind(taskId).all<{ user_id: string }>()
+    const currentUserIds = currentAssignments.results.map(row => row.user_id).sort()
+    if (JSON.stringify(currentUserIds) === JSON.stringify(targetUserIds)) {
+      return jsonError("Task already has the requested assignees", 409)
+    }
+    const placeholders = targetUserIds.map(() => "?").join(", ")
+    const users = await env.DB.prepare(
+      `SELECT id FROM users WHERE id IN (${placeholders})`,
+    ).bind(...targetUserIds).all<{ id: string }>()
+    if (users.results.length !== targetUserIds.length) return jsonError("One or more assignees not found", 404)
+    payload = { assignee_user_ids: targetUserIds }
+    expected = { assignee_user_ids: currentUserIds }
+    eventDetails = {
+      task_title: task.title,
+      from_assignee_user_ids: currentUserIds,
+      to_assignee_user_ids: targetUserIds,
+    }
+  }
+
+  const id = crypto.randomUUID()
+  const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(id, userId, sourceMessageId, operationType, taskId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+    env.DB.prepare(
+      "INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)",
+    ).bind(crypto.randomUUID(), id, userId, JSON.stringify({ ...eventDetails, expires_at: expiresAt })),
+  ])
+
+  return Response.json({
+    operation: {
+      id,
+      type: operationType,
+      task_id: taskId,
+      source_message_id: sourceMessageId,
+      task_title: task.title,
+      payload,
+      expected_state: expected,
+      ...(operationType === "task.status.update" ? {
+        from_status: expected.status,
+        to_status: payload.status,
+      } : {}),
+      status: "pending",
+      expires_at: expiresAt,
+    },
+  }, { status: 201 })
+}
+
+async function approveOperation(env: Env, userId: string, operation: OperationRow): Promise<Response> {
+  const important = await isImportantOperation(env, operation)
+  if (important && operation.user_id === userId) {
+    return jsonError("This operation requires approval by another operator", 403)
+  }
+  if (!important && operation.user_id !== userId) return jsonError("Operation not found", 404)
+  if (operation.status === "approved" && operation.approved_by !== userId) {
+    return jsonError("Only the approving operator can retry this operation", 403)
+  }
+  const requiredPermission = operation.operation_type === "calendar.event.create"
+    ? "schedule.create"
+    : operation.operation_type === "news.create" ? "news.create"
+      : operation.operation_type === "task.create" ? "tasks.create"
+        : operation.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
+  if (!(await hasPermission(env, userId, requiredPermission))) {
+    return jsonError(`Forbidden: ${requiredPermission} permission required`, 403)
+  }
+  if (operation.status === "executed") {
+    return Response.json({ operation: { id: operation.id, status: "executed" } })
+  }
+  if (operation.status !== "pending" && operation.status !== "approved") {
+    return jsonError("Operation has already been handled", 409)
+  }
+
+  const now = new Date().toISOString()
+  if (operation.status === "pending" && Date.parse(operation.expires_at) <= Date.now()) {
+    await env.DB.prepare(
+      "UPDATE ai_operations SET status = 'expired' WHERE id = ? AND status IN ('pending', 'approved')",
+    ).bind(operation.id).run()
+    await addEvent(env, operation.id, userId, "expired", { reason: "Approval window elapsed" })
+    return jsonError("Operation expired; create a new proposal", 410)
+  }
+  if (operation.operation_type !== "calendar.event.create" &&
+      operation.operation_type !== "task.create" &&
+      operation.operation_type !== "news.create" &&
+      !(await canAccessTask(env, userId, operation.resource_id))) {
+    return jsonError("Task is no longer accessible", 403)
+  }
+
+  if (operation.status === "pending") {
+    const transition = await env.DB.prepare(
+      "UPDATE ai_operations SET status = 'approved', approved_by = ?, approved_at = ? WHERE id = ? AND status = 'pending' AND expires_at > ?",
+    ).bind(userId, now, operation.id, now).run()
+    if (transition.meta.changes === 1) {
+      operation.status = "approved"
+      await addEvent(env, operation.id, userId, "approved", { approved_at: now })
+    } else {
+      const latest = await env.DB.prepare("SELECT * FROM ai_operations WHERE id = ?")
+        .bind(operation.id).first<OperationRow>()
+      if (latest?.status === "executed") {
+        return Response.json({ operation: { id: operation.id, status: "executed" } })
+      }
+      if (latest?.status !== "approved") return jsonError("Operation was already handled", 409)
+      if (latest.approved_by !== userId) {
+        return jsonError("Only the approving operator can retry this operation", 403)
+      }
+      operation = latest
+    }
+  }
+
+  let payload: Record<string, unknown>
+  let expected: Record<string, unknown>
+  try {
+    payload = JSON.parse(operation.payload_json) as Record<string, unknown>
+    expected = JSON.parse(operation.expected_state_json) as Record<string, unknown>
+  } catch {
+    payload = {}
+    expected = {}
+  }
+
+  let result: Record<string, unknown>
+  if (operation.operation_type === "news.create") {
+    const title = payload.title
+    const detail = payload.detail
+    const author = payload.author
+    const isImportant = payload.is_important
+    if (typeof title !== "string" || !title.trim() || title.length > 100 ||
+        typeof detail !== "string" || !detail.trim() || detail.length > 10000 ||
+        typeof author !== "string" || !author.trim() || author.length > 100 ||
+        (isImportant !== 0 && isImportant !== 1) ||
+        expected.news_must_not_exist !== true) {
+      return failOperation(env, userId, operation.id, "Stored news creation payload is invalid")
+    }
+    const existingNews = await env.DB.prepare("SELECT id FROM news WHERE id = ?")
+      .bind(operation.resource_id).first<{ id: string }>()
+    if (existingNews) {
+      return failOperation(env, userId, operation.id, "News ID already exists; create a new proposal", 409)
+    }
+    if (!(await hasPermission(env, operation.user_id, "news.create"))) {
+      return failOperation(env, userId, operation.id, "Proposer no longer has news.create permission", 403)
+    }
+    const finalizedAt = new Date().toISOString()
+    result = { news_id: operation.resource_id, title, author, is_important: isImportant }
+    const newsCommit = await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO news (id, title, detail, author, is_important, created_by, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved') AND NOT EXISTS (SELECT 1 FROM news WHERE id = ?)",
+      ).bind(operation.resource_id, title, detail, author, isImportant, operation.user_id, finalizedAt, finalizedAt, operation.id, operation.resource_id),
+      env.DB.prepare(
+        "UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM news WHERE id = ? AND created_by = ?)",
+      ).bind(finalizedAt, JSON.stringify(result), operation.id, operation.resource_id, operation.user_id),
+      env.DB.prepare(
+        "INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')",
+      ).bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (newsCommit[0]?.meta.changes !== 1 || newsCommit[1]?.meta.changes !== 1 ||
+        newsCommit[2]?.meta.changes !== 1) {
+      return failOperation(env, userId, operation.id, "News could not be created; refresh and create a new proposal", 409)
+    }
+    try {
+      const recipientUserIds = await getUsersWithPermission(env, "news.view")
+      await createNotificationsForUsers(env, {
+        recipientUserIds,
+        eventKey: "news.created",
+        category: "news",
+        title,
+        body: detail,
+        targetUrl: "/news/" + operation.resource_id,
+        requiredPermission: "news.view",
+        actorUserId: operation.user_id,
+        entityType: "news",
+        entityId: operation.resource_id,
+        dedupeKey: "news.created:" + operation.resource_id,
+      })
+    } catch (notificationError) {
+      console.error("Failed to create AI news notifications:", notificationError)
+    }
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
+  } else if (operation.operation_type === "task.create") {
+    const title = payload.title
+    const description = payload.description
+    const scope = payload.scope
+    const status = payload.status
+    const priority = payload.priority
+    const dueAt = payload.due_at
+    if (typeof title !== "string" || !title.trim() || title.length > 200 ||
+        !(description === null || (typeof description === "string" && description.length <= 2000)) ||
+        (scope !== "class" && scope !== "class_representative") ||
+        status !== "todo" ||
+        (priority !== "low" && priority !== "medium" && priority !== "high" && priority !== "urgent") ||
+        !isValidDeadline(dueAt) || expected.task_must_not_exist !== true) {
+      return failOperation(env, userId, operation.id, "Stored task creation payload is invalid")
+    }
+    const existingTask = await env.DB.prepare("SELECT id FROM tasks WHERE id = ?")
+      .bind(operation.resource_id).first<{ id: string }>()
+    if (existingTask) {
+      return failOperation(env, userId, operation.id, "Task ID already exists; create a new proposal", 409)
+    }
+    if (!(await hasPermission(env, operation.user_id, "tasks.create"))) {
+      return failOperation(env, userId, operation.id, "Proposer no longer has tasks.create permission", 403)
+    }
+    const finalizedAt = new Date().toISOString()
+    result = { task_id: operation.resource_id, title, scope, status, priority, due_at: dueAt }
+    const taskCommit = await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO tasks (id, title, description, scope, status, priority, due_at, created_by, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved') AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = ?)",
+      ).bind(operation.resource_id, title, description, scope, status, priority, dueAt, operation.user_id, finalizedAt, finalizedAt, operation.id, operation.resource_id),
+      env.DB.prepare(
+        "UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM tasks WHERE id = ? AND created_by = ?)",
+      ).bind(finalizedAt, JSON.stringify(result), operation.id, operation.resource_id, operation.user_id),
+      env.DB.prepare(
+        "INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')",
+      ).bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (taskCommit[0]?.meta.changes !== 1 || taskCommit[1]?.meta.changes !== 1 || taskCommit[2]?.meta.changes !== 1) {
+      return failOperation(env, userId, operation.id, "Task could not be created; refresh and create a new proposal", 409)
+    }
+    try {
+      const recipientUserIds = await getUsersWithPermission(env, "tasks.view")
+      await createNotificationsForUsers(env, {
+        recipientUserIds,
+        eventKey: "task.created",
+        category: "tasks",
+        title: "新しいタスクが作成されました",
+        body: title,
+        targetUrl: taskTargetUrl(scope, operation.resource_id),
+        requiredPermission: "tasks.view",
+        actorUserId: userId,
+        entityType: "task",
+        entityId: operation.resource_id,
+        dedupeKey: "task.created:" + operation.resource_id,
+      })
+    } catch (notificationError) {
+      console.error("Failed to create AI task notifications:", notificationError)
+    }
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
+  } else if (operation.operation_type === "calendar.event.create") {
+    const title = payload.title
+    const startsAt = payload.starts_at
+    const endsAt = payload.ends_at
+    const description = payload.description
+    const location = payload.location
+    const isAllDay = payload.is_all_day
+    const categoryId = payload.category_id
+    if (typeof title !== "string" || !title.trim() || title.length > 200 ||
+        typeof startsAt !== "string" || !Number.isFinite(Date.parse(startsAt)) ||
+        !(endsAt === null || (typeof endsAt === "string" && Number.isFinite(Date.parse(endsAt)))) ||
+        (typeof endsAt === "string" && Date.parse(endsAt) < Date.parse(startsAt)) ||
+        !(description === null || (typeof description === "string" && description.length <= 2000)) ||
+        !(location === null || (typeof location === "string" && location.length <= 200)) ||
+        typeof isAllDay !== "boolean" ||
+        !(categoryId === null || typeof categoryId === "string") ||
+        expected.event_id_must_not_exist !== true) {
+      return failOperation(env, userId, operation.id, "Stored calendar event payload is invalid")
+    }
+    let categoryColor: string | null = null
+    if (typeof categoryId === "string") {
+      const category = await env.DB.prepare(
+        "SELECT color FROM calendar_categories WHERE id = ? AND is_active = 1",
+      ).bind(categoryId).first<{ color: string }>()
+      if (!category) return failOperation(env, userId, operation.id, "Calendar category is no longer available", 409)
+      categoryColor = category.color
+    }
+    result = { event_id: operation.resource_id, title, starts_at: startsAt, ends_at: endsAt }
+    const finalizedAt = new Date().toISOString()
+    const calendarCommit = await env.DB.batch([
+      env.DB.prepare(`
+        INSERT INTO calendar_events (
+          id, title, description, starts_at, ends_at, is_all_day, location,
+          color, category_id, created_by, created_at, updated_at
+        )
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE EXISTS (
+          SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved'
+        )
+        AND NOT EXISTS (SELECT 1 FROM calendar_events WHERE id = ?)
+      `).bind(
+        operation.resource_id, title, description, startsAt, endsAt,
+        isAllDay ? 1 : 0, location, categoryColor, categoryId, userId,
+        finalizedAt, finalizedAt, operation.id, operation.resource_id,
+      ),
+      env.DB.prepare(
+        "UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM calendar_events WHERE id = ?)",
+      ).bind(finalizedAt, JSON.stringify(result), operation.id, operation.resource_id),
+      env.DB.prepare(
+        "INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')",
+      ).bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (calendarCommit[0]?.meta.changes !== 1 || calendarCommit[1]?.meta.changes !== 1 ||
+        calendarCommit[2]?.meta.changes !== 1) {
+      return failOperation(env, userId, operation.id, "Calendar event could not be created; refresh and create a new proposal", 409)
+    }
+    try {
+      const recipientUserIds = await getUsersWithPermission(env, "schedule.view")
+      await createNotificationsForUsers(env, {
+        recipientUserIds,
+        eventKey: "calendar.created",
+        category: "calendar",
+        title: "予定が作成されました",
+        body: title,
+        targetUrl: "/calendar/" + operation.resource_id,
+        requiredPermission: "schedule.view",
+        actorUserId: userId,
+        entityType: "calendar_event",
+        entityId: operation.resource_id,
+        dedupeKey: "calendar.created:" + operation.resource_id,
+      })
+    } catch (notificationError) {
+      console.error("Failed to create AI calendar notifications:", notificationError)
+    }
+  } else if (operation.operation_type === "task.status.update") {
+    const targetStatus = payload.status
+    const expectedStatus = expected.status
+    if (typeof targetStatus !== "string" || !VALID_TASK_STATUSES.includes(targetStatus as TaskStatus) ||
+        typeof expectedStatus !== "string" || !VALID_TASK_STATUSES.includes(expectedStatus as TaskStatus)) {
+      return failOperation(env, userId, operation.id, "Stored operation payload is invalid")
+    }
+    const currentTask = await env.DB.prepare("SELECT status FROM tasks WHERE id = ?")
+      .bind(operation.resource_id).first<{ status: string }>()
+    if (currentTask?.status !== targetStatus) {
+      if (currentTask?.status !== expectedStatus) {
+        return failOperation(env, userId, operation.id, "Task changed after proposal; review the latest task state and create a new proposal", 409)
+      }
+      const update = await env.DB.prepare(
+        "UPDATE tasks SET status = ?, updated_at = ? WHERE id = ? AND status = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')",
+      ).bind(targetStatus, now, operation.resource_id, expectedStatus, operation.id).run()
+      if (update.meta.changes !== 1) {
+        const latestTask = await env.DB.prepare("SELECT status FROM tasks WHERE id = ?")
+          .bind(operation.resource_id).first<{ status: string }>()
+        if (latestTask?.status !== targetStatus) {
+          return failOperation(env, userId, operation.id, "Task changed after proposal; review the latest task state and create a new proposal", 409)
+        }
+      }
+    }
+    result = { task_id: operation.resource_id, from_status: expectedStatus, to_status: targetStatus }
+  } else if (operation.operation_type === "task.priority.update") {
+    if (!(await hasPermission(env, operation.user_id, "tasks.edit"))) {
+      return failOperation(env, userId, operation.id, "Proposer no longer has tasks.edit permission", 403)
+    }
+    const targetPriority = payload.priority
+    const expectedPriority = expected.priority
+    const validPriorities: TaskPriority[] = ["low", "medium", "high", "urgent"]
+    if (typeof targetPriority !== "string" || !validPriorities.includes(targetPriority as TaskPriority) ||
+        typeof expectedPriority !== "string" || !validPriorities.includes(expectedPriority as TaskPriority) ||
+        targetPriority === expectedPriority) {
+      return failOperation(env, userId, operation.id, "Stored operation priority is invalid")
+    }
+    const currentTask = await env.DB.prepare("SELECT priority FROM tasks WHERE id = ?")
+      .bind(operation.resource_id).first<{ priority: string }>()
+    if (currentTask?.priority !== targetPriority) {
+      if (currentTask?.priority !== expectedPriority) {
+        return failOperation(env, userId, operation.id, "Task priority changed after proposal; create a new proposal", 409)
+      }
+      const update = await env.DB.prepare(
+        "UPDATE tasks SET priority = ?, updated_at = ? WHERE id = ? AND priority = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')",
+      ).bind(targetPriority, now, operation.resource_id, expectedPriority, operation.id).run()
+      if (update.meta.changes !== 1) {
+        const latestTask = await env.DB.prepare("SELECT priority FROM tasks WHERE id = ?")
+          .bind(operation.resource_id).first<{ priority: string }>()
+        if (latestTask?.priority !== targetPriority) {
+          return failOperation(env, userId, operation.id, "Task priority changed after proposal; create a new proposal", 409)
+        }
+      }
+    }
+    result = { task_id: operation.resource_id, from_priority: expectedPriority, to_priority: targetPriority }
+  } else if (operation.operation_type === "task.deadline.update") {
+    const targetDeadline = payload.due_at
+    const expectedDeadline = expected.due_at
+    if (!isValidDeadline(targetDeadline) ||
+        !(typeof expectedDeadline === "string" || expectedDeadline === null)) {
+      return failOperation(env, userId, operation.id, "Stored operation deadline is invalid")
+    }
+    const currentTask = await env.DB.prepare("SELECT due_at FROM tasks WHERE id = ?")
+      .bind(operation.resource_id).first<{ due_at: string | null }>()
+    if (currentTask?.due_at !== targetDeadline) {
+      if (currentTask?.due_at !== expectedDeadline) {
+        return failOperation(env, userId, operation.id, "Task deadline changed after proposal; create a new proposal", 409)
+      }
+      const update = await env.DB.prepare(
+        "UPDATE tasks SET due_at = ?, updated_at = ? WHERE id = ? AND due_at IS ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')",
+      ).bind(targetDeadline, now, operation.resource_id, expectedDeadline, operation.id).run()
+      if (update.meta.changes !== 1) {
+        const latestTask = await env.DB.prepare("SELECT due_at FROM tasks WHERE id = ?")
+          .bind(operation.resource_id).first<{ due_at: string | null }>()
+        if (latestTask?.due_at !== targetDeadline) {
+          return failOperation(env, userId, operation.id, "Task deadline changed after proposal; create a new proposal", 409)
+        }
+      }
+    }
+    result = { task_id: operation.resource_id, from_due_at: expectedDeadline, to_due_at: targetDeadline }
+  } else if (operation.operation_type === "task.assignees.update") {
+    const targetUserIds = normalizeIds(payload.assignee_user_ids)
+    const expectedUserIds = normalizeIds(expected.assignee_user_ids)
+    if (!targetUserIds || targetUserIds.length === 0 || !expectedUserIds) {
+      return failOperation(env, userId, operation.id, "Stored assignee operation is invalid")
+    }
+    const current = await env.DB.prepare(
+      "SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id",
+    ).bind(operation.resource_id).all<{ user_id: string }>()
+    const currentUserIds = current.results.map(row => row.user_id).sort()
+    const alreadyApplied = JSON.stringify(currentUserIds) === JSON.stringify(targetUserIds)
+    if (!alreadyApplied && JSON.stringify(currentUserIds) !== JSON.stringify(expectedUserIds)) {
+      return failOperation(env, userId, operation.id, "Task assignees changed after proposal; create a new proposal", 409)
+    }
+    if (!alreadyApplied) {
+    const placeholders = targetUserIds.map(() => "?").join(", ")
+    const users = await env.DB.prepare(
+      `SELECT id FROM users WHERE id IN (${placeholders})`,
+    ).bind(...targetUserIds).all<{ id: string }>()
+    if (users.results.length !== targetUserIds.length) {
+      return failOperation(env, userId, operation.id, "One or more assignees are no longer available", 409)
+    }
+    const previousRecipients = await getTaskNotificationRecipientIds(env, operation.resource_id)
+    const guardToken = `${now}#${operation.id}`
+    const expectedAssignmentCondition = expectedUserIds.length > 0
+      ? `NOT EXISTS (
+          SELECT 1 FROM task_assignees ta
+          WHERE ta.task_id = tasks.id AND ta.user_id NOT IN (${expectedUserIds.map(() => "?").join(", ")})
+        ) AND (
+          SELECT COUNT(*) FROM task_assignees ta WHERE ta.task_id = tasks.id
+        ) = ?`
+      : "NOT EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = tasks.id)"
+    const guardBindings = expectedUserIds.length > 0
+      ? [guardToken, operation.resource_id, ...expectedUserIds, expectedUserIds.length]
+      : [guardToken, operation.resource_id]
+    const statements: D1PreparedStatement[] = [
+      env.DB.prepare(
+        `UPDATE tasks SET updated_at = ? WHERE id = ? AND ${expectedAssignmentCondition}`,
+      ).bind(...guardBindings),
+      env.DB.prepare(
+        "DELETE FROM task_assignees WHERE task_id = ? AND EXISTS (SELECT 1 FROM tasks WHERE id = ? AND updated_at = ?)",
+      ).bind(operation.resource_id, operation.resource_id, guardToken),
+      ...targetUserIds.map(targetUserId =>
+        env.DB.prepare(
+          "INSERT INTO task_assignees (task_id, user_id) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM tasks WHERE id = ? AND updated_at = ?)",
+        ).bind(operation.resource_id, targetUserId, operation.resource_id, guardToken),
+      ),
+      env.DB.prepare(
+        "UPDATE tasks SET updated_at = ? WHERE id = ? AND updated_at = ?",
+      ).bind(now, operation.resource_id, guardToken),
+    ]
+    const assignmentResults = await env.DB.batch(statements)
+    if (assignmentResults[0]?.meta.changes !== 1) {
+      const latestAssignments = await env.DB.prepare(
+        "SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id",
+      ).bind(operation.resource_id).all<{ user_id: string }>()
+      const latestUserIds = latestAssignments.results.map(row => row.user_id).sort()
+      if (JSON.stringify(latestUserIds) !== JSON.stringify(targetUserIds)) {
+        return failOperation(env, userId, operation.id, "Task assignees changed after proposal; create a new proposal", 409)
+      }
+    }
+    if (assignmentResults[0]?.meta.changes === 1) {
+      try {
+        const currentRecipients = await getTaskNotificationRecipientIds(env, operation.resource_id)
+        const previousSet = new Set(previousRecipients)
+        const currentSet = new Set(currentRecipients)
+        const addedUserIds = currentRecipients.filter(id => !previousSet.has(id))
+        const removedUserIds = previousRecipients.filter(id => !currentSet.has(id))
+        const task = await env.DB.prepare("SELECT title, scope FROM tasks WHERE id = ?")
+          .bind(operation.resource_id).first<{ title: string; scope: string }>()
+        const changeId = crypto.randomUUID()
+        if (task && addedUserIds.length > 0) {
+          await createNotificationsForUsers(env, {
+            recipientUserIds: addedUserIds,
+            eventKey: "task.assignee_added",
+            category: "tasks",
+            title: "タスクの担当に追加されました",
+            body: task.title,
+            targetUrl: taskTargetUrl(task.scope, operation.resource_id),
+            actorUserId: userId,
+            entityType: "task",
+            entityId: operation.resource_id,
+            dedupeKey: "task.assignee_added:" + operation.resource_id + ":" + changeId,
+          })
+        }
+        if (task && removedUserIds.length > 0) {
+          await createNotificationsForUsers(env, {
+            recipientUserIds: removedUserIds,
+            eventKey: "task.assignee_removed",
+            category: "tasks",
+            title: "タスクの担当から外されました",
+            body: task.title,
+            targetUrl: taskTargetUrl(task.scope, operation.resource_id),
+            requiredPermission: "tasks.view",
+            actorUserId: userId,
+            entityType: "task",
+            entityId: operation.resource_id,
+            dedupeKey: "task.assignee_removed:" + operation.resource_id + ":" + changeId,
+          })
+        }
+      } catch (notificationError) {
+        console.error("Failed to create task assignee notifications:", notificationError)
+      }
+    }
+    }
+    result = {
+      task_id: operation.resource_id,
+      from_assignee_user_ids: expectedUserIds,
+      to_assignee_user_ids: targetUserIds,
+    }
+  } else {
+    return failOperation(env, userId, operation.id, "Unsupported operation type")
+  }
+
+  if (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "news.create") {
+    const finalized = await env.DB.prepare(
+      "UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved'",
+    ).bind(now, JSON.stringify(result), operation.id).run()
+    if (finalized.meta.changes !== 1) {
+      return jsonError("Operation state changed during execution; refresh the operation history", 409)
+    }
+    await addEvent(env, operation.id, userId, "executed", result)
+  }
+  return Response.json({ operation: { id: operation.id, status: "executed", result } })
+}
+
+async function failOperation(
+  env: Env,
+  userId: string,
+  operationId: string,
+  reason: string,
+  status = 500,
+): Promise<Response> {
+  const failed = await env.DB.prepare(
+    "UPDATE ai_operations SET status = 'failed', failure_reason = ? WHERE id = ? AND status = 'approved'",
+  ).bind(reason, operationId).run()
+  if (failed.meta.changes === 1) await addEvent(env, operationId, userId, "failed", { reason })
+  return jsonError(reason, status)
+}
+
+export async function handleAiOperations(
+  request: Request,
+  env: Env,
+  pathParts: string[],
+): Promise<Response> {
+  const auth = await requireAuth(request, env)
+  if (auth instanceof Response) return auth
+  const userId = auth.user.id
+
+  if (pathParts.length === 0 && request.method === "POST") {
+    return createOperation(request, env, userId)
+  }
+
+  if (pathParts.length === 0 && request.method === "GET") {
+    const result = await env.DB.prepare(
+      "SELECT id, user_id, operation_type, resource_id, source_message_id, payload_json, expected_state_json, status, created_at, expires_at, approved_at, executed_at, failure_reason FROM ai_operations WHERE user_id = ? OR status = 'pending' ORDER BY created_at DESC LIMIT 100",
+    ).bind(userId).all<Pick<OperationRow, "id" | "user_id" | "operation_type" | "resource_id" | "source_message_id" | "payload_json" | "expected_state_json" | "status" | "created_at" | "expires_at" | "approved_at" | "executed_at" | "failure_reason">>()
+    const visibleOperations = []
+    for (const item of result.results) {
+      const important = await isImportantOperation(env, item as OperationRow)
+      if (item.user_id !== userId) {
+        const requiredPermission = item.operation_type === "calendar.event.create"
+          ? "schedule.create"
+          : item.operation_type === "news.create" ? "news.create"
+            : item.operation_type === "task.create" ? "tasks.create"
+              : item.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
+        if (!important || !(await hasPermission(env, userId, requiredPermission))) continue
+        if (item.operation_type !== "calendar.event.create" && item.operation_type !== "task.create" &&
+            item.operation_type !== "news.create" && !(await canAccessTask(env, userId, item.resource_id))) continue
+      }
+      visibleOperations.push({ ...item, can_approve: item.user_id === userId ? !important : important })
+    }
+    return Response.json({ operations: visibleOperations.map(item => ({
+      id: item.id,
+      is_mine: item.user_id === userId,
+      can_approve: item.can_approve,
+      type: item.operation_type,
+      task_id: item.operation_type.startsWith("task.") ? item.resource_id : null,
+      resource_id: item.resource_id,
+      source_message_id: item.source_message_id,
+      payload: JSON.parse(item.payload_json),
+      expected_state: JSON.parse(item.expected_state_json),
+      status: item.status,
+      created_at: item.created_at,
+      expires_at: item.expires_at,
+      approved_at: item.approved_at,
+      executed_at: item.executed_at,
+      failure_reason: item.failure_reason,
+    })) })
+  }
+
+  if (pathParts.length === 2 && pathParts[1] === "approve" && request.method === "POST") {
+    const operationId = pathParts[0]
+    const operation = await env.DB.prepare(
+      "SELECT * FROM ai_operations WHERE id = ?",
+    ).bind(operationId).first<OperationRow>()
+    if (!operation) return jsonError("Operation not found", 404)
+    return approveOperation(env, userId, operation)
+  }
+
+  if (pathParts.length === 2 && pathParts[1] === "reject" && request.method === "POST") {
+    const operationId = pathParts[0]
+    const operation = await env.DB.prepare(
+      "SELECT id, status FROM ai_operations WHERE id = ? AND user_id = ?",
+    ).bind(operationId, userId).first<{ id: string; status: OperationStatus }>()
+    if (!operation) return jsonError("Operation not found", 404)
+    if (operation.status !== "pending") return jsonError("Only pending operations can be rejected", 409)
+    const now = new Date().toISOString()
+    const update = await env.DB.prepare(
+      "UPDATE ai_operations SET status = 'rejected' WHERE id = ? AND user_id = ? AND status = 'pending'",
+    ).bind(operationId, userId).run()
+    if (update.meta.changes !== 1) return jsonError("Operation was already handled", 409)
+    await addEvent(env, operationId, userId, "rejected", { rejected_at: now })
+    return Response.json({ operation: { id: operationId, status: "rejected" } })
+  }
+
+  if (pathParts.length === 2 && pathParts[1] === "events" && request.method === "GET") {
+    const operation = await env.DB.prepare(
+      "SELECT * FROM ai_operations WHERE id = ?",
+    ).bind(pathParts[0]).first<OperationRow>()
+    if (!operation) return jsonError("Operation not found", 404)
+    if (operation.user_id !== userId) {
+      const requiredPermission = operation.operation_type === "calendar.event.create"
+        ? "schedule.create"
+        : operation.operation_type === "news.create" ? "news.create"
+          : operation.operation_type === "task.create" ? "tasks.create"
+            : operation.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
+      if (!(await isImportantOperation(env, operation)) ||
+          !(await hasPermission(env, userId, requiredPermission)) ||
+          (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "task.create" && operation.operation_type !== "news.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
+        return jsonError("Operation not found", 404)
+      }
+    }
+    const events = await env.DB.prepare(`
+      SELECT
+        e.id,
+        e.actor_id,
+        u.name AS actor_name,
+        u.nickname AS actor_nickname,
+        e.event_type,
+        e.details_json,
+        e.created_at
+      FROM ai_operation_events e
+      LEFT JOIN users u ON u.id = e.actor_id
+      WHERE e.operation_id = ?
+      ORDER BY e.created_at ASC, e.rowid ASC
+    `).bind(operation.id).all<{
+      id: string;
+      actor_id: string | null;
+      actor_name: string | null;
+      actor_nickname: string | null;
+      event_type: string;
+      details_json: string;
+      created_at: string;
+    }>()
+    return Response.json({ events: events.results.map(event => ({
+      id: event.id,
+      actor_id: event.actor_id,
+      actor_name: event.actor_name,
+      actor_nickname: event.actor_nickname,
+      event_type: event.event_type,
+      details: JSON.parse(event.details_json),
+      created_at: event.created_at,
+    })) })
+  }
+
+  if (pathParts.length === 1 && request.method === "GET") {
+    const operation = await env.DB.prepare(
+      "SELECT id, operation_type, resource_id, status FROM ai_operations WHERE id = ? AND user_id = ?",
+    ).bind(pathParts[0], userId).first<{ id: string; operation_type: string; resource_id: string; status: string }>()
+    if (!operation) return jsonError("Operation not found", 404)
+    return Response.json({ operation })
+  }
+
+  return jsonError("Not Found", 404)
+}

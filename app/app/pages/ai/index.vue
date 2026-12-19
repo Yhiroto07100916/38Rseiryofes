@@ -1,0 +1,1774 @@
+<template>
+  <v-container class="ai-page py-5">
+    <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-5">
+      <div class="d-flex align-center ga-3">
+        <v-avatar color="primary" variant="tonal" rounded="lg" size="48">
+          <v-icon icon="mdi-robot-outline" size="26" />
+        </v-avatar>
+        <div>
+          <h1 class="text-h5 font-weight-bold">AI運営パートナー</h1>
+          <p class="text-body-2 text-medium-emphasis mt-1">
+            38Rの準備状況を整理し、次の一手を一緒に考えます。
+          </p>
+        </div>
+      </div>
+      <v-btn
+        color="primary"
+        variant="flat"
+        prepend-icon="mdi-plus"
+        rounded="lg"
+        @click="startNewConversation"
+      >
+        新しい会話
+      </v-btn>
+    </div>
+
+    <v-alert
+      type="info"
+      variant="tonal"
+      density="comfortable"
+      class="mb-4"
+    >
+      AIが自動でデータを変更することはありません。タスク変更や予定作成は、提案内容を確認して「承認して実行」を押した場合のみ反映されます。
+      利用上限は1人1日5回、クラス全体で1日50回です。
+    </v-alert>
+
+    <v-card rounded="xl" variant="outlined" class="mb-4">
+      <v-card-title class="d-flex align-center justify-space-between flex-wrap ga-2">
+        <span class="text-subtitle-1 font-weight-bold">保存した記憶</span>
+        <div class="d-flex align-center ga-2">
+          <v-chip size="small" variant="tonal">{{ memories.length }} / 30</v-chip>
+          <v-switch
+            :model-value="memoryEnabled"
+            color="primary"
+            density="compact"
+            hide-details
+            :disabled="memoryBusy || memoriesLoading"
+            label="AIでの利用"
+            @update:model-value="setMemoryEnabled"
+          />
+        </div>
+      </v-card-title>
+      <v-card-text>
+        <p class="text-body-2 text-medium-emphasis mb-3">
+          ここに自分で入力して保存した情報だけを、今後の会話で参照する機能です。利用を一時停止しても記憶自体は残ります。パスワードや個人情報など、機微な内容は保存しないでください。
+          <span v-if="!memoryEnabled" class="d-block font-weight-medium mt-1">現在、保存した記憶はAIの回答に利用されません。</span>
+        </p>
+        <v-textarea
+          v-model="memoryDraft"
+          label="記憶する内容"
+          placeholder="例：回答は日本語で、手順を省略せずに説明してほしい"
+          rows="2"
+          auto-grow
+          :counter="500"
+          maxlength="500"
+          variant="outlined"
+          density="comfortable"
+          :disabled="memoryBusy || memories.length >= 30"
+        />
+        <div class="d-flex flex-wrap align-center ga-2">
+          <v-select
+            v-model="memoryCategory"
+            :items="memoryCategoryOptions"
+            item-title="title"
+            item-value="value"
+            label="分類"
+            variant="outlined"
+            density="comfortable"
+            hide-details
+            max-width="220"
+            :disabled="memoryBusy || memories.length >= 30"
+          />
+          <v-btn color="primary" variant="flat" :loading="memoryBusy" :disabled="!memoryDraft.trim() || memories.length >= 30" @click="saveMemory">
+            記憶を保存
+          </v-btn>
+          <v-btn variant="text" :loading="memoriesLoading" @click="loadMemories">
+            更新
+          </v-btn>
+          <v-btn
+            v-if="memories.length"
+            color="error"
+            variant="text"
+            :disabled="memoryBusy"
+            @click="deleteAllMemories"
+          >
+            全件削除
+          </v-btn>
+        </div>
+        <v-alert v-if="memoryError" type="error" variant="tonal" density="compact" class="mt-3">{{ memoryError }}</v-alert>
+        <v-list v-if="memories.length" class="mt-3 pa-0" lines="two">
+          <v-list-item v-for="memory in memories" :key="memory.id" rounded="lg">
+            <v-list-item-title class="text-body-2 text-wrap">{{ memory.content }}</v-list-item-title>
+            <v-list-item-subtitle>
+              {{ memoryCategoryLabel(memory.category) }} · 更新 {{ formatOperationExpiry(memory.updated_at) }}
+              <v-btn
+                v-if="memory.source_conversation_id"
+                size="x-small"
+                variant="text"
+                color="primary"
+                prepend-icon="mdi-open-in-new"
+                class="ml-1"
+                @click.stop="openConversation(memory.source_conversation_id)"
+              >
+                出典の会話を開く
+              </v-btn>
+            </v-list-item-subtitle>
+            <template #append>
+              <div class="d-flex ga-1">
+                <v-btn icon="mdi-pencil-outline" size="small" variant="text" aria-label="記憶を編集" @click="editMemory(memory)" />
+                <v-btn icon="mdi-delete-outline" size="small" variant="text" color="error" aria-label="記憶を削除" @click="requestDeleteMemory(memory)" />
+              </div>
+            </template>
+          </v-list-item>
+        </v-list>
+        <div v-else-if="!memoriesLoading" class="text-body-2 text-medium-emphasis py-3 text-center">
+          保存した記憶はありません。
+        </div>
+      </v-card-text>
+    </v-card>
+
+    <v-card rounded="xl" variant="outlined" class="mb-4">
+      <v-card-title class="d-flex align-center justify-space-between flex-wrap ga-2">
+        <span class="text-subtitle-1 font-weight-bold">AI操作の提案・承認</span>
+        <v-chip size="small" color="info" variant="tonal">承認必須</v-chip>
+      </v-card-title>
+      <v-card-text>
+        <p class="text-body-2 text-medium-emphasis mb-3">
+          進捗・直接担当者・期限の変更に加え、カレンダー予定の新規作成を提案できます。提案の作成だけではデータは変更されず、承認後にのみ反映されます（有効期限15分）。
+        </p>
+        <v-row dense align="center">
+          <v-col cols="12">
+            <v-select
+              v-model="operationType"
+              :items="operationTypeOptions"
+              item-title="title"
+              item-value="value"
+              label="変更内容"
+              variant="outlined"
+              density="comfortable"
+              hide-details
+              :disabled="operationBusy"
+            />
+          </v-col>
+          <v-col cols="12" md="6">
+            <v-select
+              v-model="operationTaskId"
+              :items="taskOptions"
+              item-title="label"
+              item-value="id"
+              label="対象タスク"
+              placeholder="タスクを選択"
+              variant="outlined"
+              density="comfortable"
+              hide-details
+              :loading="tasksLoading"
+              :disabled="operationBusy || !taskOptions.length"
+            />
+          </v-col>
+          <v-col v-if="operationType === 'task.status.update'" cols="12" md="4">
+            <v-select
+              v-model="operationTargetStatus"
+              :items="taskStatusOptions"
+              item-title="title"
+              item-value="value"
+              label="変更後の進捗"
+              variant="outlined"
+              density="comfortable"
+              hide-details
+              :disabled="operationBusy"
+            />
+          </v-col>
+          <v-col v-if="operationType === 'task.deadline.update'" cols="12" md="4">
+            <v-text-field
+              v-model="operationDueAt"
+              type="date"
+              label="変更後の期限"
+              variant="outlined"
+              density="comfortable"
+              hide-details
+              :disabled="operationBusy"
+            />
+          </v-col>
+          <v-col v-if="operationType === 'task.assignees.update'" cols="12" md="4">
+            <v-select
+              v-model="operationAssigneeUserIds"
+              :items="assignableUsers"
+              item-title="label"
+              item-value="id"
+              label="変更後の直接担当者"
+              placeholder="選択した担当者に置き換え"
+              hint="選択した人だけを直接担当者に設定します。担当ロールは維持されます。"
+              persistent-hint
+              variant="outlined"
+              density="comfortable"
+              hide-details
+              multiple
+              chips
+              closable-chips
+              :loading="assigneesLoading"
+              :disabled="operationBusy || !assignableUsers.length"
+            />
+          </v-col>
+          <v-col cols="12" md="2">
+            <v-btn
+              block
+              color="primary"
+              variant="flat"
+              :disabled="!operationTaskId || operationBusy"
+              :loading="creatingOperation"
+              @click="createOperation"
+            >
+              提案を作成
+            </v-btn>
+          </v-col>
+        </v-row>
+        <v-alert v-if="operationError" type="error" variant="tonal" density="compact" class="mt-3">
+          {{ operationError }}
+        </v-alert>
+        <div class="d-flex align-center justify-space-between mt-5 mb-2">
+          <span class="text-subtitle-2 font-weight-bold">操作履歴・承認待ち</span>
+          <v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="operationsLoading" @click="loadOperations">
+            更新
+          </v-btn>
+        </div>
+        <div v-if="!operations.length" class="text-body-2 text-medium-emphasis py-2">
+          操作の提案はまだありません。
+        </div>
+        <v-card
+          v-for="operation in operations"
+          :key="operation.id"
+          variant="tonal"
+          rounded="lg"
+          class="mb-2"
+        >
+          <v-card-text class="d-flex align-center justify-space-between flex-wrap ga-3">
+            <div>
+              <div class="text-body-2 font-weight-medium">
+                {{ operationTitle(operation) }}
+              </div>
+              <div class="text-caption text-medium-emphasis">
+                {{ operationSummary(operation) }}
+                · {{ operationStatusLabel(operation.status) }}
+                · {{ operation.is_mine === false ? '別の運営メンバーからの承認依頼' : '自分の提案' }}
+              </div>
+              <div v-if="operation.failure_reason" class="text-caption text-error mt-1">
+                {{ operation.failure_reason }}
+              </div>
+              <div v-if="operation.status === 'pending'" class="text-caption text-medium-emphasis mt-1">
+                有効期限：{{ formatOperationExpiry(operation.expires_at) }}
+              </div>
+              <v-btn
+                class="mt-2"
+                size="small"
+                variant="text"
+                color="primary"
+                :prepend-icon="expandedOperationId === operation.id ? 'mdi-chevron-up' : 'mdi-history'"
+                :loading="operationEventsLoading[operation.id]"
+                @click="toggleOperationEvents(operation)"
+              >
+                {{ expandedOperationId === operation.id ? '履歴を閉じる' : '操作履歴を見る' }}
+              </v-btn>
+            </div>
+            <div v-if="operation.status === 'pending'" class="d-flex ga-2">
+              <v-btn v-if="operation.can_approve !== false" size="small" color="primary" variant="flat" :disabled="operationBusy" @click="requestApproveOperation(operation)">
+                承認して実行
+              </v-btn>
+              <v-btn v-if="operation.is_mine !== false" size="small" color="secondary" variant="text" :disabled="operationBusy" @click="rejectOperation(operation)">
+                却下
+              </v-btn>
+            </div>
+          </v-card-text>
+          <v-expand-transition>
+            <div v-if="expandedOperationId === operation.id">
+              <v-divider />
+              <v-card-text class="pt-3">
+                <div v-if="!operationEvents[operation.id]?.length" class="text-caption text-medium-emphasis">
+                  履歴はまだありません。
+                </div>
+                <v-timeline v-else density="compact" side="end" truncate-line="both">
+                  <v-timeline-item
+                    v-for="event in operationEvents[operation.id]"
+                    :key="event.id"
+                    :dot-color="operationEventColor(event.event_type)"
+                    size="x-small"
+                  >
+                    <div class="text-body-2 font-weight-medium">
+                      {{ operationEventLabel(event.event_type) }}
+                    </div>
+                    <div class="text-caption text-medium-emphasis">
+                      {{ event.actor_nickname || event.actor_name || 'システム' }}
+                      · {{ formatOperationExpiry(event.created_at) }}
+                    </div>
+                    <div v-if="operationEventDetail(event)" class="text-caption mt-1">
+                      {{ operationEventDetail(event) }}
+                    </div>
+                  </v-timeline-item>
+                </v-timeline>
+              </v-card-text>
+            </div>
+          </v-expand-transition>
+        </v-card>
+      </v-card-text>
+    </v-card>
+
+    <v-row>
+      <v-col cols="12" md="4">
+        <v-card rounded="xl" variant="outlined" class="conversation-panel">
+          <v-card-title class="text-subtitle-1 font-weight-bold">
+            会話履歴
+          </v-card-title>
+          <v-divider />
+          <v-list v-if="conversations.length" density="comfortable" class="py-1">
+            <v-list-item
+              v-for="conversation in conversations"
+              :key="conversation.id"
+              :active="activeConversationId === conversation.id"
+              rounded="lg"
+              @click="openConversation(conversation.id)"
+            >
+              <v-list-item-title class="text-body-2 font-weight-medium">
+                {{ conversation.title }}
+              </v-list-item-title>
+              <v-list-item-subtitle class="text-caption">
+                {{ conversation.last_message || '会話を開始しました' }}
+              </v-list-item-subtitle>
+              <template #append>
+                <v-btn
+                  icon="mdi-delete-outline"
+                  size="small"
+                  variant="text"
+                  color="secondary"
+                  :disabled="deleting"
+                  aria-label="会話を削除"
+                  title="会話を削除"
+                  @click.stop="requestDeleteConversation(conversation)"
+                />
+              </template>
+            </v-list-item>
+          </v-list>
+          <div v-else class="pa-5 text-body-2 text-medium-emphasis text-center">
+            まだ会話はありません。
+          </div>
+        </v-card>
+      </v-col>
+
+      <v-col cols="12" md="8">
+        <v-card rounded="xl" variant="outlined" class="chat-panel">
+          <div class="chat-messages pa-4" ref="messageContainer">
+            <div v-if="!messages.length" class="empty-state">
+              <v-avatar color="primary" variant="tonal" size="64">
+                <v-icon icon="mdi-robot-outline" size="34" />
+              </v-avatar>
+              <div class="text-h6 font-weight-bold mt-4">
+                何から確認しよう？
+              </div>
+              <p class="text-body-2 text-medium-emphasis mt-2">
+                タスク・予定・お知らせ・議事録・提出物・会計のうち、閲覧権限がある情報をもとに回答します。
+              </p>
+              <div class="d-flex flex-wrap justify-center ga-2 mt-4">
+                <v-chip
+                  v-for="prompt in suggestedPrompts"
+                  :key="prompt"
+                  variant="outlined"
+                  color="primary"
+                  @click="draft = prompt"
+                >
+                  {{ prompt }}
+                </v-chip>
+              </div>
+            </div>
+
+            <div
+              v-for="message in messages"
+              :key="message.id"
+              class="message-row"
+              :class="message.role === 'user' ? 'message-row-user' : 'message-row-assistant'"
+            >
+              <v-avatar
+                v-if="message.role === 'assistant'"
+                color="primary"
+                variant="tonal"
+                size="32"
+              >
+                <v-icon icon="mdi-robot-outline" size="18" />
+              </v-avatar>
+              <div class="message-content">
+                <div class="text-caption text-medium-emphasis mb-1">
+                  {{ message.role === 'user' ? 'あなた' : 'AI運営パートナー' }}
+                </div>
+                <v-card
+                  rounded="lg"
+                  :color="message.role === 'user' ? 'primary' : undefined"
+                  :variant="message.role === 'user' ? 'flat' : 'tonal'"
+                  class="message-bubble"
+                >
+                  <div
+                    class="message-text pa-3"
+                    :class="message.role === 'user' ? 'text-white' : ''"
+                  >
+                    {{ message.content }}
+                  </div>
+                </v-card>
+                <v-card
+                  v-if="message.role === 'assistant' && message.operation_proposal"
+                  variant="outlined"
+                  rounded="lg"
+                  class="mt-2"
+                >
+                  <v-card-text class="py-3">
+                    <div class="d-flex align-center ga-2 mb-2">
+                      <v-icon icon="mdi-file-edit-outline" color="primary" />
+                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : message.operation_proposal.type === 'news.create' ? 'お知らせ作成の提案' : message.operation_proposal.type === 'task.create' ? 'タスク作成の提案' : message.operation_proposal.type === 'task.priority.update' ? 'タスク優先度変更の提案' : 'タスク変更の提案' }}</span>
+                      <v-spacer />
+                      <v-chip size="x-small" color="info" variant="tonal">承認必須</v-chip>
+                    </div>
+                    <div class="text-body-2 font-weight-medium">{{ message.operation_proposal.type === 'calendar.event.create' || message.operation_proposal.type === 'news.create' || message.operation_proposal.type === 'task.create' ? message.operation_proposal.title : message.operation_proposal.task_title }}</div>
+                    <div class="text-body-2 mt-1">
+                      {{ proposalSummary(message.operation_proposal) }}
+                    </div>
+                    <div v-if="message.operation_proposal.type === 'news.create'" class="text-caption text-medium-emphasis mt-1">
+                      <div>投稿者：{{ message.operation_proposal.author || '自分のプロフィール名' }}</div>
+                      <div>{{ message.operation_proposal.is_important ? '重要なお知らせ' : '通常のお知らせ' }}</div>
+                      <div class="mt-1 text-body-2">{{ message.operation_proposal.detail }}</div>
+                    </div>
+                    <div v-if="message.operation_proposal.type === 'task.create' && message.operation_proposal.description" class="text-caption text-medium-emphasis mt-1">
+                      内容：{{ message.operation_proposal.description }}
+                    </div>
+                    <div v-if="message.operation_proposal.type === 'calendar.event.create'" class="text-caption text-medium-emphasis mt-1">
+                      <div>{{ message.operation_proposal.is_all_day ? '終日予定' : '時間指定' }}</div>
+                      <div v-if="message.operation_proposal.location">場所：{{ message.operation_proposal.location }}</div>
+                      <div v-if="message.operation_proposal.description">内容：{{ message.operation_proposal.description }}</div>
+                    </div>
+                    <div class="text-caption text-medium-emphasis mt-1">{{ message.operation_proposal.reason }}</div>
+                    <v-btn
+                      v-if="!message.operation_created"
+                      class="mt-3"
+                      size="small"
+                      color="primary"
+                      variant="flat"
+                      :loading="creatingOperation"
+                      :disabled="creatingOperation || operationBusy"
+                      @click="createOperationFromMessage(message)"
+                    >
+                      この内容で操作提案を作成
+                    </v-btn>
+                    <div v-else class="d-flex align-center flex-wrap ga-2 mt-3">
+                      <v-chip
+                        size="small"
+                        :color="message.operation_status === 'executed' ? 'success' : message.operation_status === 'failed' || message.operation_status === 'expired' ? 'error' : message.operation_status === 'rejected' ? 'secondary' : 'info'"
+                        variant="tonal"
+                      >
+                        {{ operationStatusLabel(message.operation_status ?? 'pending') }}
+                      </v-chip>
+                      <template v-if="message.operation_status === 'pending' && operationForMessage(message)">
+                        <v-btn
+                          size="small"
+                          color="primary"
+                          variant="flat"
+                          :disabled="operationBusy"
+                          @click="requestApproveMessage(message)"
+                        >
+                          承認して実行
+                        </v-btn>
+                        <v-btn
+                          size="small"
+                          color="secondary"
+                          variant="text"
+                          :disabled="operationBusy"
+                          @click="rejectOperationFromMessage(message)"
+                        >
+                          却下
+                        </v-btn>
+                      </template>
+                      <span
+                        v-if="message.operation_status === 'executed'"
+                        class="text-caption text-medium-emphasis"
+                      >
+                        タスクに反映しました。
+                      </span>
+                    </div>
+                  </v-card-text>
+                </v-card>
+                <v-card
+                  v-if="message.role === 'assistant' && message.memory_conflict_proposal"
+                  variant="outlined"
+                  rounded="lg"
+                  class="mt-2"
+                >
+                  <v-card-text class="py-3">
+                    <div class="d-flex align-center ga-2 mb-2">
+                      <v-icon icon="mdi-sync-alert" color="warning" />
+                      <span class="text-subtitle-2 font-weight-bold">保存した記憶の更新確認</span>
+                      <v-spacer />
+                      <v-chip size="x-small" color="warning" variant="tonal">確認が必要</v-chip>
+                    </div>
+                    <div class="text-caption text-medium-emphasis">現在保存されている内容</div>
+                    <div class="text-body-2 mb-2">{{ message.memory_conflict_proposal.existing_content }}</div>
+                    <div class="text-caption text-medium-emphasis">更新候補</div>
+                    <div class="text-body-2 font-weight-medium mb-2">{{ message.memory_conflict_proposal.proposed_content }}</div>
+                    <div class="text-caption text-medium-emphasis">{{ message.memory_conflict_proposal.reason }}</div>
+                    <div class="d-flex flex-wrap ga-2 mt-3">
+                      <v-btn
+                        size="small"
+                        color="primary"
+                        variant="flat"
+                        :loading="memoryBusy"
+                        :disabled="memoryBusy"
+                        @click="approveMemoryConflict(message)"
+                      >
+                        この内容で記憶を更新
+                      </v-btn>
+                      <v-btn
+                        size="small"
+                        variant="text"
+                        :disabled="memoryBusy"
+                        @click="dismissMemoryConflict(message)"
+                      >
+                        今の記憶を残す
+                      </v-btn>
+                    </div>
+                  </v-card-text>
+                </v-card>
+              </div>
+              <v-avatar
+                v-if="message.role === 'user'"
+                color="secondary"
+                variant="tonal"
+                size="32"
+              >
+                <v-icon icon="mdi-account" size="18" />
+              </v-avatar>
+            </div>
+
+            <div v-if="loading" class="message-row message-row-assistant">
+              <v-avatar color="primary" variant="tonal" size="32">
+                <v-icon icon="mdi-robot-outline" size="18" />
+              </v-avatar>
+              <v-card rounded="lg" variant="tonal" class="pa-3">
+                <v-progress-circular indeterminate size="18" width="2" />
+                <span class="text-body-2 ml-2">考えています…</span>
+              </v-card>
+            </div>
+          </div>
+
+          <div v-if="sources.length || memoryReferenceCount > 0" class="px-4 pb-3">
+            <div class="text-caption text-medium-emphasis mb-2">今回参照した情報</div>
+            <div class="d-flex flex-wrap ga-2">
+              <v-chip
+                v-for="source in sources"
+                :key="source.type"
+                :to="source.href"
+                :prepend-icon="source.type === 'tasks' ? 'mdi-format-list-checks' : source.type === 'calendar' ? 'mdi-calendar-month' : source.type === 'minutes' ? 'mdi-notebook-outline' : source.type === 'submissions' ? 'mdi-file-document-check-outline' : source.type === 'accounting' ? 'mdi-cash-multiple' : 'mdi-bullhorn'"
+                variant="outlined"
+                size="small"
+              >
+                {{ source.label }}（{{ source.count }}件）
+              </v-chip>
+              <v-chip v-if="memoryReferenceCount > 0" size="small" color="secondary" variant="tonal" prepend-icon="mdi-brain">
+                保存した記憶を{{ memoryReferenceCount }}件参照
+              </v-chip>
+            </div>
+          </div>
+
+          <div v-if="recommendations.length" class="px-4 pb-4">
+            <div class="text-subtitle-2 font-weight-bold mb-3">
+              次に取り組むとよいこと
+            </div>
+            <v-row dense>
+              <v-col
+                v-for="recommendation in recommendations"
+                :key="recommendation.id"
+                cols="12"
+                sm="6"
+              >
+                <v-card rounded="lg" variant="outlined" height="100%">
+                  <v-card-item>
+                    <template #prepend>
+                      <v-chip
+                        size="small"
+                        :color="recommendation.priority === 'high' ? 'error' : recommendation.priority === 'medium' ? 'warning' : 'secondary'"
+                        variant="tonal"
+                      >
+                        {{ recommendation.priority === 'high' ? '優先' : recommendation.priority === 'medium' ? '次点' : '確認' }}
+                      </v-chip>
+                    </template>
+                    <v-card-title class="text-body-1 text-wrap">
+                      {{ recommendation.title }}
+                    </v-card-title>
+                  </v-card-item>
+                  <v-card-text class="pt-0">
+                    <div class="text-body-2 mb-3">{{ recommendation.reason }}</div>
+                    <div class="text-caption text-medium-emphasis mb-1">根拠</div>
+                    <div class="text-body-2 mb-3">{{ recommendation.evidence }}</div>
+                    <div class="text-caption text-medium-emphasis mb-1">次の行動</div>
+                    <div class="text-body-2 mb-3">{{ recommendation.action }}</div>
+                    <div v-if="recommendation.evidence_records?.length || recommendation.evidence_note" class="mb-3">
+                      <div class="text-caption text-medium-emphasis mb-1">対象レコード</div>
+                      <v-list density="compact" class="pa-0 bg-transparent">
+                        <v-list-item
+                          v-for="record in recommendation.evidence_records"
+                          :key="record.id"
+                          :to="record.href"
+                          rounded="lg"
+                          class="px-2"
+                          prepend-icon="mdi-open-in-new"
+                        >
+                          <v-list-item-title class="text-body-2 text-wrap">{{ record.title }}</v-list-item-title>
+                          <v-list-item-subtitle v-if="record.detail" class="text-caption text-wrap">{{ record.detail }}</v-list-item-subtitle>
+                        </v-list-item>
+                      </v-list>
+                      <div v-if="recommendation.evidence_note" class="text-caption text-medium-emphasis mt-1">
+                        {{ recommendation.evidence_note }}
+                      </div>
+                    </div>
+                    <div
+                      v-if="sourcesForRecommendation(recommendation).length"
+                      class="d-flex flex-wrap align-center ga-1"
+                    >
+                      <span class="text-caption text-medium-emphasis mr-1">参照先</span>
+                      <v-chip
+                        v-for="source in sourcesForRecommendation(recommendation)"
+                        :key="source.type"
+                        :to="source.href"
+                        size="x-small"
+                        variant="tonal"
+                        prepend-icon="mdi-open-in-new"
+                      >
+                        {{ source.label }}
+                      </v-chip>
+                    </div>
+                  </v-card-text>
+                </v-card>
+              </v-col>
+            </v-row>
+            <div class="text-caption text-medium-emphasis mt-2">
+              閲覧可能なデータから作った確認候補です。実際の担当・期限・対応状況を確認してから進めてください。
+            </div>
+          </div>
+
+          <v-divider />
+          <div class="pa-3">
+            <v-alert
+              v-if="errorMessage"
+              type="error"
+              variant="tonal"
+              density="compact"
+              class="mb-3"
+            >
+              {{ errorMessage }}
+            </v-alert>
+            <div class="d-flex align-end ga-2">
+              <v-textarea
+                v-model="draft"
+                placeholder="準備状況について聞いてみよう…"
+                rows="2"
+                max-rows="5"
+                auto-grow
+                hide-details
+                variant="outlined"
+                rounded="lg"
+                :disabled="loading"
+                @keydown.ctrl.enter.prevent="sendMessage"
+                @keydown.meta.enter.prevent="sendMessage"
+              />
+              <v-btn
+                color="primary"
+                icon="mdi-send"
+                size="large"
+                rounded="lg"
+                :disabled="!draft.trim() || loading"
+                :loading="loading"
+                aria-label="送信"
+                @click="sendMessage"
+              />
+            </div>
+            <div class="text-caption text-medium-emphasis mt-2">
+              Enterで改行・⌘EnterまたはCtrl+Enterで送信
+            </div>
+          </div>
+        </v-card>
+      </v-col>
+    </v-row>
+
+    <v-dialog v-model="approveOperationDialog" max-width="440" :persistent="operationBusy">
+      <v-card rounded="xl">
+        <v-card-title class="text-h6">{{ selectedOperation?.type === 'calendar.event.create' ? '予定を作成しますか？' : selectedOperation?.type === 'news.create' ? 'お知らせを作成しますか？' : selectedOperation?.type === 'task.create' ? 'タスクを作成しますか？' : selectedOperation?.type === 'task.priority.update' ? 'タスクの優先度を変更しますか？' : 'タスクの変更を実行しますか？' }}</v-card-title>
+        <v-card-text>
+          <div class="font-weight-medium mb-2">{{ selectedOperation ? operationTitle(selectedOperation) : '' }}</div>
+          {{ selectedOperation ? operationSummary(selectedOperation) : '' }}
+          <div v-if="selectedOperation?.type === 'news.create'" class="text-body-2 mt-2">
+            <div>投稿者：{{ selectedOperation.payload.author }}</div>
+            <div>{{ selectedOperation.payload.is_important === 1 ? '重要なお知らせ' : '通常のお知らせ' }}</div>
+            <div class="mt-2 whitespace-pre-wrap">{{ selectedOperation.payload.detail }}</div>
+          </div>
+          <div v-if="selectedOperation?.type === 'task.create' && typeof selectedOperation.payload.description === 'string'" class="text-body-2 mt-2">
+            内容：{{ selectedOperation.payload.description }}
+          </div>
+          <div v-if="selectedOperation?.type === 'calendar.event.create'" class="text-body-2 mt-2">
+            <div>{{ selectedOperation.payload.is_all_day ? '終日予定' : '時間指定' }}</div>
+            <div v-if="selectedOperation.payload.location">場所：{{ selectedOperation.payload.location }}</div>
+            <div v-if="selectedOperation.payload.description">内容：{{ selectedOperation.payload.description }}</div>
+          </div>
+          {{ selectedOperation?.type === 'calendar.event.create' ? 'この操作はカレンダーに新しい予定を作成します。' : selectedOperation?.type === 'news.create' ? 'この操作はお知らせを新規作成し、閲覧権限のある利用者へ通知します。' : selectedOperation?.type === 'task.create' ? 'この操作は新しいタスクを作成します。' : selectedOperation?.type === 'task.priority.update' ? 'この操作はタスクの優先度を変更します。' : 'この操作は実際のタスクに反映されます。' }}
+        </v-card-text>
+        <v-card-actions class="px-5 pb-4">
+          <v-spacer />
+          <v-btn variant="text" :disabled="operationBusy" @click="approveOperationDialog = false">キャンセル</v-btn>
+          <v-btn color="primary" variant="flat" :loading="operationBusy" @click="approveOperation">承認して実行</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="memoryEditDialog" max-width="520" :persistent="memoryBusy">
+      <v-card rounded="xl">
+        <v-card-title class="text-h6">保存した記憶を編集</v-card-title>
+        <v-card-text>
+          <v-textarea v-model="memoryEditDraft" label="記憶する内容" rows="3" auto-grow maxlength="500" :counter="500" variant="outlined" />
+          <v-select v-model="memoryEditCategory" :items="memoryCategoryOptions" item-title="title" item-value="value" label="分類" variant="outlined" />
+        </v-card-text>
+        <v-card-actions class="px-5 pb-4">
+          <v-spacer />
+          <v-btn variant="text" :disabled="memoryBusy" @click="memoryEditDialog = false">キャンセル</v-btn>
+          <v-btn color="primary" variant="flat" :loading="memoryBusy" :disabled="!memoryEditDraft.trim()" @click="saveMemoryEdit">保存</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="deleteDialog" max-width="420" :persistent="deleting">
+      <v-card rounded="xl">
+        <v-card-title class="text-h6">会話を削除しますか？</v-card-title>
+        <v-card-text>
+          「{{ conversationToDelete?.title }}」と、この会話のメッセージを削除します。
+          削除した会話は元に戻せません。
+        </v-card-text>
+        <v-card-actions class="px-5 pb-4">
+          <v-spacer />
+          <v-btn
+            variant="text"
+            :disabled="deleting"
+            @click="deleteDialog = false"
+          >
+            キャンセル
+          </v-btn>
+          <v-btn
+            color="error"
+            variant="flat"
+            :loading="deleting"
+            @click="deleteConversation"
+          >
+            削除する
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+  </v-container>
+</template>
+
+<script setup lang="ts">
+import { jstDateKey } from '~/utils/jst'
+import { computed, nextTick, onMounted, ref } from 'vue'
+
+type AiOperationProposal =
+  | {
+      type: 'task.create'
+      title: string
+      description: string | null
+      scope: 'class' | 'class_representative'
+      priority: 'low' | 'medium' | 'high' | 'urgent'
+      due_at: string | null
+      reason: string
+    }
+  | {
+      type: 'task.status.update'
+      task_id: string
+      task_title: string
+      current_status: string
+      target_status: string
+      reason: string
+    }
+  | {
+      type: 'task.priority.update'
+      task_id: string
+      task_title: string
+      current_priority: 'low' | 'medium' | 'high' | 'urgent'
+      target_priority: 'low' | 'medium' | 'high' | 'urgent'
+      reason: string
+    }
+  | {
+      type: 'task.deadline.update'
+      task_id: string
+      task_title: string
+      current_due_at: string | null
+      target_due_at: string | null
+      reason: string
+    }
+  | {
+      type: 'task.assignees.update'
+      task_id: string
+      task_title: string
+      current_assignee_user_ids: string[]
+      target_assignee_user_ids: string[]
+      target_assignee_names: string[]
+      reason: string
+    }
+  | {
+      type: 'news.create'
+      title: string
+      detail: string
+      author: string | null
+      is_important: boolean
+      reason: string
+    }
+  | {
+      type: 'calendar.event.create'
+      title: string
+      starts_at: string
+      ends_at: string | null
+      is_all_day: boolean
+      location: string | null
+      description: string | null
+      category_id: string | null
+      reason: string
+    }
+
+interface AiMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  created_at?: string
+  operation_proposal?: AiOperationProposal | null
+  operation_created?: boolean
+  operation_id?: string
+  operation_status?: AiOperation['status']
+  memory_conflict_proposal?: AiMemoryConflictProposal | null
+}
+
+interface AiMemoryConflictProposal {
+  memory_id: string
+  existing_content: string
+  proposed_content: string
+  expected_updated_at: string
+  reason: string
+}
+
+interface AiMemory {
+  id: string
+  content: string
+  category: 'preference' | 'project_context' | 'decision' | 'other'
+  source_conversation_id: string | null
+  source_message_id: string | null
+  created_at: string
+  updated_at: string
+}
+
+interface AiConversation {
+  id: string
+  title: string
+  created_at: string
+  updated_at: string
+  last_message: string | null
+}
+
+interface AiSource {
+  type: 'tasks' | 'calendar' | 'news' | 'minutes' | 'submissions' | 'accounting'
+  label: string
+  href: string
+  count: number
+}
+
+interface AiRecommendationEvidence {
+  id: string
+  title: string
+  href: string
+  detail: string
+}
+
+interface AiRecommendation {
+  id: string
+  priority: 'high' | 'medium' | 'low'
+  title: string
+  reason: string
+  evidence: string
+  action: string
+  source_types: AiSource['type'][]
+  evidence_records?: AiRecommendationEvidence[]
+  evidence_note?: string
+}
+
+interface AiTaskOption {
+  id: string
+  title: string
+  status: string
+}
+
+interface AiAssigneeOption {
+  id: string
+  label: string
+}
+
+interface AiOperation {
+  id: string
+  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.deadline.update' | 'task.priority.update' | 'calendar.event.create' | 'news.create'
+  task_id: string | null
+  resource_id: string
+  payload: Record<string, unknown>
+  expected_state: Record<string, unknown>
+  status: 'pending' | 'approved' | 'executed' | 'rejected' | 'expired' | 'failed'
+  created_at: string
+  expires_at: string
+  source_message_id: string | null
+  failure_reason: string | null
+  is_mine?: boolean
+  can_approve?: boolean
+}
+
+interface AiOperationEvent {
+  id: string
+  actor_id: string | null
+  actor_name: string | null
+  actor_nickname: string | null
+  event_type: 'proposed' | 'approved' | 'executed' | 'rejected' | 'expired' | 'failed'
+  details: Record<string, unknown>
+  created_at: string
+}
+
+const { apiFetch } = useApi()
+const conversations = ref<AiConversation[]>([])
+const memories = ref<AiMemory[]>([])
+const memoryEnabled = ref(true)
+const memoryReferenceCount = ref(0)
+const memoriesLoading = ref(false)
+const memoryBusy = ref(false)
+const memoryDraft = ref('')
+const memoryCategory = ref<AiMemory['category']>('other')
+const memoryError = ref('')
+const editingMemory = ref<AiMemory | null>(null)
+const memoryEditDialog = ref(false)
+const memoryEditDraft = ref('')
+const memoryEditCategory = ref<AiMemory['category']>('other')
+const memoryCategoryOptions = [
+  { title: '好み・回答設定', value: 'preference' },
+  { title: 'プロジェクト情報', value: 'project_context' },
+  { title: '決定事項', value: 'decision' },
+  { title: 'その他', value: 'other' },
+]
+
+const activeConversationId = ref<string | null>(null)
+const messages = ref<AiMessage[]>([])
+const sources = ref<AiSource[]>([])
+const recommendations = ref<AiRecommendation[]>([])
+
+function sourcesForRecommendation(recommendation: AiRecommendation): AiSource[] {
+  return sources.value.filter(source => recommendation.source_types.includes(source.type))
+}
+const draft = ref('')
+const loading = ref(false)
+const errorMessage = ref('')
+const messageContainer = ref<HTMLElement | null>(null)
+const deleteDialog = ref(false)
+const deleting = ref(false)
+const conversationToDelete = ref<AiConversation | null>(null)
+const tasks = ref<AiTaskOption[]>([])
+const assignableUsers = ref<AiAssigneeOption[]>([])
+const operations = ref<AiOperation[]>([])
+const operationEvents = ref<Record<string, AiOperationEvent[]>>({})
+const operationEventsLoading = ref<Record<string, boolean>>({})
+const expandedOperationId = ref<string | null>(null)
+const operationTaskId = ref<string | null>(null)
+const operationTargetStatus = ref('in_progress')
+const operationType = ref<'task.status.update' | 'task.assignees.update' | 'task.deadline.update'>('task.status.update')
+const operationDueAt = ref('')
+const operationAssigneeUserIds = ref<string[]>([])
+const tasksLoading = ref(false)
+const assigneesLoading = ref(false)
+const operationsLoading = ref(false)
+const creatingOperation = ref(false)
+const operationBusy = ref(false)
+const operationError = ref('')
+const approveOperationDialog = ref(false)
+const selectedOperation = ref<AiOperation | null>(null)
+
+const taskOptions = computed(() => tasks.value.map(task => ({
+  id: task.id,
+  label: `${task.title} · ${statusLabel(task.status)}`,
+})))
+const taskStatusOptions = [
+  { title: '未着手', value: 'todo' },
+  { title: '進行中', value: 'in_progress' },
+  { title: '確認待ち', value: 'review' },
+  { title: '完了', value: 'done' },
+]
+const operationTypeOptions = [
+  { title: '進捗を変更', value: 'task.status.update' },
+  { title: '担当者を変更', value: 'task.assignees.update' },
+  { title: '期限を変更', value: 'task.deadline.update' },
+]
+
+const suggestedPrompts = [
+  '今の準備状況をまとめて',
+  '準備状況のリスクを分析して',
+  '期限超過・未割当のタスクを整理して',
+  '担当の偏りがないか確認して',
+  '今後30日間の予定を整理して',
+  '議事録から決定事項と未対応事項を整理して',
+  '提出物の期限・進捗を確認して',
+  'タスク・予定・提出物を横断して、今優先すべきことを整理して',
+  '会計の収支・予算超過・未精算の立替を確認して',
+]
+
+function statusLabel(status: string) {
+  return ({
+    todo: '未着手',
+    in_progress: '進行中',
+    review: '確認待ち',
+    done: '完了',
+  } as Record<string, string>)[status] ?? status
+}
+
+function operationStatusLabel(status: AiOperation['status']) {
+  return ({
+    pending: '承認待ち',
+    approved: '承認済み・実行待ち',
+    executed: '実行済み',
+    rejected: '却下',
+    expired: '期限切れ',
+    failed: '実行失敗',
+  })[status]
+}
+
+function taskTitle(taskId: string) {
+  return tasks.value.find(task => task.id === taskId)?.title ?? `タスク（${taskId.slice(0, 8)}）`
+}
+
+function operationTitle(operation: AiOperation) {
+  if (operation.type === 'calendar.event.create') {
+    return typeof operation.payload.title === 'string' ? operation.payload.title : '新しい予定'
+  }
+  if (operation.type === 'news.create') {
+    return typeof operation.payload.title === 'string' ? operation.payload.title : '新しいお知らせ'
+  }
+  if (operation.type === 'task.create') {
+    return typeof operation.payload.title === 'string' ? operation.payload.title : '新しいタスク'
+  }
+  return operation.task_id ? taskTitle(operation.task_id) : '対象'
+}
+
+function assigneeNames(ids: unknown) {
+  if (!Array.isArray(ids)) return '未設定'
+  if (!ids.length) return '未設定'
+  return ids.map(id => assignableUsers.value.find(user => user.id === id)?.label ?? String(id).slice(0, 8)).join('、')
+}
+
+function priorityLabel(value: string) {
+  return ({ low: '低', medium: '中', high: '高', urgent: '最優先' } as Record<string, string>)[value] ?? value
+}
+
+function deadlineLabel(value: unknown) {
+  if (typeof value !== 'string' || !value) return '期限なし'
+  try {
+    return jstDateKey(value)
+  } catch {
+    return value.slice(0, 10)
+  }
+}
+
+function proposalSummary(proposal: AiOperationProposal) {
+  if (proposal.type === 'news.create') {
+    return `${proposal.is_important ? '重要' : '通常'} · 投稿者：${proposal.author || '自分のプロフィール名'}`
+  }
+  if (proposal.type === 'task.create') {
+    return `${proposal.scope === 'class_representative' ? '代表者向け' : 'クラス全体'} · 優先度：${priorityLabel(proposal.priority)} · 期限：${deadlineLabel(proposal.due_at)}`
+  }
+  if (proposal.type === 'calendar.event.create') {
+    const start = new Date(proposal.starts_at).toLocaleString('ja-JP')
+    const end = proposal.ends_at ? new Date(proposal.ends_at).toLocaleString('ja-JP') : '終了時刻未設定'
+    return start + ' ～ ' + end + (proposal.is_all_day ? '（終日）' : '') + (proposal.location ? ' · ' + proposal.location : '')
+  }
+  if (proposal.type === 'task.status.update') {
+    return `${statusLabel(proposal.current_status)} → ${statusLabel(proposal.target_status)}`
+  }
+  if (proposal.type === 'task.priority.update') {
+    return `優先度：${priorityLabel(proposal.current_priority)} → ${priorityLabel(proposal.target_priority)}`
+  }
+  if (proposal.type === 'task.deadline.update') {
+    return `期限：${deadlineLabel(proposal.current_due_at)} → ${deadlineLabel(proposal.target_due_at)}`
+  }
+  return `担当者：${assigneeNames(proposal.current_assignee_user_ids)} → ${proposal.target_assignee_names.join('、')}`
+}
+
+function operationSummary(operation: AiOperation) {
+  if (operation.type === 'news.create') {
+    return `${operation.payload.is_important === 1 ? '重要' : '通常'} · 投稿者：${String(operation.payload.author ?? '')}`
+  }
+  if (operation.type === 'task.create') {
+    const scope = operation.payload.scope === 'class_representative' ? '代表者向け' : 'クラス全体'
+    return `${scope} · 優先度：${priorityLabel(String(operation.payload.priority ?? 'medium'))} · 期限：${deadlineLabel(operation.payload.due_at)}`
+  }
+  if (operation.type === 'calendar.event.create') {
+    const start = typeof operation.payload.starts_at === 'string' ? new Date(operation.payload.starts_at).toLocaleString('ja-JP') : ''
+    const end = typeof operation.payload.ends_at === 'string' ? new Date(operation.payload.ends_at).toLocaleString('ja-JP') : '終了時刻未設定'
+    const location = typeof operation.payload.location === 'string' ? ' · ' + operation.payload.location : ''
+    return start + ' ～ ' + end + location
+  }
+  if (operation.type === 'task.status.update') {
+    return `${statusLabel(String(operation.expected_state.status))} → ${statusLabel(String(operation.payload.status))}`
+  }
+  if (operation.type === 'task.priority.update') {
+    return `優先度：${priorityLabel(String(operation.expected_state.priority))} → ${priorityLabel(String(operation.payload.priority))}`
+  }
+  if (operation.type === 'task.deadline.update') {
+    return `期限：${deadlineLabel(operation.expected_state.due_at)} → ${deadlineLabel(operation.payload.due_at)}`
+  }
+  return `担当者：${assigneeNames(operation.expected_state.assignee_user_ids)} → ${assigneeNames(operation.payload.assignee_user_ids)}`
+}
+
+function formatOperationExpiry(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('ja-JP')
+}
+
+function operationEventLabel(type: AiOperationEvent['event_type']) {
+  return ({
+    proposed: '操作提案を作成',
+    approved: '承認',
+    executed: '変更を実行',
+    rejected: '提案を却下',
+    expired: '承認期限切れ',
+    failed: '実行失敗',
+  })[type]
+}
+
+function operationEventColor(type: AiOperationEvent['event_type']) {
+  return ({
+    proposed: 'info',
+    approved: 'primary',
+    executed: 'success',
+    rejected: 'secondary',
+    expired: 'warning',
+    failed: 'error',
+  })[type]
+}
+
+function operationEventDetail(event: AiOperationEvent) {
+  const details = event.details
+  if (event.event_type === 'proposed' || event.event_type === 'executed') {
+    if (typeof details.title === 'string' && typeof details.starts_at === 'string') {
+      const start = new Date(details.starts_at).toLocaleString('ja-JP')
+      const end = typeof details.ends_at === 'string' ? new Date(details.ends_at).toLocaleString('ja-JP') : '終了時刻未設定'
+      return details.title + ' · ' + start + ' ～ ' + end
+    }
+    if (typeof details.from_status === 'string' && typeof details.to_status === 'string') {
+      return `${statusLabel(details.from_status)} → ${statusLabel(details.to_status)}`
+    }
+    if ('from_due_at' in details || 'to_due_at' in details) {
+      return `期限：${deadlineLabel(details.from_due_at)} → ${deadlineLabel(details.to_due_at)}`
+    }
+    if (Array.isArray(details.from_assignee_user_ids) || Array.isArray(details.to_assignee_user_ids)) {
+      return `担当者：${assigneeNames(details.from_assignee_user_ids)} → ${assigneeNames(details.to_assignee_user_ids)}`
+    }
+  }
+  if (event.event_type === 'failed' && typeof details.reason === 'string') return details.reason
+  return ''
+}
+
+async function loadOperationEvents(operationId: string) {
+  operationEventsLoading.value[operationId] = true
+  try {
+    const response = await apiFetch<{ events: AiOperationEvent[] }>(`/api/ai/operations/${operationId}/events`)
+    operationEvents.value[operationId] = response.events
+  } catch {
+    operationError.value = '操作履歴を取得できませんでした。'
+  } finally {
+    operationEventsLoading.value[operationId] = false
+  }
+}
+
+async function toggleOperationEvents(operation: AiOperation) {
+  if (expandedOperationId.value === operation.id) {
+    expandedOperationId.value = null
+    return
+  }
+  expandedOperationId.value = operation.id
+  if (!operationEvents.value[operation.id]) await loadOperationEvents(operation.id)
+}
+
+async function refreshOperationEvents(operationId: string) {
+  delete operationEvents.value[operationId]
+  if (expandedOperationId.value === operationId) await loadOperationEvents(operationId)
+}
+
+async function loadTasks() {
+  tasksLoading.value = true
+  try {
+    const response = await apiFetch<{ tasks: AiTaskOption[] }>('/api/tasks')
+    tasks.value = response.tasks
+  } catch {
+    tasks.value = []
+  } finally {
+    tasksLoading.value = false
+  }
+}
+
+async function loadAssignableUsers() {
+  assigneesLoading.value = true
+  try {
+    const response = await apiFetch<{ users: Array<{ id: string; name: string; nickname: string | null }> }>('/api/tasks/assignment-users')
+    assignableUsers.value = response.users.map(user => ({
+      id: user.id,
+      label: user.nickname ? `${user.name}（${user.nickname}）` : user.name,
+    }))
+  } catch {
+    assignableUsers.value = []
+  } finally {
+    assigneesLoading.value = false
+  }
+}
+
+async function loadOperations() {
+  operationsLoading.value = true
+  try {
+    const response = await apiFetch<{ operations: AiOperation[] }>('/api/ai/operations')
+    operations.value = response.operations
+    syncMessageOperationStatuses()
+  } catch {
+    operationError.value = '操作履歴を読み込めませんでした。対象操作の権限を確認してください。'
+  } finally {
+    operationsLoading.value = false
+  }
+}
+
+function operationForMessage(message: AiMessage) {
+  if (!message.operation_id) return null
+  return operations.value.find(operation => operation.id === message.operation_id) ?? null
+}
+
+function syncMessageOperationStatuses() {
+  for (const message of messages.value) {
+    if (message.operation_proposal && !message.operation_id) {
+      const linkedOperation = operations.value.find(operation => operation.source_message_id === message.id)
+      if (linkedOperation) {
+        message.operation_id = linkedOperation.id
+        message.operation_created = true
+      }
+    }
+    if (!message.operation_id) continue
+    const operation = operationForMessage(message)
+    if (operation) message.operation_status = operation.status
+  }
+}
+
+function requestApproveMessage(message: AiMessage) {
+  const operation = operationForMessage(message)
+  if (operation) requestApproveOperation(operation)
+}
+
+async function rejectOperationFromMessage(message: AiMessage) {
+  const operation = operationForMessage(message)
+  if (operation) await rejectOperation(operation)
+}
+
+async function createOperationFromMessage(message: AiMessage) {
+  const proposal = message.operation_proposal
+  if (!proposal || creatingOperation.value || message.operation_created) return
+  creatingOperation.value = true
+  operationError.value = ''
+  try {
+    const response = await apiFetch<{ operation: { id: string; status: AiOperation['status'] } }>('/api/ai/operations', {
+      method: 'POST',
+      body: {
+        type: proposal.type,
+        ...(proposal.type === 'calendar.event.create' ? {
+          title: proposal.title,
+          starts_at: proposal.starts_at,
+          ends_at: proposal.ends_at,
+          is_all_day: proposal.is_all_day,
+          location: proposal.location,
+          description: proposal.description,
+          category_id: proposal.category_id,
+        } : proposal.type === 'news.create' ? {
+          title: proposal.title,
+          detail: proposal.detail,
+          author: proposal.author,
+          is_important: proposal.is_important,
+        } : proposal.type === 'task.create' ? {
+          title: proposal.title,
+          description: proposal.description,
+          scope: proposal.scope,
+          priority: proposal.priority,
+          due_at: proposal.due_at,
+        } : {
+          task_id: proposal.task_id,
+          ...(proposal.type === 'task.status.update' ? { status: proposal.target_status } : {}),
+          ...(proposal.type === 'task.deadline.update' ? { due_at: proposal.target_due_at } : {}),
+          ...(proposal.type === 'task.priority.update' ? { priority: proposal.target_priority } : {}),
+          ...(proposal.type === 'task.assignees.update' ? { assignee_user_ids: proposal.target_assignee_user_ids } : {}),
+        }),
+        source_message_id: message.id,
+      },
+    })
+    message.operation_id = response.operation.id
+    message.operation_status = response.operation.status
+    message.operation_created = true
+    await loadOperations()
+  } catch (error: unknown) {
+    operationError.value = error instanceof Error ? error.message : 'AIの操作提案を作成できませんでした。'
+  } finally {
+    creatingOperation.value = false
+  }
+}
+
+async function createOperation() {
+  if (!operationTaskId.value || creatingOperation.value) return
+  if (operationType.value === 'task.assignees.update' && !operationAssigneeUserIds.value.length) {
+    operationError.value = '変更後の担当者を1人以上選択してください。'
+    return
+  }
+  if (operationType.value === 'task.deadline.update' && !operationDueAt.value) {
+    operationError.value = '変更後の期限を選択してください。'
+    return
+  }
+  creatingOperation.value = true
+  operationError.value = ''
+  try {
+    const body: Record<string, unknown> = {
+      type: operationType.value,
+      task_id: operationTaskId.value,
+    }
+    if (operationType.value === 'task.status.update') body.status = operationTargetStatus.value
+    if (operationType.value === 'task.deadline.update') body.due_at = operationDueAt.value
+    if (operationType.value === 'task.assignees.update') body.assignee_user_ids = operationAssigneeUserIds.value
+    await apiFetch('/api/ai/operations', { method: 'POST', body })
+    await loadOperations()
+  } catch (error: unknown) {
+    operationError.value = error instanceof Error ? error.message : '操作の提案を作成できませんでした。'
+  } finally {
+    creatingOperation.value = false
+  }
+}
+
+function requestApproveOperation(operation: AiOperation) {
+  selectedOperation.value = operation
+  approveOperationDialog.value = true
+}
+
+async function approveOperation() {
+  const operation = selectedOperation.value
+  if (!operation || operationBusy.value) return
+  operationBusy.value = true
+  operationError.value = ''
+  try {
+    await apiFetch(`/api/ai/operations/${operation.id}/approve`, { method: 'POST' })
+    approveOperationDialog.value = false
+    selectedOperation.value = null
+    await Promise.all([loadOperations(), loadTasks()])
+    await refreshOperationEvents(operation.id)
+  } catch (error: unknown) {
+    operationError.value = error instanceof Error ? error.message : '承認・実行に失敗しました。最新のタスク状態を確認してください。'
+  } finally {
+    operationBusy.value = false
+  }
+}
+
+async function rejectOperation(operation: AiOperation) {
+  if (operationBusy.value) return
+  operationBusy.value = true
+  operationError.value = ''
+  try {
+    await apiFetch(`/api/ai/operations/${operation.id}/reject`, { method: 'POST' })
+    await loadOperations()
+    await refreshOperationEvents(operation.id)
+  } catch (error: unknown) {
+    operationError.value = error instanceof Error ? error.message : '提案を却下できませんでした。'
+  } finally {
+    operationBusy.value = false
+  }
+}
+
+async function approveMemoryConflict(message: AiMessage) {
+  const proposal = message.memory_conflict_proposal
+  if (!proposal || memoryBusy.value) return
+  const memory = memories.value.find(item => item.id === proposal.memory_id)
+  if (!memory) {
+    memoryError.value = '対象の記憶が見つかりません。記憶一覧を更新してください。'
+    await loadMemories()
+    return
+  }
+  memoryBusy.value = true
+  memoryError.value = ''
+  try {
+    const response = await apiFetch<{ memory: AiMemory }>('/api/ai/memories/' + proposal.memory_id, {
+      method: 'PUT',
+      body: {
+        content: proposal.proposed_content,
+        category: memory.category,
+        expected_updated_at: proposal.expected_updated_at,
+      },
+    })
+    memories.value = memories.value.map(item => item.id === response.memory.id ? response.memory : item)
+    message.memory_conflict_proposal = null
+  } catch (error: unknown) {
+    const status = typeof error === 'object' && error !== null && 'statusCode' in error
+      ? Number((error as { statusCode?: unknown }).statusCode)
+      : 0
+    memoryError.value = status === 409
+      ? 'この記憶は別の操作で更新されています。最新の内容を確認してください。'
+      : '記憶を更新できませんでした。'
+    if (status === 409) await loadMemories()
+  } finally {
+    memoryBusy.value = false
+  }
+}
+
+function dismissMemoryConflict(message: AiMessage) {
+  message.memory_conflict_proposal = null
+}
+
+function memoryCategoryLabel(category: AiMemory['category']) {
+  return memoryCategoryOptions.find(item => item.value === category)?.title ?? 'その他'
+}
+
+async function loadMemories() {
+  memoriesLoading.value = true
+  memoryError.value = ''
+  try {
+    const response = await apiFetch<{ memories: AiMemory[]; enabled?: boolean }>('/api/ai/memories')
+    memories.value = response.memories
+    memoryEnabled.value = response.enabled !== false
+  } catch {
+    memoryError.value = '保存した記憶を読み込めませんでした。'
+  } finally {
+    memoriesLoading.value = false
+  }
+}
+
+async function saveMemory() {
+  const content = memoryDraft.value.trim()
+  if (!content || memoryBusy.value || memories.value.length >= 30) return
+  memoryBusy.value = true
+  memoryError.value = ''
+  try {
+    await apiFetch('/api/ai/memories', {
+      method: 'POST',
+      body: {
+        content,
+        category: memoryCategory.value,
+        source_conversation_id: activeConversationId.value,
+      },
+    })
+    memoryDraft.value = ''
+    await loadMemories()
+  } catch (error: unknown) {
+    memoryError.value = error instanceof Error ? error.message : '記憶を保存できませんでした。'
+  } finally {
+    memoryBusy.value = false
+  }
+}
+
+function editMemory(memory: AiMemory) {
+  editingMemory.value = memory
+  memoryEditDraft.value = memory.content
+  memoryEditCategory.value = memory.category
+  memoryEditDialog.value = true
+}
+
+async function saveMemoryEdit() {
+  const memory = editingMemory.value
+  const content = memoryEditDraft.value.trim()
+  if (!memory || !content || memoryBusy.value) return
+  memoryBusy.value = true
+  memoryError.value = ''
+  try {
+    await apiFetch('/api/ai/memories/' + memory.id, {
+      method: 'PUT',
+      body: { content, category: memoryEditCategory.value },
+    })
+    memoryEditDialog.value = false
+    editingMemory.value = null
+    await loadMemories()
+  } catch (error: unknown) {
+    memoryError.value = error instanceof Error ? error.message : '記憶を更新できませんでした。'
+  } finally {
+    memoryBusy.value = false
+  }
+}
+
+async function setMemoryEnabled(value: boolean | null) {
+  if (typeof value !== 'boolean' || memoryBusy.value) return
+  const previous = memoryEnabled.value
+  memoryEnabled.value = value
+  memoryBusy.value = true
+  memoryError.value = ''
+  try {
+    const response = await apiFetch<{ enabled: boolean }>('/api/ai/memories', {
+      method: 'PUT',
+      body: { enabled: value },
+    })
+    memoryEnabled.value = response.enabled
+  } catch {
+    memoryEnabled.value = previous
+    memoryError.value = '記憶の利用設定を変更できませんでした。'
+  } finally {
+    memoryBusy.value = false
+  }
+}
+
+async function deleteAllMemories() {
+  if (memoryBusy.value || !memories.value.length) return
+  if (!window.confirm('保存した記憶をすべて削除しますか？この操作は元に戻せません。')) return
+  memoryBusy.value = true
+  memoryError.value = ''
+  try {
+    await apiFetch('/api/ai/memories', { method: 'DELETE' })
+    memories.value = []
+  } catch {
+    memoryError.value = '記憶を全件削除できませんでした。'
+  } finally {
+    memoryBusy.value = false
+  }
+}
+
+async function requestDeleteMemory(memory: AiMemory) {
+  if (!window.confirm('この記憶を削除しますか？')) return
+  memoryBusy.value = true
+  memoryError.value = ''
+  try {
+    await apiFetch('/api/ai/memories/' + memory.id, { method: 'DELETE' })
+    memories.value = memories.value.filter(item => item.id !== memory.id)
+  } catch (error: unknown) {
+    memoryError.value = error instanceof Error ? error.message : '記憶を削除できませんでした。'
+  } finally {
+    memoryBusy.value = false
+  }
+}
+
+async function loadConversations() {
+  try {
+    const response = await apiFetch<{ conversations: AiConversation[] }>('/api/ai/conversations')
+    conversations.value = response.conversations
+  } catch {
+    errorMessage.value = '会話履歴を読み込めませんでした。ログイン状態を確認してください。'
+  }
+}
+
+async function openConversation(conversationId: string) {
+  if (loading.value) return
+  errorMessage.value = ''
+  sources.value = []
+  recommendations.value = []
+  memoryReferenceCount.value = 0
+  try {
+    const response = await apiFetch<{
+      conversation: AiConversation
+      messages: AiMessage[]
+    }>(`/api/ai/conversations/${conversationId}`)
+    activeConversationId.value = response.conversation.id
+    messages.value = response.messages
+    syncMessageOperationStatuses()
+    await scrollToBottom()
+  } catch {
+    errorMessage.value = 'この会話を読み込めませんでした。'
+  }
+}
+
+function startNewConversation() {
+  if (loading.value) return
+  activeConversationId.value = null
+  messages.value = []
+  sources.value = []
+  recommendations.value = []
+  memoryReferenceCount.value = 0
+  draft.value = ''
+  errorMessage.value = ''
+}
+
+function requestDeleteConversation(conversation: AiConversation) {
+  if (loading.value || deleting.value) return
+  conversationToDelete.value = conversation
+  deleteDialog.value = true
+}
+
+async function deleteConversation() {
+  const conversation = conversationToDelete.value
+  if (!conversation || deleting.value) return
+
+  deleting.value = true
+  errorMessage.value = ''
+  try {
+    await apiFetch(`/api/ai/conversations/${conversation.id}`, {
+      method: 'DELETE',
+    })
+    conversations.value = conversations.value.filter(item => item.id !== conversation.id)
+
+    if (activeConversationId.value === conversation.id) {
+      activeConversationId.value = null
+      messages.value = []
+      sources.value = []
+      recommendations.value = []
+      draft.value = ''
+    }
+
+    deleteDialog.value = false
+    conversationToDelete.value = null
+  } catch {
+    errorMessage.value = '会話を削除できませんでした。時間をおいて再度お試しください。'
+    deleteDialog.value = false
+    conversationToDelete.value = null
+  } finally {
+    deleting.value = false
+  }
+}
+
+async function scrollToBottom() {
+  await nextTick()
+  if (messageContainer.value) {
+    messageContainer.value.scrollTop = messageContainer.value.scrollHeight
+  }
+}
+
+async function sendMessage() {
+  const message = draft.value.trim()
+  if (!message || loading.value) return
+
+  const temporaryId = `pending-${Date.now()}`
+  messages.value.push({
+    id: temporaryId,
+    role: 'user',
+    content: message,
+  })
+  draft.value = ''
+  errorMessage.value = ''
+  loading.value = true
+  await scrollToBottom()
+
+  try {
+    const response = await apiFetch<{
+      conversation_id: string
+      message: AiMessage
+      sources: AiSource[]
+      recommendations: AiRecommendation[]
+      memories_used?: number
+    }>('/api/ai/chat', {
+      method: 'POST',
+      body: {
+        conversation_id: activeConversationId.value,
+        message,
+      },
+    })
+    activeConversationId.value = response.conversation_id
+    messages.value = messages.value.filter(item => item.id !== temporaryId)
+    messages.value.push(
+      { id: `user-${temporaryId}`, role: 'user', content: message },
+      response.message,
+    )
+    sources.value = response.sources
+    recommendations.value = response.recommendations ?? []
+    memoryReferenceCount.value = response.memories_used ?? 0
+    await loadConversations()
+    await scrollToBottom()
+  } catch (error: unknown) {
+    messages.value = messages.value.filter(item => item.id !== temporaryId)
+    recommendations.value = []
+    const status = typeof error === 'object' && error !== null && 'statusCode' in error
+      ? Number((error as { statusCode?: unknown }).statusCode)
+      : 0
+    errorMessage.value = status === 429
+      ? '本日のAI利用枠に達しました。日本時間の午前9時以降にもう一度お試しください。'
+      : 'AIから応答を取得できませんでした。少し時間をおいて再度お試しください。'
+    draft.value = message
+  } finally {
+    loading.value = false
+    await scrollToBottom()
+  }
+}
+
+onMounted(() => {
+  void loadMemories()
+  void loadConversations()
+  void loadTasks()
+  void loadAssignableUsers()
+  void loadOperations()
+})
+</script>
+
+<style scoped>
+.ai-page {
+  max-width: 1180px;
+}
+
+.conversation-panel,
+.chat-panel {
+  overflow: hidden;
+}
+
+.conversation-panel {
+  min-height: 260px;
+}
+
+.chat-panel {
+  display: flex;
+  min-height: min(72vh, 760px);
+  flex-direction: column;
+}
+
+.chat-messages {
+  display: flex;
+  min-height: 300px;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 18px;
+  overflow-y: auto;
+}
+
+.empty-state {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 12px;
+  text-align: center;
+}
+
+.message-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.message-row-user {
+  justify-content: flex-end;
+}
+
+.message-row-assistant {
+  justify-content: flex-start;
+}
+
+.message-content {
+  max-width: min(88%, 680px);
+  min-width: 0;
+}
+
+.message-bubble {
+  overflow-wrap: anywhere;
+}
+
+.message-text {
+  white-space: pre-wrap;
+  line-height: 1.7;
+}
+
+@media (max-width: 600px) {
+  .chat-panel {
+    min-height: 65vh;
+  }
+
+  .chat-messages {
+    min-height: 280px;
+    padding: 12px !important;
+  }
+
+  .message-content {
+    max-width: 86%;
+  }
+}
+</style>
