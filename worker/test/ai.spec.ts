@@ -335,9 +335,9 @@ describe("AI authorized context", () => {
       expect.arrayContaining([
         expect.objectContaining({
           user_id: fixture.userIds[0],
-          open_task_count: 1,
+          open_task_count: 3,
           direct_open_task_count: 1,
-          role_open_task_count: 1,
+          role_open_task_count: 3,
         }),
         expect.objectContaining({
           user_id: fixture.userIds[1],
