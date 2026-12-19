@@ -430,6 +430,7 @@ export function extractOperationProposal(
     id: string
     title: string
     status: string
+    priority: string
     due_at: string | null
     assignees: Array<{ id: string; name: string; nickname: string | null }>
     allowed_operations: OperationType[]
@@ -1593,6 +1594,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
         id: string
         title: string
         status: string
+        priority: string
         due_at: string | null
         assignees: Array<{ id: string; name: string; nickname: string | null }>
         assigned_roles?: Array<{ id: string; name: string }>
