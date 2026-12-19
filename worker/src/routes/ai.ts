@@ -1548,7 +1548,6 @@ async function handleAiMemories(request: Request, env: Env, userId: string, path
     return Response.json({ success: true })
   }
 
-  if (pathParts.length === 0 && request.method === "GET") {
   if (pathParts.length === 0 && request.method === "POST") {
     let body: { content?: unknown; category?: unknown; source_conversation_id?: unknown; source_message_id?: unknown }
     try { body = await request.json() } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }) }
