@@ -2,7 +2,7 @@ declare const __D1_MIGRATIONS__: string;
 
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { buildOperationalRecommendations, extractOperationProposal, getAuthorizedContext, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent } from "../src/routes/ai";
+import { buildOperationalRecommendations, extractOperationProposal, getAuthorizedContext, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent } from "../src/routes/ai";
 
 describe("AI operational recommendations", () => {
   it("keeps role-specific recommendations distinct when multiple roles share a signal key", () => {
@@ -692,6 +692,13 @@ describe("AI operation proposal extraction", () => {
       true,
     );
     expect(invalidScope.proposal).toBeNull();
+  });
+
+  it("requires explicit task creation wording and scope", () => {
+    expect(isExplicitTaskCreateIntent("クラス全体のタスクを作成して")).toBe(true);
+    expect(isExplicitTaskCreateIntent("代表者向けのタスクを追加して")).toBe(true);
+    expect(isExplicitTaskCreateIntent("タスクの作成方法を教えて")).toBe(false);
+    expect(isExplicitTaskCreateIntent("タスクを作成して")).toBe(false);
   });
 
   it("extracts a calendar event proposal only when calendar creation is authorized", () => {
