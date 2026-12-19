@@ -77,6 +77,7 @@ afterEach(async () => {
   await env.DB.prepare("DELETE FROM site_settings WHERE key = 'ai_approval_settings'").run();
   for (const fixture of fixtures.splice(0)) {
     await env.DB.prepare("DELETE FROM ai_operations WHERE user_id = ?").bind(fixture.userId).run();
+    await env.DB.prepare("DELETE FROM calendar_events WHERE created_by = ?").bind(fixture.userId).run();
     await env.DB.prepare("DELETE FROM tasks WHERE id = ?").bind(fixture.taskId).run();
     await env.DB.prepare("DELETE FROM roles WHERE id = ?").bind(fixture.roleId).run();
     await env.DB.prepare("DELETE FROM ai_conversations WHERE id = ?").bind(fixture.conversationId).run();
