@@ -451,6 +451,23 @@ describe("AI authorized context", () => {
         expect.objectContaining({ id: "unassigned_tasks", priority: "medium" }),
       ]),
     );
+    const overdueTaskRecommendation = result.recommendations.find(item => item.id === "overdue_tasks")
+    expect(overdueTaskRecommendation?.evidence_records).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: fixture.taskId,
+          href: "/tasks",
+        }),
+      ]),
+    )
+    const overdueSubmissionRecommendation = result.recommendations.find(item => item.id === "overdue_submissions")
+    expect(overdueSubmissionRecommendation?.evidence_records).toEqual([
+      expect.objectContaining({
+        id: fixture.submissionId,
+        href: `/submissions/${encodeURIComponent(fixture.submissionId)}`,
+      }),
+    ])
+
     expect(context.accounting.summary).toEqual({
       budget_amount: 10000, purchase_amount: 12000, remaining_budget: -2000,
       receipt_count: 1,
