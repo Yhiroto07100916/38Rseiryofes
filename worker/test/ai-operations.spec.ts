@@ -61,6 +61,9 @@ async function createFixture() {
     env.DB.prepare(
       "INSERT INTO user_permissions (user_id, permission_id, effect) SELECT ?, id, 'allow' FROM permissions WHERE key = 'tasks.assign'",
     ).bind(fixture.userId),
+    env.DB.prepare(
+      "INSERT INTO user_permissions (user_id, permission_id, effect) SELECT ?, id, 'allow' FROM permissions WHERE key = 'schedule.create'",
+    ).bind(fixture.userId),
   ]);
 
   await env.DB.prepare(
@@ -93,6 +96,86 @@ async function propose(cookie: string, taskId: string, status = "in_progress", s
 }
 
 describe("AI approval-gated operations", () => {
+
+  it("creates a calendar event only after explicit approval", async () => {
+    const fixture = await createFixture();
+    const response = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "calendar.event.create",
+        title: "舞台リハーサル",
+        starts_at: "2027-01-15T10:00:00+09:00",
+        ends_at: "2027-01-15T12:00:00+09:00",
+        is_all_day: false,
+        location: "体育館",
+        description: "音響と照明の確認",
+        category_id: null,
+        source_message_id: fixture.sourceMessageId,
+      }),
+    });
+    expect(response.status).toBe(201);
+    const body = await response.json() as {
+      operation: { id: string; resource_id: string; status: string; payload: Record<string, unknown> };
+    };
+    expect(body.operation).toMatchObject({
+      status: "pending",
+      payload: {
+        title: "舞台リハーサル",
+        starts_at: "2027-01-15T10:00:00+09:00",
+        ends_at: "2027-01-15T12:00:00+09:00",
+        is_all_day: false,
+        location: "体育館",
+        description: "音響と照明の確認",
+        category_id: null,
+      },
+    });
+    expect(await env.DB.prepare("SELECT id FROM calendar_events WHERE id = ?")
+      .bind(body.operation.resource_id).first()).toBeNull();
+
+    const approved = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: fixture.cookie } },
+    );
+    expect(approved.status).toBe(200);
+    expect(await approved.json()).toMatchObject({
+      operation: {
+        id: body.operation.id,
+        status: "executed",
+        result: { event_id: body.operation.resource_id, title: "舞台リハーサル" },
+      },
+    });
+    expect(await env.DB.prepare(
+      "SELECT title, starts_at, ends_at, is_all_day, location, description, created_by FROM calendar_events WHERE id = ?",
+    ).bind(body.operation.resource_id).first()).toMatchObject({
+      title: "舞台リハーサル",
+      starts_at: "2027-01-15T10:00:00+09:00",
+      ends_at: "2027-01-15T12:00:00+09:00",
+      is_all_day: 0,
+      location: "体育館",
+      description: "音響と照明の確認",
+      created_by: fixture.userId,
+    });
+  });
+
+  it("rejects invalid calendar event proposals", async () => {
+    const fixture = await createFixture();
+    const invalidBodies = [
+      { type: "calendar.event.create", title: "", starts_at: "2027-01-15T10:00:00+09:00" },
+      { type: "calendar.event.create", title: "予定", starts_at: "not-a-date" },
+      { type: "calendar.event.create", title: "予定", starts_at: "2027-01-15T12:00:00+09:00", ends_at: "2027-01-15T10:00:00+09:00" },
+      { type: "calendar.event.create", title: "予定", starts_at: "2027-01-15T10:00:00+09:00", is_all_day: "true" },
+    ];
+    for (const body of invalidBodies) {
+      const response = await SELF.fetch("http://example.com/api/ai/operations", {
+        method: "POST",
+        headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(400);
+    }
+  });
+
   it("requires authentication", async () => {
     const response = await SELF.fetch("http://example.com/api/ai/operations", {
       method: "POST",
