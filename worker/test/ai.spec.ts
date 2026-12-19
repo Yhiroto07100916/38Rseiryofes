@@ -471,6 +471,7 @@ describe("AI authorized context", () => {
       expect.objectContaining({
         id: fixture.submissionId,
         href: `/submissions/${encodeURIComponent(fixture.submissionId)}`,
+        detail: expect.stringContaining("準備中"),
       }),
     ])
     expect(overdueSubmissionRecommendation?.evidence_note).toBeUndefined()
