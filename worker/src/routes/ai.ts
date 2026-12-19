@@ -37,6 +37,17 @@ type AiOperationProposal =
       target_assignee_names: string[]
       reason: string
     }
+  | {
+      type: "calendar.event.create"
+      title: string
+      starts_at: string
+      ends_at: string | null
+      is_all_day: boolean
+      location: string | null
+      description: string | null
+      category_id: string | null
+      reason: string
+    }
 
 type AiRole = "system" | "user" | "assistant"
 
@@ -324,6 +335,7 @@ export function extractOperationProposal(
     allowed_operations: OperationType[]
   }>,
   allowedUsers: Array<{ id: string; name: string; nickname: string | null }> = [],
+  canCreateCalendar = false,
 ): { answer: string; proposal: AiOperationProposal | null } {
   const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
   const match = answer.match(marker)
@@ -337,7 +349,44 @@ export function extractOperationProposal(
       status?: unknown
       due_at?: unknown
       assignee_user_ids?: unknown
+      title?: unknown
+      starts_at?: unknown
+      ends_at?: unknown
+      is_all_day?: unknown
+      location?: unknown
+      description?: unknown
+      category_id?: unknown
       reason?: unknown
+    }
+    const reason = typeof parsed.reason === "string" ? parsed.reason.slice(0, 240) : "会話内容に基づく変更提案です。"
+    if (parsed.type === "calendar.event.create") {
+      const validText = (value: unknown, max: number): value is string | null =>
+        value === null || (typeof value === "string" && value.length <= max)
+      if (!canCreateCalendar ||
+          typeof parsed.title !== "string" || !parsed.title.trim() || parsed.title.trim().length > 200 ||
+          typeof parsed.starts_at !== "string" || !Number.isFinite(Date.parse(parsed.starts_at)) ||
+          !(parsed.ends_at === null || (typeof parsed.ends_at === "string" && Number.isFinite(Date.parse(parsed.ends_at)))) ||
+          (typeof parsed.ends_at === "string" && Date.parse(parsed.ends_at) < Date.parse(parsed.starts_at)) ||
+          typeof parsed.is_all_day !== "boolean" ||
+          !validText(parsed.location, 200) ||
+          !validText(parsed.description, 2000) ||
+          !(parsed.category_id === null || typeof parsed.category_id === "string")) {
+        return { answer: cleanAnswer, proposal: null }
+      }
+      return {
+        answer: cleanAnswer,
+        proposal: {
+          type: "calendar.event.create",
+          title: parsed.title.trim(),
+          starts_at: parsed.starts_at,
+          ends_at: parsed.ends_at,
+          is_all_day: parsed.is_all_day,
+          location: parsed.location,
+          description: parsed.description,
+          category_id: parsed.category_id,
+          reason,
+        },
+      }
     }
     if (typeof parsed.task_id !== "string") return { answer: cleanAnswer, proposal: null }
     const task = allowedTasks.find(item => item.id === parsed.task_id)
@@ -349,8 +398,6 @@ export function extractOperationProposal(
       return { answer: cleanAnswer, proposal: null }
     }
     const type = (parsed.type ?? "task.status.update") as OperationType
-    const reason = typeof parsed.reason === "string" ? parsed.reason.slice(0, 240) : "会話内容に基づく変更提案です。"
-
     if (type === "task.status.update" && task.allowed_operations.includes(type) &&
         typeof parsed.status === "string" && VALID_TASK_STATUSES.includes(parsed.status as TaskStatus) &&
         VALID_TASK_STATUSES.includes(task.status as TaskStatus) && task.status !== parsed.status) {
@@ -1280,9 +1327,10 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       .reverse()
       .map(item => ({ role: item.role, content: item.content.slice(0, 3000) }))
 
-    const [canEditTasks, canAssignTasks] = await Promise.all([
+    const [canEditTasks, canAssignTasks, canCreateCalendar] = await Promise.all([
       hasPermission(env, userId, "tasks.edit"),
       hasPermission(env, userId, "tasks.assign"),
+      hasPermission(env, userId, "schedule.create"),
     ])
     const taskContext = authorized.context.tasks as {
       items?: Array<{
@@ -1333,6 +1381,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "operational_recommendations はWorkerが権限のある集計値から作った確認候補です。回答では必要に応じて優先順位・理由・根拠・次の行動を簡潔に説明し、根拠の件数を変更したり、実行済みと表現したりしないでください。",
       "会計情報は accounting.view 権限がある場合だけ含まれます。budget_amount は予算収入の登録額合計、purchase_amount は購入記録の合計、remaining_budget はその差額であり、銀行残高や現金残高ではありません。立替精算額を購入額に加算せず、精算状態は別に説明してください。予算項目は最大30件の抜粋で、全件と断定しないでください。金額は提示された数値をそのまま使い、会計データの作成・変更・削除・支払処理は行わないでください。",
       "あなた自身は読み取り専用であり、データを直接変更できません。会話だけで操作を実行したと主張してはいけません。",
+      "利用者が予定の新規作成を明示し、タイトルと具体的な開始日時が確定している場合だけ、type=calendar.event.create の <operation_proposal> JSONを返せます。予定作成を依頼されても日時やタイトルが曖昧なら、先に質問してください。終了日時が不明なら ends_at=null、終日予定なら is_all_day=true、それ以外は false にしてください。location・description・category_id は不明なら null とし、category_id を推測してはいけません。JSON項目は type,title,starts_at,ends_at,is_all_day,location,description,category_id,reason です。calendar.event.create は schedule.create 権限がある場合だけ提案してください。",
+      "カレンダー予定の新規作成以外（既存予定の編集・削除・出欠変更）は操作提案にしてはいけません。",
       "利用者が明示的にタスク変更を依頼し、対象タスク名と変更内容が一意かつ明確な場合だけ、回答末尾に <operation_proposal>...</operation_proposal> を1つ付けてください。提案は task_id・type・変更値・reason を持つJSONです。",
       "進捗変更は type=task.status.update と status=todo|in_progress|review|done、期限変更は type=task.deadline.update と due_at=YYYY-MM-DD または null、担当者変更は type=task.assignees.update と assignee_user_ids=[ユーザーID,...] を使います。",
       "期限変更では利用者が具体的な日付を明示した場合だけ提案し、日付を推測しないでください。担当者変更では利用者が変更先の担当者名を1人だけ明示し、担当者の置き換えを明確に依頼した場合に限り、その1人だけを新しい直接担当者として提案してください。追加割当や担当ロールの割当は変更しません。期限を解除する場合は、利用者が期限解除を明示した場合だけ due_at=null を提案してください。",
@@ -1359,14 +1409,16 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     if (!rawAnswer) {
       throw new Error("AI_EMPTY_RESPONSE")
     }
-    const extracted = extractOperationProposal(rawAnswer, allowedProposalTasks, allowedUsers)
+    const extracted = extractOperationProposal(rawAnswer, allowedProposalTasks, allowedUsers, canCreateCalendar)
     const explicitTargetStatus = getExplicitTaskStatusTarget(message)
     const explicitTaskId = getExplicitTaskTargetId(message, allowedProposalTasks)
     const explicitDeadline = getExplicitTaskDeadlineTarget(message)
     const explicitAssigneeId = getExplicitTaskAssigneeTarget(message, allowedUsers)
     const proposal = extracted.proposal
     const operationProposal =
-      proposal?.type === "task.status.update"
+      proposal?.type === "calendar.event.create"
+        ? /予定|スケジュール|カレンダー/.test(message) && /作成|追加|登録|入れ/.test(message) ? proposal : null
+        : proposal?.type === "task.status.update"
         ? explicitTargetStatus === proposal.target_status && explicitTaskId === proposal.task_id ? proposal : null
         : proposal?.type === "task.deadline.update"
           ? (proposal.target_due_at === null
