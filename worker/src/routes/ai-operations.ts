@@ -161,6 +161,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
   if (operationType !== "task.status.update" &&
       operationType !== "task.assignees.update" &&
       operationType !== "task.deadline.update" &&
+      operationType !== "task.priority.update" &&
       operationType !== "task.create" &&
       operationType !== "calendar.event.create" &&
       operationType !== "news.create") {
