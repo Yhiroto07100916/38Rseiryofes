@@ -1469,6 +1469,9 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     for (const candidate of roleCandidateRows.results) {
       const task = proposalTaskItems.find(item => item.id === candidate.task_id)
       if (!task || task.assignees.some(assignee => assignee.id === candidate.id)) continue
+      if (!allowedUsers.some(user => user.id === candidate.id)) {
+        allowedUsers.push({ id: candidate.id, name: candidate.name, nickname: candidate.nickname })
+      }
       const candidates = roleCandidatesByTask.get(candidate.task_id) ?? []
       candidates.push({
         id: candidate.id,
