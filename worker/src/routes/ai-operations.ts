@@ -759,11 +759,15 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     }
     result = { task_id: operation.resource_id, from_status: expectedStatus, to_status: targetStatus }
   } else if (operation.operation_type === "task.priority.update") {
+    if (!(await hasPermission(env, operation.user_id, "tasks.edit"))) {
+      return failOperation(env, userId, operation.id, "Proposer no longer has tasks.edit permission", 403)
+    }
     const targetPriority = payload.priority
     const expectedPriority = expected.priority
     const validPriorities: TaskPriority[] = ["low", "medium", "high", "urgent"]
     if (typeof targetPriority !== "string" || !validPriorities.includes(targetPriority as TaskPriority) ||
-        typeof expectedPriority !== "string" || !validPriorities.includes(expectedPriority as TaskPriority)) {
+        typeof expectedPriority !== "string" || !validPriorities.includes(expectedPriority as TaskPriority) ||
+        targetPriority === expectedPriority) {
       return failOperation(env, userId, operation.id, "Stored operation priority is invalid")
     }
     const currentTask = await env.DB.prepare("SELECT priority FROM tasks WHERE id = ?")
