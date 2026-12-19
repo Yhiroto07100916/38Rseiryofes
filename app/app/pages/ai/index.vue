@@ -632,6 +632,21 @@
       </v-card>
     </v-dialog>
 
+    <v-dialog v-model="memoryEditDialog" max-width="520" :persistent="memoryBusy">
+      <v-card rounded="xl">
+        <v-card-title class="text-h6">保存した記憶を編集</v-card-title>
+        <v-card-text>
+          <v-textarea v-model="memoryEditDraft" label="記憶する内容" rows="3" auto-grow maxlength="500" :counter="500" variant="outlined" />
+          <v-select v-model="memoryEditCategory" :items="memoryCategoryOptions" item-title="title" item-value="value" label="分類" variant="outlined" />
+        </v-card-text>
+        <v-card-actions class="px-5 pb-4">
+          <v-spacer />
+          <v-btn variant="text" :disabled="memoryBusy" @click="memoryEditDialog = false">キャンセル</v-btn>
+          <v-btn color="primary" variant="flat" :loading="memoryBusy" :disabled="!memoryEditDraft.trim()" @click="saveMemoryEdit">保存</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <v-dialog v-model="deleteDialog" max-width="420" :persistent="deleting">
       <v-card rounded="xl">
         <v-card-title class="text-h6">会話を削除しますか？</v-card-title>
@@ -806,6 +821,9 @@ const memoryDraft = ref('')
 const memoryCategory = ref<AiMemory['category']>('other')
 const memoryError = ref('')
 const editingMemory = ref<AiMemory | null>(null)
+const memoryEditDialog = ref(false)
+const memoryEditDraft = ref('')
+const memoryEditCategory = ref<AiMemory['category']>('other')
 const memoryCategoryOptions = [
   { title: '好み・回答設定', value: 'preference' },
   { title: 'プロジェクト情報', value: 'project_context' },
@@ -1243,16 +1261,26 @@ async function saveMemory() {
   }
 }
 
-async function editMemory(memory: AiMemory) {
-  const content = window.prompt('記憶の内容を編集', memory.content)
-  if (content === null || !content.trim() || memoryBusy.value) return
+function editMemory(memory: AiMemory) {
+  editingMemory.value = memory
+  memoryEditDraft.value = memory.content
+  memoryEditCategory.value = memory.category
+  memoryEditDialog.value = true
+}
+
+async function saveMemoryEdit() {
+  const memory = editingMemory.value
+  const content = memoryEditDraft.value.trim()
+  if (!memory || !content || memoryBusy.value) return
   memoryBusy.value = true
   memoryError.value = ''
   try {
     await apiFetch('/api/ai/memories/' + memory.id, {
       method: 'PUT',
-      body: { content: content.trim(), category: memory.category },
+      body: { content, category: memoryEditCategory.value },
     })
+    memoryEditDialog.value = false
+    editingMemory.value = null
     await loadMemories()
   } catch (error: unknown) {
     memoryError.value = error instanceof Error ? error.message : '記憶を更新できませんでした。'
@@ -1289,6 +1317,7 @@ async function openConversation(conversationId: string) {
   errorMessage.value = ''
   sources.value = []
   recommendations.value = []
+  memoryReferenceCount.value = 0
   try {
     const response = await apiFetch<{
       conversation: AiConversation
