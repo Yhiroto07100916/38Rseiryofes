@@ -332,6 +332,11 @@
                     <div class="text-body-2 mt-1">
                       {{ proposalSummary(message.operation_proposal) }}
                     </div>
+                    <div v-if="message.operation_proposal.type === 'calendar.event.create'" class="text-caption text-medium-emphasis mt-1">
+                      <div>{{ message.operation_proposal.is_all_day ? '終日予定' : '時間指定' }}</div>
+                      <div v-if="message.operation_proposal.location">場所：{{ message.operation_proposal.location }}</div>
+                      <div v-if="message.operation_proposal.description">内容：{{ message.operation_proposal.description }}</div>
+                    </div>
                     <div class="text-caption text-medium-emphasis mt-1">{{ message.operation_proposal.reason }}</div>
                     <v-btn
                       v-if="!message.operation_created"
@@ -546,6 +551,11 @@
         <v-card-text>
           <div class="font-weight-medium mb-2">{{ selectedOperation ? operationTitle(selectedOperation) : '' }}</div>
           {{ selectedOperation ? operationSummary(selectedOperation) : '' }}
+          <div v-if="selectedOperation?.type === 'calendar.event.create'" class="text-body-2 mt-2">
+            <div>{{ selectedOperation.payload.is_all_day ? '終日予定' : '時間指定' }}</div>
+            <div v-if="selectedOperation.payload.location">場所：{{ selectedOperation.payload.location }}</div>
+            <div v-if="selectedOperation.payload.description">内容：{{ selectedOperation.payload.description }}</div>
+          </div>
           {{ selectedOperation?.type === 'calendar.event.create' ? 'この操作はカレンダーに新しい予定を作成します。' : 'この操作は実際のタスクに反映されます。' }}
         </v-card-text>
         <v-card-actions class="px-5 pb-4">
