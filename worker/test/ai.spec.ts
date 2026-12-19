@@ -617,7 +617,10 @@ describe("AI operation proposal extraction", () => {
 
     const clearAssignees = extractOperationProposal(
       "<operation_proposal>{\\"type\\":\\"task.assignees.update\\",\\"task_id\\":\\"task-1\\",\\"assignee_user_ids\\":[]}</operation_proposal>",
-      allowedTasks,
+      allowedTasks.map(task => ({
+        ...task,
+        assignees: [{ id: "user-1", name: "山田太郎", nickname: null }],
+      })),
       allowedUsers,
     );
     expect(clearAssignees.proposal).toMatchObject({
