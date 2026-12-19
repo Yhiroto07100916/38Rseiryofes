@@ -7,9 +7,11 @@ const DAILY_GLOBAL_REQUEST_LIMIT = 50
 const MAX_MESSAGE_LENGTH = 1200
 const MAX_HISTORY_MESSAGES = 8
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
+const VALID_TASK_PRIORITIES = ["low", "medium", "high", "urgent"] as const
 
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "news.create"
+type TaskPriority = typeof VALID_TASK_PRIORITIES[number]
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "task.priority.update" | "news.create"
 
 export interface AiRoleMemberCandidateRow {
   task_id: string
@@ -59,6 +61,14 @@ type AiOperationProposal =
       task_title: string
       current_status: TaskStatus
       target_status: TaskStatus
+      reason: string
+    }
+  | {
+      type: "task.priority.update"
+      task_id: string
+      task_title: string
+      current_priority: TaskPriority
+      target_priority: TaskPriority
       reason: string
     }
   | {
@@ -332,6 +342,17 @@ export function getExplicitTaskStatusTarget(message: string): TaskStatus | null 
   return uniqueMatches.length === 1 ? uniqueMatches[0] : null
 }
 
+export function getExplicitTaskPriorityTarget(message: string): TaskPriority | null {
+  const patterns: Array<[TaskPriority, RegExp]> = [
+    ["urgent", /(?:最優先|緊急)(?:に)?(?:して|変更して|設定して|更新して)/],
+    ["high", /(?:高優先度|優先度を高く)(?:に)?(?:して|変更して|設定して|更新して)/],
+    ["medium", /(?:中優先度|優先度を中に|通常優先度)(?:に)?(?:して|変更して|設定して|更新して)/],
+    ["low", /(?:低優先度|優先度を低く)(?:に)?(?:して|変更して|設定して|更新して)/],
+  ]
+  const matches = patterns.filter(([, pattern]) => pattern.test(message)).map(([priority]) => priority)
+  return matches.length === 1 ? matches[0] : null
+}
+
 export function getExplicitTaskDeadlineTarget(message: string): string | null {
   const matches = [...message.matchAll(/\b(20\d{2}-\d{2}-\d{2})\b/g)]
   if (matches.length === 0 && /(期限|締切|〆切)/.test(message) && /(解除|削除|なし|未設定)/.test(message)) {
@@ -428,6 +449,7 @@ export function extractOperationProposal(
       type?: unknown
       task_id?: unknown
       status?: unknown
+      priority?: unknown
       due_at?: unknown
       assignee_user_ids?: unknown
       title?: unknown
@@ -472,6 +494,29 @@ export function extractOperationProposal(
           scope: parsed.scope as "class" | "class_representative",
           priority: (parsed.priority === undefined ? "medium" : parsed.priority) as "low" | "medium" | "high" | "urgent",
           due_at: dueAt as string | null,
+          reason,
+        },
+      }
+    }
+    if (parsed.type === "task.priority.update") {
+      if (typeof parsed.task_id !== "string" ||
+          !VALID_TASK_PRIORITIES.includes(parsed.priority as TaskPriority)) {
+        return { answer: cleanAnswer, proposal: null }
+      }
+      const task = allowedTasks.find(item => item.id === parsed.task_id)
+      if (!task || !task.allowed_operations.includes("task.priority.update") ||
+          !VALID_TASK_PRIORITIES.includes(task.priority as TaskPriority) ||
+          task.priority === parsed.priority) {
+        return { answer: cleanAnswer, proposal: null }
+      }
+      return {
+        answer: cleanAnswer,
+        proposal: {
+          type: "task.priority.update",
+          task_id: task.id,
+          task_title: task.title,
+          current_priority: task.priority as TaskPriority,
+          target_priority: parsed.priority as TaskPriority,
           reason,
         },
       }
@@ -1590,12 +1635,13 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
         id: task.id,
         title: task.title,
         status: task.status,
+        priority: task.priority,
         due_at: task.due_at,
         assignees: task.assignees,
         role_member_candidates: (roleCandidatesByTask.get(task.id) ?? []).slice(0, 5),
         role_member_candidates_truncated: roleCandidateTruncationByTask.get(task.id) ?? false,
         allowed_operations: [
-          ...(canEditTasks ? ["task.status.update", "task.deadline.update"] as OperationType[] : []),
+          ...(canEditTasks ? ["task.status.update", "task.deadline.update", "task.priority.update"] as OperationType[] : []),
           ...(canAssignTasks ? ["task.assignees.update"] as OperationType[] : []),
         ],
       }))
@@ -1622,6 +1668,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "利用者がタスクの新規作成を明示し、タイトルと対象範囲（class または class_representative）が確定している場合だけ、type=task.create の <operation_proposal> JSONを返せます。tasks.create 権限が必要です。タイトルや範囲が曖昧なら先に確認してください。description は不明なら null、priority は明示がなければ medium、due_at は利用者が具体的な日付を示した場合だけ YYYY-MM-DD、それ以外は null にしてください。担当者・担当ロール・関連予定・ファイル・リンクは設定せず、初期状態は todo とします。JSON項目は type,title,description,scope,priority,due_at,reason です。作成したと主張せず、必ず承認提案として提示してください。",
       "利用者が予定の新規作成を明示し、タイトルと具体的な開始日時が確定している場合だけ、type=calendar.event.create の <operation_proposal> JSONを返せます。予定作成を依頼されても日時やタイトルが曖昧なら、先に質問してください。終了日時が不明なら ends_at=null、終日予定なら is_all_day=true、それ以外は false にしてください。location・description・category_id は不明なら null とし、category_id を推測してはいけません。JSON項目は type,title,starts_at,ends_at,is_all_day,location,description,category_id,reason です。calendar.event.create は schedule.create 権限がある場合だけ提案してください。",
       "カレンダー予定の新規作成以外（既存予定の編集・削除・出欠変更）は操作提案にしてはいけません。",
+      "タスクの優先度変更は type=task.priority.update と priority=low|medium|high|urgent を使います。利用者が優先度の変更先を明示した場合だけ提案してください。現在の優先度と異なる場合に限り、tasks.edit 権限で提案できます。",
       "利用者が明示的にタスク変更を依頼し、対象タスク名と変更内容が一意かつ明確な場合だけ、回答末尾に <operation_proposal>...</operation_proposal> を1つ付けてください。提案は task_id・type・変更値・reason を持つJSONです。",
       "進捗変更は type=task.status.update と status=todo|in_progress|review|done、期限変更は type=task.deadline.update と due_at=YYYY-MM-DD または null、担当者変更は type=task.assignees.update と assignee_user_ids=[ユーザーID,...] を使います。",
       "期限変更では利用者が具体的な日付を明示した場合だけ提案し、日付を推測しないでください。担当者変更では利用者が変更先の担当者名を1人だけ明示し、担当者の置き換えを明確に依頼した場合に限り、その1人だけを新しい直接担当者として提案してください。追加割当や担当ロールの割当は変更しません。期限を解除する場合は、利用者が期限解除を明示した場合だけ due_at=null を提案してください。",
@@ -1656,6 +1703,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitTargetStatus = getExplicitTaskStatusTarget(message)
     const explicitTaskId = getExplicitTaskTargetId(message, allowedProposalTasks)
     const explicitDeadline = getExplicitTaskDeadlineTarget(message)
+    const explicitPriority = getExplicitTaskPriorityTarget(message)
     const explicitAssigneeId = getExplicitTaskAssigneeTarget(message, allowedUsers)
     const proposal = extracted.proposal
     const operationProposal =
@@ -1667,6 +1715,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
           ? isExplicitTaskCreateIntent(message) ? proposal : null
           : proposal?.type === "task.status.update"
         ? explicitTargetStatus === proposal.target_status && explicitTaskId === proposal.task_id ? proposal : null
+        : proposal?.type === "task.priority.update"
+          ? explicitPriority === proposal.target_priority && explicitTaskId === proposal.task_id ? proposal : null
         : proposal?.type === "task.deadline.update"
           ? (proposal.target_due_at === null
               ? explicitDeadline === "__clear__"
