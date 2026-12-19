@@ -262,7 +262,9 @@ describe("AI user memories", () => {
       headers: { Cookie: owner.cookie, "Content-Type": "application/json" },
       body: JSON.stringify({ content: "最初の内容", category: "other" }),
     });
-    const memoryId = (await created.json() as { memory: { id: string } }).memory.id;
+    const createdBody = await created.json() as { memory: { id: string; updated_at: string } }
+    const memoryId = createdBody.memory.id
+    const originalUpdatedAt = createdBody.memory.updated_at
     const foreignUpdate = await SELF.fetch("http://example.com/api/ai/memories/" + memoryId, {
       method: "PUT",
       headers: { Cookie: other.cookie, "Content-Type": "application/json" },
@@ -276,6 +278,18 @@ describe("AI user memories", () => {
     });
     expect(updated.status).toBe(200);
     expect((await updated.json() as { memory: { content: string; category: string } }).memory).toMatchObject({ content: "更新後の内容", category: "decision" });
+    const staleUpdate = await SELF.fetch("http://example.com/api/ai/memories/" + memoryId, {
+      method: "PUT",
+      headers: { Cookie: owner.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        content: "古い提案による上書き",
+        category: "decision",
+        expected_updated_at: originalUpdatedAt,
+      }),
+    });
+    expect(staleUpdate.status).toBe(409);
+    const stillUpdated = await env.DB.prepare("SELECT content FROM ai_user_memories WHERE id = ?").bind(memoryId).first<{ content: string }>();
+    expect(stillUpdated?.content).toBe("更新後の内容");
     const foreignDelete = await SELF.fetch("http://example.com/api/ai/memories/" + memoryId, { method: "DELETE", headers: { Cookie: other.cookie } });
     expect(foreignDelete.status).toBe(404);
     const deleted = await SELF.fetch("http://example.com/api/ai/memories/" + memoryId, { method: "DELETE", headers: { Cookie: owner.cookie } });
