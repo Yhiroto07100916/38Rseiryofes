@@ -353,6 +353,9 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     return jsonError("This operation requires approval by another operator", 403)
   }
   if (!important && operation.user_id !== userId) return jsonError("Operation not found", 404)
+  if (operation.status === "approved" && operation.approved_by !== userId) {
+    return jsonError("Only the approving operator can retry this operation", 403)
+  }
   const requiredPermission = operation.operation_type === "calendar.event.create"
     ? "schedule.create"
     : operation.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
