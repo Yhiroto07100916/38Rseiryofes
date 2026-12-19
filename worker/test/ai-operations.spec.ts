@@ -165,9 +165,6 @@ describe("AI approval-gated operations", () => {
     await env.DB.prepare(
       "INSERT INTO site_settings (key, value) VALUES ('ai_approval_settings', ?)",
     ).bind(JSON.stringify({ calendar: true })).run();
-    await env.DB.prepare(
-      "INSERT INTO user_permissions (user_id, permission_id, effect) SELECT ?, id, 'allow' FROM permissions WHERE key = 'schedule.create'",
-    ).bind(reviewer.userId).run();
 
     const proposed = await SELF.fetch("http://example.com/api/ai/operations", {
       method: "POST",
