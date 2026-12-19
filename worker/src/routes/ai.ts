@@ -1546,12 +1546,21 @@ export async function handleAi(
     }
 
     if (request.method === "DELETE") {
-      const result = await env.DB.prepare(
-        "DELETE FROM ai_conversations WHERE id = ? AND user_id = ?",
-      ).bind(conversationId, auth.user.id).run()
-      if (result.meta.changes !== 1) {
+      const conversation = await env.DB.prepare(
+        "SELECT id FROM ai_conversations WHERE id = ? AND user_id = ?",
+      ).bind(conversationId, auth.user.id).first<{ id: string }>()
+      if (!conversation) {
         return Response.json({ error: "Conversation not found" }, { status: 404 })
       }
+
+      await env.DB.batch([
+        env.DB.prepare(
+          "DELETE FROM ai_messages WHERE conversation_id = ?",
+        ).bind(conversationId),
+        env.DB.prepare(
+          "DELETE FROM ai_conversations WHERE id = ? AND user_id = ?",
+        ).bind(conversationId, auth.user.id),
+      ])
       return Response.json({ success: true })
     }
   }
