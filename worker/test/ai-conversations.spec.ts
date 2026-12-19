@@ -1,0 +1,144 @@
+declare const __D1_MIGRATIONS__: string;
+
+import { applyD1Migrations, env, SELF } from "cloudflare:test";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+
+beforeAll(async () => {
+  const migrations = JSON.parse(__D1_MIGRATIONS__);
+  await applyD1Migrations(env.DB, migrations);
+});
+
+const fixtures: Array<{
+  userId: string;
+  sessionId: string;
+  conversationId: string;
+  messageId: string;
+}> = [];
+
+async function createFixture(label: string) {
+  const fixture = {
+    userId: crypto.randomUUID(),
+    sessionId: crypto.randomUUID(),
+    conversationId: crypto.randomUUID(),
+    messageId: crypto.randomUUID(),
+  };
+  fixtures.push(fixture);
+
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO users (id, student_number, name) VALUES (?, ?, ?)",
+    ).bind(fixture.userId, `ai-conversation-${fixture.userId}`, label),
+    env.DB.prepare(
+      "INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, datetime('now', '+1 day'))",
+    ).bind(fixture.sessionId, fixture.userId),
+    env.DB.prepare(
+      "INSERT INTO ai_conversations (id, user_id, title) VALUES (?, ?, ?)",
+    ).bind(fixture.conversationId, fixture.userId, `${label}の会話`),
+    env.DB.prepare(
+      "INSERT INTO ai_messages (id, conversation_id, role, content) VALUES (?, ?, 'assistant', ?)",
+    ).bind(fixture.messageId, fixture.conversationId, `${label}のメッセージ`),
+  ]);
+
+  return { ...fixture, cookie: `session_id=${fixture.sessionId}` };
+}
+
+afterEach(async () => {
+  for (const fixture of fixtures.splice(0)) {
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM ai_conversations WHERE id = ?").bind(fixture.conversationId),
+      env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(fixture.sessionId),
+      env.DB.prepare("DELETE FROM users WHERE id = ?").bind(fixture.userId),
+    ]);
+  }
+});
+
+describe("AI conversation ownership", () => {
+  it("lists only conversations owned by the authenticated user", async () => {
+    const owner = await createFixture("所有者");
+    const other = await createFixture("別の利用者");
+
+    const response = await SELF.fetch("http://example.com/api/ai/conversations", {
+      headers: { Cookie: owner.cookie },
+    });
+
+    expect(response.status).toBe(200);
+    const body = await response.json() as {
+      conversations: Array<{ id: string; title: string }>;
+    };
+    expect(body.conversations.map(item => item.id)).toContain(owner.conversationId);
+    expect(body.conversations.map(item => item.id)).not.toContain(other.conversationId);
+  });
+
+  it("returns 404 when another user tries to read a conversation", async () => {
+    const owner = await createFixture("所有者");
+    const other = await createFixture("別の利用者");
+
+    const response = await SELF.fetch(
+      `http://example.com/api/ai/conversations/${owner.conversationId}`,
+      { headers: { Cookie: other.cookie } },
+    );
+
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "Conversation not found" });
+  });
+
+  it("does not delete another user's conversation or messages", async () => {
+    const owner = await createFixture("所有者");
+    const other = await createFixture("別の利用者");
+
+    const response = await SELF.fetch(
+      `http://example.com/api/ai/conversations/${owner.conversationId}`,
+      { method: "DELETE", headers: { Cookie: other.cookie } },
+    );
+
+    expect(response.status).toBe(404);
+    expect(await env.DB.prepare(
+      "SELECT id FROM ai_conversations WHERE id = ? AND user_id = ?",
+    ).bind(owner.conversationId, owner.userId).first()).not.toBeNull();
+    expect(await env.DB.prepare(
+      "SELECT id FROM ai_messages WHERE id = ? AND conversation_id = ?",
+    ).bind(owner.messageId, owner.conversationId).first()).not.toBeNull();
+  });
+
+  it("deletes the owner's conversation and its messages together", async () => {
+    const owner = await createFixture("所有者");
+
+    const response = await SELF.fetch(
+      `http://example.com/api/ai/conversations/${owner.conversationId}`,
+      { method: "DELETE", headers: { Cookie: owner.cookie } },
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true });
+    expect(await env.DB.prepare(
+      "SELECT id FROM ai_conversations WHERE id = ?",
+    ).bind(owner.conversationId).first()).toBeNull();
+    expect(await env.DB.prepare(
+      "SELECT id FROM ai_messages WHERE id = ?",
+    ).bind(owner.messageId).first()).toBeNull();
+  });
+
+  it("rejects a chat request that references another user's conversation before reserving usage", async () => {
+    const owner = await createFixture("所有者");
+    const other = await createFixture("別の利用者");
+
+    const response = await SELF.fetch("http://example.com/api/ai/chat", {
+      method: "POST",
+      headers: {
+        Cookie: other.cookie,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        conversation_id: owner.conversationId,
+        message: "この会話を続けて",
+      }),
+    });
+
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "Conversation not found" });
+    const usageDate = new Date().toISOString().slice(0, 10);
+    expect(await env.DB.prepare(
+      "SELECT request_count FROM ai_usage_daily WHERE user_id = ? AND usage_date = ?",
+    ).bind(other.userId, usageDate).first()).toBeNull();
+  });
+});
