@@ -1448,6 +1448,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
           "INNER JOIN user_roles ur ON ur.role_id = tr.role_id " +
           "INNER JOIN users u ON u.id = ur.user_id " +
           "WHERE tr.task_id IN (" + proposalTaskItems.map(() => "?").join(", ") + ") " +
+          "AND NOT EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = tr.task_id AND ta.user_id = u.id) " +
           "GROUP BY tr.task_id, u.id, u.name, u.nickname" +
           "), ranked AS (" +
           "SELECT candidates.*, ROW_NUMBER() OVER (PARTITION BY task_id ORDER BY name, id) AS candidate_rank, " +
@@ -1516,7 +1517,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "進捗変更は type=task.status.update と status=todo|in_progress|review|done、期限変更は type=task.deadline.update と due_at=YYYY-MM-DD または null、担当者変更は type=task.assignees.update と assignee_user_ids=[ユーザーID,...] を使います。",
       "期限変更では利用者が具体的な日付を明示した場合だけ提案し、日付を推測しないでください。担当者変更では利用者が変更先の担当者名を1人だけ明示し、担当者の置き換えを明確に依頼した場合に限り、その1人だけを新しい直接担当者として提案してください。追加割当や担当ロールの割当は変更しません。期限を解除する場合は、利用者が期限解除を明示した場合だけ due_at=null を提案してください。",
       "対象タスク名がメッセージに明記されていない、変更内容が曖昧、複数候補、権限がない場合は操作提案タグを絶対に出さないでください。会話だけで変更を実行したと主張してはいけません。",
-      "role_member_candidates は対象タスクの担当ロールに所属する利用者だけを、tasks.assign権限がある場合に限って示します。担当候補を尋ねられた場合はこの候補を根拠として提示できますが、ロール所属は本人の対応可能性・能力・現在の空き時間・作業負荷を示しません。候補を順位付けせず、担当者の決定や変更を勝手に行わないでください。候補が空なら根拠のある候補者はいないと伝えてください。role_member_candidates_truncated が true の場合は候補が一部のみであることを明示してください。",
+      "role_member_candidates は対象タスクの担当ロールに所属し、かつ現在の直接担当者ではない利用者だけを、tasks.assign権限がある場合に限って示します。担当候補を尋ねられた場合はこの候補を根拠として提示できますが、ロール所属は本人の対応可能性・能力・現在の空き時間・作業負荷を示しません。候補を順位付けせず、担当者の決定や変更を勝手に行わないでください。候補が空なら根拠のある候補者はいないと伝えてください。role_member_candidates_truncated が true の場合は候補が一部のみであることを明示してください。",
+      "期限候補は、明示された日程・依存関係などの根拠がコンテキストにない限り具体的な日付を提案しないでください。予定の空きや作業量を推測して期限を決めてはいけません。根拠が足りなければ必要な確認事項を質問してください。",
       "操作提案に使えるタスクと操作権限:",
       JSON.stringify(allowedProposalTasks),
       "担当者変更に指定できるユーザー（tasks.assign権限がある場合のみ）:",
