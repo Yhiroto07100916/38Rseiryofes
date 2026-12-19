@@ -373,6 +373,14 @@ export function getExplicitTaskTargetId(
   return matches.length === 1 ? matches[0].id : null
 }
 
+export function isExplicitTaskCreateIntent(message: string): boolean {
+  const hasTaskNoun = /タスク|TODO|やること/.test(message)
+  const hasCreateVerb = /作成して|作って|追加して|登録して|タスクにして|作成をお願い|追加をお願い|登録をお願い/.test(message)
+  const hasScope = /クラス全体|クラス向け|クラスの|代表者向け|代表者用|代表者の/.test(message)
+  const asksForInformation = /方法|やり方|仕組み|どうすれば|どうやって|教えて|可能|できる/.test(message)
+  return hasTaskNoun && hasCreateVerb && hasScope && !asksForInformation
+}
+
 export function isExplicitCalendarCreateIntent(message: string): boolean {
   const hasEventNoun = /予定|スケジュール|カレンダー|会議|打ち合わせ|リハーサル/.test(message)
   const hasCreateVerb = /作成して|作って|追加して|登録して|入れて|設定して|作成をお願い|追加をお願い|登録をお願い/.test(message)
@@ -1611,7 +1619,9 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const operationProposal =
       proposal?.type === "calendar.event.create"
         ? isExplicitCalendarCreateIntent(message) ? proposal : null
-        : proposal?.type === "task.status.update"
+        : proposal?.type === "task.create"
+          ? isExplicitTaskCreateIntent(message) ? proposal : null
+          : proposal?.type === "task.status.update"
         ? explicitTargetStatus === proposal.target_status && explicitTaskId === proposal.task_id ? proposal : null
         : proposal?.type === "task.deadline.update"
           ? (proposal.target_due_at === null
