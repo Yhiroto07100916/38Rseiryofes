@@ -457,10 +457,15 @@ describe("AI authorized context", () => {
         expect.objectContaining({
           id: fixture.taskIds[2],
           href: `/tasks/class/${encodeURIComponent(fixture.taskIds[2])}`,
+          detail: expect.stringContaining("優先度：中"),
         }),
       ]),
     )
     expect(overdueTaskRecommendation?.evidence_note).toContain("最大3件")
+    const unassignedTaskRecommendation = result.recommendations.find(item => item.id === "unassigned_tasks")
+    expect(unassignedTaskRecommendation?.evidence_records?.length).toBeGreaterThan(0)
+    expect(unassignedTaskRecommendation?.evidence_records?.every(record => record.detail.includes("担当未設定"))).toBe(true)
+    expect(unassignedTaskRecommendation?.evidence_note).toContain("最大3件")
     const overdueSubmissionRecommendation = result.recommendations.find(item => item.id === "overdue_submissions")
     expect(overdueSubmissionRecommendation?.evidence_records).toEqual([
       expect.objectContaining({
