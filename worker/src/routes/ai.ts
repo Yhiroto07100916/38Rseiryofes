@@ -442,9 +442,9 @@ export function extractOperationProposal(
           type: "task.create",
           title: parsed.title.trim(),
           description: typeof parsed.description === "string" && parsed.description.trim() ? parsed.description.trim() : null,
-          scope: parsed.scope,
-          priority: parsed.priority === undefined ? "medium" : parsed.priority,
-          due_at: dueAt,
+          scope: parsed.scope as "class" | "class_representative",
+          priority: (parsed.priority === undefined ? "medium" : parsed.priority) as "low" | "medium" | "high" | "urgent",
+          due_at: dueAt as string | null,
           reason,
         },
       }
