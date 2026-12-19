@@ -392,7 +392,7 @@ export function extractOperationProposal(
 
     if (type === "task.assignees.update" && task.allowed_operations.includes(type) &&
         Array.isArray(parsed.assignee_user_ids) &&
-        parsed.assignee_user_ids.length <= 10 &&
+        parsed.assignee_user_ids.length === 1 &&
         parsed.assignee_user_ids.every(id => typeof id === "string" && allowedUsers.some(user => user.id === id))) {
       const targetIds = [...new Set(parsed.assignee_user_ids as string[])].sort()
       const currentIds = task.assignees.map(user => user.id).sort()
