@@ -165,9 +165,6 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
   if (!(await hasPermission(env, userId, requiredPermission))) {
     return jsonError(`Forbidden: ${requiredPermission} permission required`, 403)
   }
-  if (typeof body.task_id !== "string" || !body.task_id.trim()) return jsonError("task_id is required", 400)
-
-  const taskId = body.task_id.trim()
   let sourceMessageId: string | null = null
   if (body.source_message_id !== undefined && body.source_message_id !== null) {
     if (typeof body.source_message_id !== "string" || !body.source_message_id.trim()) {
@@ -265,6 +262,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     }, { status: 201 })
   }
 
+  if (typeof body.task_id !== "string" || !body.task_id.trim()) return jsonError("task_id is required", 400)
+  const taskId = body.task_id.trim()
   if (!(await canAccessTask(env, userId, taskId))) return jsonError("Task not found or not accessible", 404)
   const task = await env.DB.prepare(
     "SELECT id, title, status, due_at FROM tasks WHERE id = ?",
