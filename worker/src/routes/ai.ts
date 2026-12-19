@@ -88,6 +88,13 @@ interface AiSource {
 
 type AiRecommendationPriority = "high" | "medium" | "low"
 
+interface AiRecommendationEvidence {
+  id: string
+  title: string
+  href: string
+  detail: string
+}
+
 interface AiRecommendation {
   id: string
   priority: AiRecommendationPriority
@@ -96,6 +103,7 @@ interface AiRecommendation {
   evidence: string
   action: string
   source_types: AiSource["type"][]
+  evidence_records?: AiRecommendationEvidence[]
 }
 
 function buildOperationalRecommendations(
@@ -1079,6 +1087,88 @@ export async function getAuthorizedContext(
   }
 
   const recommendations = buildOperationalRecommendations(crossDomainSignals)
+  const taskItems = (context.tasks as {
+    items?: Array<{
+      id: string
+      title: string
+      status: string
+      due_at: string | null
+      assignees?: Array<{ id: string }>
+      assigned_roles?: Array<{ id: string; name: string }>
+    }>
+    truncated?: boolean
+  } | undefined)?.items ?? []
+  const submissionItems = (context.submissions as {
+    items?: Array<{
+      id: string
+      title: string
+      due_at: string | null
+      status: string
+      destination?: string
+      assigned_role_name?: string | null
+    }>
+    truncated?: boolean
+  } | undefined)?.items ?? []
+  const nowTime = now.getTime()
+  const sevenDaysTime = nowTime + 7 * 24 * 60 * 60 * 1000
+  const isOpenTask = (task: { status: string }) => task.status !== "done"
+  const taskEvidence = (task: typeof taskItems[number]) => ({
+    id: task.id,
+    title: task.title,
+    href: "/tasks",
+    detail: [
+      task.due_at ? `期限：${task.due_at.slice(0, 10)}` : "期限未設定",
+      task.status === "todo" ? "未着手" : task.status === "in_progress" ? "進行中" : task.status === "review" ? "確認待ち" : task.status,
+      task.assigned_roles?.length ? `担当ロール：${task.assigned_roles.map(role => role.name).join("・")}` : "",
+    ].filter(Boolean).join(" · "),
+  })
+  const submissionEvidence = (item: typeof submissionItems[number]) => ({
+    id: item.id,
+    title: item.title,
+    href: `/submissions/${encodeURIComponent(item.id)}`,
+    detail: [
+      item.due_at ? `期限：${item.due_at.slice(0, 10)}` : "期限未設定",
+      item.destination ? `提出先：${item.destination}` : "",
+      item.assigned_role_name ? `担当：${item.assigned_role_name}` : "",
+    ].filter(Boolean).join(" · "),
+  })
+  for (const recommendation of recommendations) {
+    if (recommendation.source_types.includes("tasks")) {
+      const matchedTasks = taskItems.filter(task => {
+        if (!isOpenTask(task)) return false
+        const dueTime = task.due_at ? Date.parse(task.due_at) : Number.NaN
+        switch (recommendation.id) {
+          case "overdue_tasks":
+            return Number.isFinite(dueTime) && dueTime < nowTime
+          case "role_overdue_tasks":
+            return Boolean(task.assigned_roles?.length) && Number.isFinite(dueTime) && dueTime < nowTime
+          case "role_tasks_due_soon":
+            return Boolean(task.assigned_roles?.length) && Number.isFinite(dueTime) && dueTime >= nowTime && dueTime < sevenDaysTime
+          case "tasks_due_soon":
+            return Number.isFinite(dueTime) && dueTime >= nowTime && dueTime < sevenDaysTime
+          case "unassigned_tasks":
+            return !task.assignees?.length && !task.assigned_roles?.length
+          case "tasks_without_deadline":
+            return !task.due_at
+          default:
+            return false
+        }
+      })
+      recommendation.evidence_records = matchedTasks.slice(0, 3).map(taskEvidence)
+    } else if (recommendation.source_types.includes("submissions")) {
+      const matchedSubmissions = submissionItems.filter(item => {
+        if (item.status === "completed" || item.status === "cancelled" || !item.due_at) return false
+        const dueTime = Date.parse(item.due_at)
+        if (!Number.isFinite(dueTime)) return false
+        return recommendation.id === "overdue_submissions"
+          ? dueTime < nowTime
+          : recommendation.id === "submissions_due_soon"
+            ? dueTime >= nowTime && dueTime < sevenDaysTime
+            : false
+      })
+      recommendation.evidence_records = matchedSubmissions.slice(0, 3).map(submissionEvidence)
+    }
+  }
   return { context, sources, recommendations }
 }
 
