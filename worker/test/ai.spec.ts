@@ -460,7 +460,7 @@ describe("AI authorized context", () => {
         }),
       ]),
     )
-    expect(overdueTaskRecommendation?.evidence_note).toBeUndefined()
+    expect(overdueTaskRecommendation?.evidence_note).toContain("最大3件")
     const overdueSubmissionRecommendation = result.recommendations.find(item => item.id === "overdue_submissions")
     expect(overdueSubmissionRecommendation?.evidence_records).toEqual([
       expect.objectContaining({
