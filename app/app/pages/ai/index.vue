@@ -34,13 +34,25 @@
     </v-alert>
 
     <v-card rounded="xl" variant="outlined" class="mb-4">
-      <v-card-title class="d-flex align-center justify-space-between">
+      <v-card-title class="d-flex align-center justify-space-between flex-wrap ga-2">
         <span class="text-subtitle-1 font-weight-bold">保存した記憶</span>
-        <v-chip size="small" variant="tonal">{{ memories.length }} / 30</v-chip>
+        <div class="d-flex align-center ga-2">
+          <v-chip size="small" variant="tonal">{{ memories.length }} / 30</v-chip>
+          <v-switch
+            :model-value="memoryEnabled"
+            color="primary"
+            density="compact"
+            hide-details
+            :disabled="memoryBusy || memoriesLoading"
+            label="AIでの利用"
+            @update:model-value="setMemoryEnabled"
+          />
+        </div>
       </v-card-title>
       <v-card-text>
         <p class="text-body-2 text-medium-emphasis mb-3">
-          ここに自分で入力して保存した情報だけを、今後の会話で参照する機能です。パスワードや個人情報など、機微な内容は保存しないでください。
+          ここに自分で入力して保存した情報だけを、今後の会話で参照する機能です。利用を一時停止しても記憶自体は残ります。パスワードや個人情報など、機微な内容は保存しないでください。
+          <span v-if="!memoryEnabled" class="d-block font-weight-medium mt-1">現在、保存した記憶はAIの回答に利用されません。</span>
         </p>
         <v-textarea
           v-model="memoryDraft"
@@ -72,6 +84,15 @@
           </v-btn>
           <v-btn variant="text" :loading="memoriesLoading" @click="loadMemories">
             更新
+          </v-btn>
+          <v-btn
+            v-if="memories.length"
+            color="error"
+            variant="text"
+            :disabled="memoryBusy"
+            @click="deleteAllMemories"
+          >
+            全件削除
           </v-btn>
         </div>
         <v-alert v-if="memoryError" type="error" variant="tonal" density="compact" class="mt-3">{{ memoryError }}</v-alert>
@@ -814,6 +835,7 @@ interface AiOperationEvent {
 const { apiFetch } = useApi()
 const conversations = ref<AiConversation[]>([])
 const memories = ref<AiMemory[]>([])
+const memoryEnabled = ref(true)
 const memoryReferenceCount = ref(0)
 const memoriesLoading = ref(false)
 const memoryBusy = ref(false)
@@ -1229,8 +1251,9 @@ async function loadMemories() {
   memoriesLoading.value = true
   memoryError.value = ''
   try {
-    const response = await apiFetch<{ memories: AiMemory[] }>('/api/ai/memories')
+    const response = await apiFetch<{ memories: AiMemory[]; enabled?: boolean }>('/api/ai/memories')
     memories.value = response.memories
+    memoryEnabled.value = response.enabled !== false
   } catch {
     memoryError.value = '保存した記憶を読み込めませんでした。'
   } finally {
@@ -1284,6 +1307,41 @@ async function saveMemoryEdit() {
     await loadMemories()
   } catch (error: unknown) {
     memoryError.value = error instanceof Error ? error.message : '記憶を更新できませんでした。'
+  } finally {
+    memoryBusy.value = false
+  }
+}
+
+async function setMemoryEnabled(value: boolean | null) {
+  if (typeof value !== 'boolean' || memoryBusy.value) return
+  const previous = memoryEnabled.value
+  memoryEnabled.value = value
+  memoryBusy.value = true
+  memoryError.value = ''
+  try {
+    const response = await apiFetch<{ enabled: boolean }>('/api/ai/memories', {
+      method: 'PUT',
+      body: { enabled: value },
+    })
+    memoryEnabled.value = response.enabled
+  } catch {
+    memoryEnabled.value = previous
+    memoryError.value = '記憶の利用設定を変更できませんでした。'
+  } finally {
+    memoryBusy.value = false
+  }
+}
+
+async function deleteAllMemories() {
+  if (memoryBusy.value || !memories.value.length) return
+  if (!window.confirm('保存した記憶をすべて削除しますか？この操作は元に戻せません。')) return
+  memoryBusy.value = true
+  memoryError.value = ''
+  try {
+    await apiFetch('/api/ai/memories', { method: 'DELETE' })
+    memories.value = []
+  } catch {
+    memoryError.value = '記憶を全件削除できませんでした。'
   } finally {
     memoryBusy.value = false
   }
