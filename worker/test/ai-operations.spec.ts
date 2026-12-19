@@ -157,6 +157,21 @@ describe("AI approval-gated operations", () => {
       description: "音響と照明の確認",
       created_by: fixture.userId,
     });
+
+    const repeatedApproval = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: fixture.cookie } },
+    );
+    expect(repeatedApproval.status).toBe(200);
+    expect(await repeatedApproval.json()).toMatchObject({
+      operation: { id: body.operation.id, status: "executed" },
+    });
+    expect(await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM calendar_events WHERE id = ?",
+    ).bind(body.operation.resource_id).first<{ count: number }>()).toMatchObject({ count: 1 });
+    expect(await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM ai_operation_events WHERE operation_id = ? AND event_type = 'executed'",
+    ).bind(body.operation.id).first<{ count: number }>()).toMatchObject({ count: 1 });
   });
 
   it("requires a second operator when calendar operations are configured as important", async () => {
