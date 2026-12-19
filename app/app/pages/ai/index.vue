@@ -971,7 +971,7 @@ async function loadOperations() {
     operations.value = response.operations
     syncMessageOperationStatuses()
   } catch {
-    operationError.value = '操作履歴を読み込めませんでした。tasks.edit権限を確認してください。'
+    operationError.value = '操作履歴を読み込めませんでした。対象操作の権限を確認してください。'
   } finally {
     operationsLoading.value = false
   }
