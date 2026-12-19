@@ -263,7 +263,7 @@ describe("AI user memories", () => {
       body: JSON.stringify({ content: "最初の内容", category: "other" }),
     });
     const memoryId = (await created.json() as { memory: { id: string } }).memory.id;
-    const foreignUpdate = await SELF.fetch("/api/ai/memories/" + memoryId, {
+    const foreignUpdate = await SELF.fetch("http://example.com/api/ai/memories/" + memoryId, {
       method: "PUT",
       headers: { Cookie: other.cookie, "Content-Type": "application/json" },
       body: JSON.stringify({ content: "書き換え", category: "other" }),
