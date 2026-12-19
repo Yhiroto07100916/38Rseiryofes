@@ -104,6 +104,7 @@ interface AiRecommendation {
   action: string
   source_types: AiSource["type"][]
   evidence_records?: AiRecommendationEvidence[]
+  evidence_note?: string
 }
 
 function buildOperationalRecommendations(
@@ -540,7 +541,7 @@ export async function getAuthorizedContext(
         "ORDER BY CASE WHEN EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ?) " +
         "OR EXISTS (SELECT 1 FROM task_roles tr INNER JOIN user_roles ur ON ur.role_id = tr.role_id " +
         "WHERE tr.task_id = t.id AND ur.user_id = ?) THEN 0 ELSE 1 END, " +
-        "CASE WHEN t.due_at IS NULL THEN 1 ELSE 0 END, t.due_at ASC, t.updated_at DESC LIMIT 40",
+        "CASE WHEN t.due_at IS NULL THEN 1 ELSE 0 END, t.due_at ASC, t.updated_at DESC LIMIT 41",
       ).bind(userId, userId).all<{
         id: string
         title: string
@@ -764,7 +765,7 @@ export async function getAuthorizedContext(
         role_progress_truncated: roleProgressSummary.results.length > 20,
         role_progress_note: "担当ロールに紐づくタスクをロール別に集計しています。複数ロールに割り当てられたタスクは各ロールにそれぞれ計上されるため、ロール間の件数を合算して全体件数として扱わないでください。完了率は完了タスク数÷そのロールに紐づく全タスク数です。担当ロールは必ずしも班と同義ではありません。",
       },
-      items: tasks.results.map(task => {
+      items: tasks.results.slice(0, 40).map(task => {
         const assignedUsers = assigneesByTask.get(task.id) ?? []
         const assignedRoles = rolesByTask.get(task.id) ?? []
         return {
@@ -776,7 +777,7 @@ export async function getAuthorizedContext(
           assigned_to_current_user_role: assignedRoles.some(role => currentUserRoleIds.has(role.id)),
         }
       }),
-      truncated: tasks.results.length === 40,
+      truncated: tasks.results.length > 40,
     }
     sources.push({
       type: "tasks",
@@ -932,7 +933,7 @@ export async function getAuthorizedContext(
         "SELECT s.id, s.title, substr(s.description, 1, 300) AS description, " +
         "s.destination, s.due_at, s.status, s.updated_at, r.name AS assigned_role_name " +
         "FROM submissions s LEFT JOIN roles r ON r.id = s.assigned_role_id " +
-        "ORDER BY CASE WHEN s.due_at IS NULL THEN 1 ELSE 0 END, s.due_at ASC, s.updated_at DESC LIMIT 20",
+        "ORDER BY CASE WHEN s.due_at IS NULL THEN 1 ELSE 0 END, s.due_at ASC, s.updated_at DESC LIMIT 21",
       ).all<{
         id: string
         title: string
@@ -974,8 +975,8 @@ export async function getAuthorizedContext(
         overdue_open_count: Number(overdue?.overdue_open_count ?? 0),
         due_next_7_days_open_count: Number(overdue?.due_next_7_days_open_count ?? 0),
       },
-      items: submissions.results,
-      truncated: submissions.results.length === 20,
+      items: submissions.results.slice(0, 20),
+      truncated: submissions.results.length > 20,
     }
     sources.push({
       type: "submissions",
@@ -1110,6 +1111,8 @@ export async function getAuthorizedContext(
     }>
     truncated?: boolean
   } | undefined)?.items ?? []
+  const taskItemsTruncated = Boolean((context.tasks as { truncated?: boolean } | undefined)?.truncated)
+  const submissionItemsTruncated = Boolean((context.submissions as { truncated?: boolean } | undefined)?.truncated)
   const nowTime = now.getTime()
   const sevenDaysTime = nowTime + 7 * 24 * 60 * 60 * 1000
   const isOpenTask = (task: { status: string }) => task.status !== "done"
@@ -1156,6 +1159,9 @@ export async function getAuthorizedContext(
         }
       })
       recommendation.evidence_records = matchedTasks.slice(0, 3).map(taskEvidence)
+      if (taskItemsTruncated || matchedTasks.length > 3) {
+        recommendation.evidence_note = "対象レコードは最大3件の抜粋です。タスクの参照サンプルにも上限があるため、全件表示ではありません。"
+      }
     } else if (recommendation.source_types.includes("submissions")) {
       const matchedSubmissions = submissionItems.filter(item => {
         if (item.status === "completed" || item.status === "cancelled" || !item.due_at) return false
@@ -1168,6 +1174,9 @@ export async function getAuthorizedContext(
             : false
       })
       recommendation.evidence_records = matchedSubmissions.slice(0, 3).map(submissionEvidence)
+      if (submissionItemsTruncated || matchedSubmissions.length > 3) {
+        recommendation.evidence_note = "対象レコードは最大3件の抜粋です。提出物の参照サンプルにも上限があるため、全件表示ではありません。"
+      }
     }
   }
   return { context, sources, recommendations }
