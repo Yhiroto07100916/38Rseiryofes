@@ -67,6 +67,9 @@ async function createFixture() {
     env.DB.prepare(
       "INSERT INTO user_permissions (user_id, permission_id, effect) SELECT ?, id, 'allow' FROM permissions WHERE key = 'schedule.create'",
     ).bind(fixture.userId),
+    env.DB.prepare(
+      "INSERT INTO user_permissions (user_id, permission_id, effect) SELECT ?, id, 'allow' FROM permissions WHERE key = 'news.create'",
+    ).bind(fixture.userId),
   ]);
 
   await env.DB.prepare(
@@ -81,6 +84,7 @@ afterEach(async () => {
   for (const fixture of fixtures.splice(0)) {
     await env.DB.prepare("DELETE FROM ai_operations WHERE user_id = ?").bind(fixture.userId).run();
     await env.DB.prepare("DELETE FROM calendar_events WHERE created_by = ?").bind(fixture.userId).run();
+    await env.DB.prepare("DELETE FROM news WHERE created_by = ?").bind(fixture.userId).run();
     await env.DB.prepare("DELETE FROM tasks WHERE created_by = ? AND id != ?").bind(fixture.userId, fixture.taskId).run();
     await env.DB.prepare("DELETE FROM tasks WHERE id = ?").bind(fixture.taskId).run();
     await env.DB.prepare("DELETE FROM roles WHERE id = ?").bind(fixture.roleId).run();
@@ -203,6 +207,124 @@ describe("AI approval-gated operations", () => {
     expect(secondApproval.status).toBe(200);
     expect(await env.DB.prepare("SELECT created_by FROM tasks WHERE id = ?")
       .bind(body.operation.resource_id).first()).toMatchObject({ created_by: proposer.userId });
+  });
+
+  it("creates an AI-proposed news item only after approval and records the proposer", async () => {
+    const fixture = await createFixture();
+    const response = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "news.create",
+        title: "衣装合わせのお知らせ",
+        detail: "次回の活動で衣装合わせを行います。",
+        is_important: true,
+        source_message_id: fixture.sourceMessageId,
+      }),
+    });
+    expect(response.status).toBe(201);
+    const body = await response.json() as {
+      operation: { id: string; resource_id: string; status: string; payload: Record<string, unknown> };
+    };
+    expect(body.operation).toMatchObject({
+      status: "pending",
+      payload: {
+        title: "衣装合わせのお知らせ",
+        detail: "次回の活動で衣装合わせを行います。",
+        author: "AI操作テスト",
+        is_important: 1,
+      },
+    });
+    expect(await env.DB.prepare("SELECT id FROM news WHERE id = ?")
+      .bind(body.operation.resource_id).first()).toBeNull();
+
+    const approved = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: fixture.cookie } },
+    );
+    expect(approved.status).toBe(200);
+    expect(await approved.json()).toMatchObject({
+      operation: { id: body.operation.id, status: "executed" },
+    });
+    expect(await env.DB.prepare(
+      "SELECT title, detail, author, is_important, created_by FROM news WHERE id = ?",
+    ).bind(body.operation.resource_id).first()).toMatchObject({
+      title: "衣装合わせのお知らせ",
+      detail: "次回の活動で衣装合わせを行います。",
+      author: "AI操作テスト",
+      is_important: 1,
+      created_by: fixture.userId,
+    });
+
+    const repeatedApproval = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: fixture.cookie } },
+    );
+    expect(repeatedApproval.status).toBe(200);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS count FROM news WHERE id = ?")
+      .bind(body.operation.resource_id).first()).toMatchObject({ count: 1 });
+    expect(await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM ai_operation_events WHERE operation_id = ? AND event_type = 'executed'",
+    ).bind(body.operation.id).first()).toMatchObject({ count: 1 });
+  });
+
+  it("requires a different news operator when news operations are configured as important", async () => {
+    const proposer = await createFixture();
+    const reviewer = await createFixture();
+    await env.DB.prepare(
+      "INSERT INTO site_settings (key, value) VALUES ('ai_approval_settings', ?)",
+    ).bind(JSON.stringify({ news: true })).run();
+
+    const proposed = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: proposer.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "news.create",
+        title: "運営からのお知らせ",
+        detail: "次回の集合時間を確認してください。",
+      }),
+    });
+    expect(proposed.status).toBe(201);
+    const body = await proposed.json() as { operation: { id: string; resource_id: string } };
+
+    const selfApproval = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: proposer.cookie } },
+    );
+    expect(selfApproval.status).toBe(403);
+
+    const pendingForReviewer = await SELF.fetch(
+      "http://example.com/api/ai/operations",
+      { headers: { Cookie: reviewer.cookie } },
+    );
+    expect(await pendingForReviewer.json()).toMatchObject({
+      operations: [expect.objectContaining({ id: body.operation.id, can_approve: true })],
+    });
+
+    const secondApproval = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: reviewer.cookie } },
+    );
+    expect(secondApproval.status).toBe(200);
+    expect(await env.DB.prepare("SELECT created_by FROM news WHERE id = ?")
+      .bind(body.operation.resource_id).first()).toMatchObject({ created_by: proposer.userId });
+  });
+
+  it("requires news.create permission to propose news", async () => {
+    const fixture = await createFixture();
+    await env.DB.prepare(
+      "DELETE FROM user_permissions WHERE user_id = ? AND permission_id = (SELECT id FROM permissions WHERE key = 'news.create')",
+    ).bind(fixture.userId).run();
+    const response = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "news.create",
+        title: "権限テスト",
+        detail: "投稿権限がない場合は提案できません。",
+      }),
+    });
+    expect(response.status).toBe(403);
   });
 
   it("creates a calendar event only after explicit approval", async () => {
