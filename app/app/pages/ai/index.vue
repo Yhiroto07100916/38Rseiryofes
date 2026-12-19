@@ -418,13 +418,18 @@
                   <v-card-text class="py-3">
                     <div class="d-flex align-center ga-2 mb-2">
                       <v-icon icon="mdi-file-edit-outline" color="primary" />
-                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : message.operation_proposal.type === 'task.create' ? 'タスク作成の提案' : 'タスク変更の提案' }}</span>
+                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : message.operation_proposal.type === 'news.create' ? 'お知らせ作成の提案' : message.operation_proposal.type === 'task.create' ? 'タスク作成の提案' : 'タスク変更の提案' }}</span>
                       <v-spacer />
                       <v-chip size="x-small" color="info" variant="tonal">承認必須</v-chip>
                     </div>
-                    <div class="text-body-2 font-weight-medium">{{ message.operation_proposal.type === 'calendar.event.create' || message.operation_proposal.type === 'task.create' ? message.operation_proposal.title : message.operation_proposal.task_title }}</div>
+                    <div class="text-body-2 font-weight-medium">{{ message.operation_proposal.type === 'calendar.event.create' || message.operation_proposal.type === 'news.create' || message.operation_proposal.type === 'task.create' ? message.operation_proposal.title : message.operation_proposal.task_title }}</div>
                     <div class="text-body-2 mt-1">
                       {{ proposalSummary(message.operation_proposal) }}
+                    </div>
+                    <div v-if="message.operation_proposal.type === 'news.create'" class="text-caption text-medium-emphasis mt-1">
+                      <div>投稿者：{{ message.operation_proposal.author || '自分のプロフィール名' }}</div>
+                      <div>{{ message.operation_proposal.is_important ? '重要なお知らせ' : '通常のお知らせ' }}</div>
+                      <div class="mt-1 text-body-2">{{ message.operation_proposal.detail }}</div>
                     </div>
                     <div v-if="message.operation_proposal.type === 'task.create' && message.operation_proposal.description" class="text-caption text-medium-emphasis mt-1">
                       内容：{{ message.operation_proposal.description }}
@@ -687,10 +692,15 @@
 
     <v-dialog v-model="approveOperationDialog" max-width="440" :persistent="operationBusy">
       <v-card rounded="xl">
-        <v-card-title class="text-h6">{{ selectedOperation?.type === 'calendar.event.create' ? '予定を作成しますか？' : selectedOperation?.type === 'task.create' ? 'タスクを作成しますか？' : 'タスクの変更を実行しますか？' }}</v-card-title>
+        <v-card-title class="text-h6">{{ selectedOperation?.type === 'calendar.event.create' ? '予定を作成しますか？' : selectedOperation?.type === 'news.create' ? 'お知らせを作成しますか？' : selectedOperation?.type === 'task.create' ? 'タスクを作成しますか？' : 'タスクの変更を実行しますか？' }}</v-card-title>
         <v-card-text>
           <div class="font-weight-medium mb-2">{{ selectedOperation ? operationTitle(selectedOperation) : '' }}</div>
           {{ selectedOperation ? operationSummary(selectedOperation) : '' }}
+          <div v-if="selectedOperation?.type === 'news.create'" class="text-body-2 mt-2">
+            <div>投稿者：{{ selectedOperation.payload.author }}</div>
+            <div>{{ selectedOperation.payload.is_important === 1 ? '重要なお知らせ' : '通常のお知らせ' }}</div>
+            <div class="mt-2 whitespace-pre-wrap">{{ selectedOperation.payload.detail }}</div>
+          </div>
           <div v-if="selectedOperation?.type === 'task.create' && typeof selectedOperation.payload.description === 'string'" class="text-body-2 mt-2">
             内容：{{ selectedOperation.payload.description }}
           </div>
@@ -699,7 +709,7 @@
             <div v-if="selectedOperation.payload.location">場所：{{ selectedOperation.payload.location }}</div>
             <div v-if="selectedOperation.payload.description">内容：{{ selectedOperation.payload.description }}</div>
           </div>
-          {{ selectedOperation?.type === 'calendar.event.create' ? 'この操作はカレンダーに新しい予定を作成します。' : selectedOperation?.type === 'task.create' ? 'この操作は新しいタスクを作成します。' : 'この操作は実際のタスクに反映されます。' }}
+          {{ selectedOperation?.type === 'calendar.event.create' ? 'この操作はカレンダーに新しい予定を作成します。' : selectedOperation?.type === 'news.create' ? 'この操作はお知らせを新規作成し、閲覧権限のある利用者へ通知します。' : selectedOperation?.type === 'task.create' ? 'この操作は新しいタスクを作成します。' : 'この操作は実際のタスクに反映されます。' }}
         </v-card-text>
         <v-card-actions class="px-5 pb-4">
           <v-spacer />
@@ -793,6 +803,14 @@ type AiOperationProposal =
       target_assignee_names: string[]
       reason: string
     }
+      type: 'news.create'
+      title: string
+      detail: string
+      author: string | null
+      is_important: boolean
+      reason: string
+    }
+  | {
   | {
       type: 'calendar.event.create'
       title: string
@@ -882,7 +900,7 @@ interface AiAssigneeOption {
 
 interface AiOperation {
   id: string
-  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.deadline.update' | 'calendar.event.create'
+  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.deadline.update' | 'calendar.event.create' | 'news.create'
   task_id: string | null
   resource_id: string
   payload: Record<string, unknown>
@@ -1018,6 +1036,9 @@ function operationTitle(operation: AiOperation) {
   if (operation.type === 'calendar.event.create') {
     return typeof operation.payload.title === 'string' ? operation.payload.title : '新しい予定'
   }
+  if (operation.type === 'news.create') {
+    return typeof operation.payload.title === 'string' ? operation.payload.title : '新しいお知らせ'
+  }
   if (operation.type === 'task.create') {
     return typeof operation.payload.title === 'string' ? operation.payload.title : '新しいタスク'
   }
@@ -1044,6 +1065,9 @@ function deadlineLabel(value: unknown) {
 }
 
 function proposalSummary(proposal: AiOperationProposal) {
+  if (proposal.type === 'news.create') {
+    return `${proposal.is_important ? '重要' : '通常'} · 投稿者：${proposal.author || '自分のプロフィール名'}`
+  }
   if (proposal.type === 'task.create') {
     return `${proposal.scope === 'class_representative' ? '代表者向け' : 'クラス全体'} · 優先度：${priorityLabel(proposal.priority)} · 期限：${deadlineLabel(proposal.due_at)}`
   }
@@ -1062,6 +1086,9 @@ function proposalSummary(proposal: AiOperationProposal) {
 }
 
 function operationSummary(operation: AiOperation) {
+  if (operation.type === 'news.create') {
+    return `${operation.payload.is_important === 1 ? '重要' : '通常'} · 投稿者：${String(operation.payload.author ?? '')}`
+  }
   if (operation.type === 'task.create') {
     const scope = operation.payload.scope === 'class_representative' ? '代表者向け' : 'クラス全体'
     return `${scope} · 優先度：${priorityLabel(String(operation.payload.priority ?? 'medium'))} · 期限：${deadlineLabel(operation.payload.due_at)}`
@@ -1244,6 +1271,11 @@ async function createOperationFromMessage(message: AiMessage) {
           location: proposal.location,
           description: proposal.description,
           category_id: proposal.category_id,
+        } : proposal.type === 'news.create' ? {
+          title: proposal.title,
+          detail: proposal.detail,
+          author: proposal.author,
+          is_important: proposal.is_important,
         } : proposal.type === 'task.create' ? {
           title: proposal.title,
           description: proposal.description,
