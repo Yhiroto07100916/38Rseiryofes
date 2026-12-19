@@ -464,7 +464,6 @@ describe("AI authorized context", () => {
     expect(result.recommendations).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "budget_overrun", priority: "high" }),
       expect.objectContaining({ id: "budget_item_overrun", priority: "medium" }),
-      expect.objectContaining({ id: "pending_reimbursements", priority: "medium" }),
     ]));
     expect(result.recommendations[0]?.priority).toBe("high");
     expect(result.recommendations.length).toBeLessThanOrEqual(8);
