@@ -1330,17 +1330,23 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     ).bind(userMessageId, conversationId, message, now).run()
 
     const authorized = await getAuthorizedContext(env, userId)
-    const savedMemories = await env.DB.prepare(
-      "SELECT id, content, category, source_conversation_id, source_message_id, updated_at " +
-      "FROM ai_user_memories WHERE user_id = ? ORDER BY updated_at DESC LIMIT 20",
-    ).bind(userId).all<{
+    const memorySettings = await env.DB.prepare(
+      "SELECT enabled FROM ai_user_memory_settings WHERE user_id = ?",
+    ).bind(userId).first<{ enabled: number }>()
+    const memoryEnabled = memorySettings?.enabled !== 0
+    const savedMemories = memoryEnabled
+      ? await env.DB.prepare(
+          "SELECT id, content, category, source_conversation_id, source_message_id, updated_at " +
+          "FROM ai_user_memories WHERE user_id = ? ORDER BY updated_at DESC LIMIT 20",
+        ).bind(userId).all<{
       id: string
       content: string
       category: AiMemoryCategory
       source_conversation_id: string | null
       source_message_id: string | null
-      updated_at: string
-    }>()
+          updated_at: string
+        }>()
+      : { results: [] as Array<{ id: string; content: string; category: AiMemoryCategory; source_conversation_id: string | null; source_message_id: string | null; updated_at: string }> }
     const historyMessages: AiModelMessage[] = history.results
       .reverse()
       .map(item => ({ role: item.role, content: item.content.slice(0, 3000) }))
@@ -1514,13 +1520,35 @@ const MAX_AI_MEMORIES_PER_USER = 30
 
 async function handleAiMemories(request: Request, env: Env, userId: string, pathParts: string[]): Promise<Response> {
   if (pathParts.length === 0 && request.method === "GET") {
-    const result = await env.DB.prepare(
-      "SELECT id, content, category, source_conversation_id, source_message_id, created_at, updated_at " +
-      "FROM ai_user_memories WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?",
-    ).bind(userId, MAX_AI_MEMORIES_PER_USER).all()
-    return Response.json({ memories: result.results, limit: MAX_AI_MEMORIES_PER_USER })
+    const [result, settings] = await Promise.all([
+      env.DB.prepare(
+        "SELECT id, content, category, source_conversation_id, source_message_id, created_at, updated_at " +
+        "FROM ai_user_memories WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?",
+      ).bind(userId, MAX_AI_MEMORIES_PER_USER).all(),
+      env.DB.prepare("SELECT enabled FROM ai_user_memory_settings WHERE user_id = ?")
+        .bind(userId).first<{ enabled: number }>(),
+    ])
+    return Response.json({ memories: result.results, limit: MAX_AI_MEMORIES_PER_USER, enabled: settings?.enabled !== 0 })
   }
 
+  if (pathParts.length === 0 && request.method === "PUT") {
+    let body: { enabled?: unknown }
+    try { body = await request.json() } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }) }
+    if (typeof body?.enabled !== "boolean") return Response.json({ error: "enabled must be a boolean" }, { status: 400 })
+    const now = new Date().toISOString()
+    await env.DB.prepare(
+      "INSERT INTO ai_user_memory_settings (user_id, enabled, updated_at) VALUES (?, ?, ?) " +
+      "ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at",
+    ).bind(userId, body.enabled ? 1 : 0, now).run()
+    return Response.json({ enabled: body.enabled })
+  }
+
+  if (pathParts.length === 0 && request.method === "DELETE") {
+    await env.DB.prepare("DELETE FROM ai_user_memories WHERE user_id = ?").bind(userId).run()
+    return Response.json({ success: true })
+  }
+
+  if (pathParts.length === 0 && request.method === "GET") {
   if (pathParts.length === 0 && request.method === "POST") {
     let body: { content?: unknown; category?: unknown; source_conversation_id?: unknown; source_message_id?: unknown }
     try { body = await request.json() } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }) }
