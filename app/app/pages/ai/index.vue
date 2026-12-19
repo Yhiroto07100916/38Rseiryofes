@@ -29,18 +29,18 @@
       density="comfortable"
       class="mb-4"
     >
-      AIが自動でデータを変更することはありません。タスクの進捗変更は、提案内容を確認して「承認して実行」を押した場合のみ反映されます。
+      AIが自動でデータを変更することはありません。タスク変更や予定作成は、提案内容を確認して「承認して実行」を押した場合のみ反映されます。
       利用上限は1人1日5回、クラス全体で1日50回です。
     </v-alert>
 
     <v-card rounded="xl" variant="outlined" class="mb-4">
       <v-card-title class="d-flex align-center justify-space-between flex-wrap ga-2">
-        <span class="text-subtitle-1 font-weight-bold">タスク操作の提案・承認</span>
+        <span class="text-subtitle-1 font-weight-bold">AI操作の提案・承認</span>
         <v-chip size="small" color="info" variant="tonal">承認必須</v-chip>
       </v-card-title>
       <v-card-text>
         <p class="text-body-2 text-medium-emphasis mb-3">
-          進捗・直接担当者・期限の変更を提案できます。担当ロールは変更しません。提案の作成だけではタスクは変更されず、承認後にのみ反映されます（有効期限15分）。
+          進捗・直接担当者・期限の変更に加え、カレンダー予定の新規作成を提案できます。提案の作成だけではデータは変更されず、承認後にのみ反映されます（有効期限15分）。
         </p>
         <v-row dense align="center">
           <v-col cols="12">
@@ -882,6 +882,11 @@ function operationEventColor(type: AiOperationEvent['event_type']) {
 function operationEventDetail(event: AiOperationEvent) {
   const details = event.details
   if (event.event_type === 'proposed' || event.event_type === 'executed') {
+    if (typeof details.title === 'string' && typeof details.starts_at === 'string') {
+      const start = new Date(details.starts_at).toLocaleString('ja-JP')
+      const end = typeof details.ends_at === 'string' ? new Date(details.ends_at).toLocaleString('ja-JP') : '終了時刻未設定'
+      return details.title + ' · ' + start + ' ～ ' + end
+    }
     if (typeof details.from_status === 'string' && typeof details.to_status === 'string') {
       return `${statusLabel(details.from_status)} → ${statusLabel(details.to_status)}`
     }
