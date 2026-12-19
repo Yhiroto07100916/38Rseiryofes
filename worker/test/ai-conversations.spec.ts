@@ -142,3 +142,39 @@ describe("AI conversation ownership", () => {
     ).bind(other.userId, usageDate).first()).toBeNull();
   });
 });
+
+describe("AI chat input validation", () => {
+  it("rejects malformed, empty, and oversized messages without reserving usage", async () => {
+    const user = await createFixture("入力検証");
+    const headers = {
+      Cookie: user.cookie,
+      "Content-Type": "application/json",
+    };
+
+    const malformed = await SELF.fetch("http://example.com/api/ai/chat", {
+      method: "POST",
+      headers,
+      body: "{",
+    });
+    expect(malformed.status).toBe(400);
+
+    const empty = await SELF.fetch("http://example.com/api/ai/chat", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ message: "   " }),
+    });
+    expect(empty.status).toBe(400);
+
+    const oversized = await SELF.fetch("http://example.com/api/ai/chat", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ message: "あ".repeat(1201) }),
+    });
+    expect(oversized.status).toBe(400);
+
+    const usageDate = new Date().toISOString().slice(0, 10);
+    expect(await env.DB.prepare(
+      "SELECT request_count FROM ai_usage_daily WHERE user_id = ? AND usage_date = ?",
+    ).bind(user.userId, usageDate).first()).toBeNull();
+  });
+});
