@@ -3,7 +3,8 @@ import { createNotificationsForUsers } from "../lib/notifications"
 
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "calendar.event.create" | "news.create"
+type TaskPriority = "low" | "medium" | "high" | "urgent"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "task.priority.update" | "calendar.event.create" | "news.create"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -392,7 +393,16 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
   let expected: Record<string, unknown>
   let eventDetails: Record<string, unknown>
 
-  if (operationType === "task.status.update") {
+  if (operationType === "task.priority.update") {
+    if (body.priority !== "low" && body.priority !== "medium" &&
+        body.priority !== "high" && body.priority !== "urgent") {
+      return jsonError("Invalid task priority", 400)
+    }
+    if (task.priority === body.priority) return jsonError("Task already has the requested priority", 409)
+    payload = { priority: body.priority }
+    expected = { priority: task.priority }
+    eventDetails = { task_title: task.title, from_priority: task.priority, to_priority: body.priority }
+  } else if (operationType === "task.status.update") {
     if (typeof body.status !== "string" || !VALID_TASK_STATUSES.includes(body.status as TaskStatus)) {
       return jsonError("Invalid task status", 400)
     }
@@ -747,6 +757,32 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       }
     }
     result = { task_id: operation.resource_id, from_status: expectedStatus, to_status: targetStatus }
+  } else if (operation.operation_type === "task.priority.update") {
+    const targetPriority = payload.priority
+    const expectedPriority = expected.priority
+    const validPriorities: TaskPriority[] = ["low", "medium", "high", "urgent"]
+    if (typeof targetPriority !== "string" || !validPriorities.includes(targetPriority as TaskPriority) ||
+        typeof expectedPriority !== "string" || !validPriorities.includes(expectedPriority as TaskPriority)) {
+      return failOperation(env, userId, operation.id, "Stored operation priority is invalid")
+    }
+    const currentTask = await env.DB.prepare("SELECT priority FROM tasks WHERE id = ?")
+      .bind(operation.resource_id).first<{ priority: string }>()
+    if (currentTask?.priority !== targetPriority) {
+      if (currentTask?.priority !== expectedPriority) {
+        return failOperation(env, userId, operation.id, "Task priority changed after proposal; create a new proposal", 409)
+      }
+      const update = await env.DB.prepare(
+        "UPDATE tasks SET priority = ?, updated_at = ? WHERE id = ? AND priority = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')",
+      ).bind(targetPriority, now, operation.resource_id, expectedPriority, operation.id).run()
+      if (update.meta.changes !== 1) {
+        const latestTask = await env.DB.prepare("SELECT priority FROM tasks WHERE id = ?")
+          .bind(operation.resource_id).first<{ priority: string }>()
+        if (latestTask?.priority !== targetPriority) {
+          return failOperation(env, userId, operation.id, "Task priority changed after proposal; create a new proposal", 409)
+        }
+      }
+    }
+    result = { task_id: operation.resource_id, from_priority: expectedPriority, to_priority: targetPriority }
   } else if (operation.operation_type === "task.deadline.update") {
     const targetDeadline = payload.due_at
     const expectedDeadline = expected.due_at
