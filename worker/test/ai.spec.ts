@@ -2,7 +2,7 @@ declare const __D1_MIGRATIONS__: string;
 
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { buildOperationalRecommendations, extractOperationProposal, getAuthorizedContext, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent } from "../src/routes/ai";
+import { buildOperationalRecommendations, extractOperationProposal, getAuthorizedContext, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent } from "../src/routes/ai";
 
 describe("AI operational recommendations", () => {
   it("keeps role-specific recommendations distinct when multiple roles share a signal key", () => {
@@ -43,7 +43,7 @@ const fixtures: Array<{
 
 async function createContextFixture() {
   const fixture = {
-    userIds: [crypto.randomUUID(), crypto.randomUUID()],
+    userIds: [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()],
     roleId: crypto.randomUUID(),
     taskId: crypto.randomUUID(),
     taskIds: [] as string[],
@@ -70,11 +70,14 @@ async function createContextFixture() {
       "INSERT INTO users (id, student_number, name, nickname) VALUES (?, ?, ?, ?)",
     ).bind(otherUserId, `ai-test-${otherUserId}`, "別の担当者", null),
     env.DB.prepare(
+      "INSERT INTO users (id, student_number, name, nickname) VALUES (?, ?, ?, ?)",
+    ).bind(fixture.userIds[2], `ai-test-${fixture.userIds[2]}`, "ロール所属候補", "候補者"),
+    env.DB.prepare(
       "INSERT INTO roles (id, name, description) VALUES (?, ?, ?)",
     ).bind(fixture.roleId, `AIテストロール-${fixture.roleId}`, "AIコンテキストテスト"),
     env.DB.prepare(
-      "INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)",
-    ).bind(actorId, fixture.roleId),
+      "INSERT INTO user_roles (user_id, role_id) VALUES (?, ?), (?, ?)",
+    ).bind(actorId, fixture.roleId, fixture.userIds[2], fixture.roleId),
     ...fixture.taskIds.map((taskId, index) => {
       const status = index === 1 ? "done" : "todo";
       const priority = index === 4 ? "high" : "medium";
@@ -183,8 +186,7 @@ afterEach(async () => {
       env.DB.prepare("DELETE FROM user_roles WHERE role_id = ?").bind(fixture.roleId),
       env.DB.prepare("DELETE FROM roles WHERE id = ?").bind(fixture.roleId),
       env.DB.prepare("DELETE FROM user_permissions WHERE user_id = ?").bind(fixture.userIds[0]),
-      env.DB.prepare("DELETE FROM users WHERE id = ?").bind(fixture.userIds[0]),
-      env.DB.prepare("DELETE FROM users WHERE id = ?").bind(fixture.userIds[1]),
+      ...fixture.userIds.map(userId => env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId)),
     ]);
   }
 });
@@ -341,6 +343,16 @@ describe("AI authorized context", () => {
     ]);
     expect(task?.assigned_to_current_user).toBe(true);
     expect(task?.assigned_to_current_user_role).toBe(true);
+    const roleCandidates = await getRoleMemberCandidates(env.DB, [fixture.taskId]);
+    expect(roleCandidates).toEqual([
+      expect.objectContaining({
+        task_id: fixture.taskId,
+        id: fixture.userIds[2],
+        nickname: "候補者",
+        role_names: expect.stringContaining("AIテストロール-"),
+        candidate_count: 1,
+      }),
+    ]);
 
     const taskAnalysis = context.tasks.operational_analysis;
     expect(taskAnalysis.deadline_risks.open_count).toBe(40);
