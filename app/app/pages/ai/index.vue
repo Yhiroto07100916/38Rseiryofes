@@ -472,7 +472,7 @@
             </div>
           </div>
 
-          <div v-if="sources.length" class="px-4 pb-3">
+          <div v-if="sources.length || memoryReferenceCount > 0" class="px-4 pb-3">
             <div class="text-caption text-medium-emphasis mb-2">今回参照した情報</div>
             <div class="d-flex flex-wrap ga-2">
               <v-chip
@@ -484,6 +484,9 @@
                 size="small"
               >
                 {{ source.label }}（{{ source.count }}件）
+              </v-chip>
+              <v-chip v-if="memoryReferenceCount > 0" size="small" color="secondary" variant="tonal" prepend-icon="mdi-brain">
+                保存した記憶を{{ memoryReferenceCount }}件参照
               </v-chip>
             </div>
           </div>
@@ -796,6 +799,7 @@ interface AiOperationEvent {
 const { apiFetch } = useApi()
 const conversations = ref<AiConversation[]>([])
 const memories = ref<AiMemory[]>([])
+const memoryReferenceCount = ref(0)
 const memoriesLoading = ref(false)
 const memoryBusy = ref(false)
 const memoryDraft = ref('')
@@ -1305,6 +1309,7 @@ function startNewConversation() {
   messages.value = []
   sources.value = []
   recommendations.value = []
+  memoryReferenceCount.value = 0
   draft.value = ''
   errorMessage.value = ''
 }
@@ -1374,6 +1379,7 @@ async function sendMessage() {
       message: AiMessage
       sources: AiSource[]
       recommendations: AiRecommendation[]
+      memories_used?: number
     }>('/api/ai/chat', {
       method: 'POST',
       body: {
@@ -1389,6 +1395,7 @@ async function sendMessage() {
     )
     sources.value = response.sources
     recommendations.value = response.recommendations ?? []
+    memoryReferenceCount.value = response.memories_used ?? 0
     await loadConversations()
     await scrollToBottom()
   } catch (error: unknown) {
