@@ -1091,6 +1091,7 @@ export async function getAuthorizedContext(
     items?: Array<{
       id: string
       title: string
+      scope: string
       status: string
       due_at: string | null
       assignees?: Array<{ id: string }>
@@ -1115,7 +1116,7 @@ export async function getAuthorizedContext(
   const taskEvidence = (task: typeof taskItems[number]) => ({
     id: task.id,
     title: task.title,
-    href: "/tasks",
+    href: `${task.scope === "class_representative" ? "/tasks/class-representative" : "/tasks/class"}/${encodeURIComponent(task.id)}`,
     detail: [
       task.due_at ? `期限：${task.due_at.slice(0, 10)}` : "期限未設定",
       task.status === "todo" ? "未着手" : task.status === "in_progress" ? "進行中" : task.status === "review" ? "確認待ち" : task.status,
