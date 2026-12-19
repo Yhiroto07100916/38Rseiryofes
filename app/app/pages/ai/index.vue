@@ -467,6 +467,9 @@
                           <v-list-item-subtitle v-if="record.detail" class="text-caption text-wrap">{{ record.detail }}</v-list-item-subtitle>
                         </v-list-item>
                       </v-list>
+                      <div v-if="recommendation.evidence_note" class="text-caption text-medium-emphasis mt-1">
+                        {{ recommendation.evidence_note }}
+                      </div>
                     </div>
                     <div
                       v-if="sourcesForRecommendation(recommendation).length"
@@ -656,6 +659,7 @@ interface AiRecommendation {
   action: string
   source_types: AiSource['type'][]
   evidence_records?: AiRecommendationEvidence[]
+  evidence_note?: string
 }
 
 interface AiTaskOption {
