@@ -178,3 +178,34 @@ describe("AI chat input validation", () => {
     ).bind(user.userId, usageDate).first()).toBeNull();
   });
 });
+
+describe("AI daily usage limits", () => {
+  it("blocks requests at the per-user limit before writing a message", async () => {
+    const user = await createFixture("利用上限");
+    const usageDate = new Date().toISOString().slice(0, 10);
+    await env.DB.prepare(
+      "INSERT INTO ai_usage_daily (user_id, usage_date, request_count) VALUES (?, ?, 5)",
+    ).bind(user.userId, usageDate).run();
+
+    const response = await SELF.fetch("http://example.com/api/ai/chat", {
+      method: "POST",
+      headers: {
+        Cookie: user.cookie,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        conversation_id: user.conversationId,
+        message: "今日の進捗を教えて",
+      }),
+    });
+
+    expect(response.status).toBe(429);
+    expect((await response.json() as { limit_scope: string }).limit_scope).toBe("user");
+    expect(await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM ai_messages WHERE conversation_id = ?",
+    ).bind(user.conversationId).first<{ count: number }>()).toEqual({ count: 1 });
+    expect(await env.DB.prepare(
+      "SELECT request_count FROM ai_usage_daily WHERE user_id = ? AND usage_date = ?",
+    ).bind(user.userId, usageDate).first()).toEqual({ request_count: 5 });
+  });
+});
