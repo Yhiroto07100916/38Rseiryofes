@@ -1513,7 +1513,7 @@ const AI_MEMORY_CATEGORIES: AiMemoryCategory[] = ["preference", "project_context
 const MAX_AI_MEMORIES_PER_USER = 30
 
 async function handleAiMemories(request: Request, env: Env, userId: string, pathParts: string[]): Promise<Response> {
-  if (pathParts.length === 1 && request.method === "GET") {
+  if (pathParts.length === 0 && request.method === "GET") {
     const result = await env.DB.prepare(
       "SELECT id, content, category, source_conversation_id, source_message_id, created_at, updated_at " +
       "FROM ai_user_memories WHERE user_id = ? ORDER BY updated_at DESC LIMIT ?",
@@ -1521,7 +1521,7 @@ async function handleAiMemories(request: Request, env: Env, userId: string, path
     return Response.json({ memories: result.results, limit: MAX_AI_MEMORIES_PER_USER })
   }
 
-  if (pathParts.length === 1 && request.method === "POST") {
+  if (pathParts.length === 0 && request.method === "POST") {
     let body: { content?: unknown; category?: unknown; source_conversation_id?: unknown; source_message_id?: unknown }
     try { body = await request.json() } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }) }
     if (!body || typeof body !== "object" || Array.isArray(body)) return Response.json({ error: "Invalid request body" }, { status: 400 })
@@ -1555,7 +1555,7 @@ async function handleAiMemories(request: Request, env: Env, userId: string, path
     return Response.json({ memory: { id, content, category, source_conversation_id: conversationId, source_message_id: messageId, created_at: now, updated_at: now } }, { status: 201 })
   }
 
-  if (pathParts.length === 2) {
+  if (pathParts.length === 1) {
     const memoryId = pathParts[1]
     if (request.method === "PUT") {
       let body: { content?: unknown; category?: unknown }
