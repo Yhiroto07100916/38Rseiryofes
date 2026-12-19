@@ -159,6 +159,53 @@ describe("AI approval-gated operations", () => {
     });
   });
 
+  it("requires a second operator when calendar operations are configured as important", async () => {
+    const proposer = await createFixture();
+    const reviewer = await createFixture();
+    await env.DB.prepare(
+      "INSERT INTO site_settings (key, value) VALUES ('ai_approval_settings', ?)",
+    ).bind(JSON.stringify({ calendar: true })).run();
+    await env.DB.prepare(
+      "INSERT INTO user_permissions (user_id, permission_id, effect) SELECT ?, id, 'allow' FROM permissions WHERE key = 'schedule.create'",
+    ).bind(reviewer.userId).run();
+
+    const proposed = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: proposer.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "calendar.event.create",
+        title: "重要カテゴリの予定",
+        starts_at: "2027-01-16T10:00:00+09:00",
+        ends_at: null,
+        is_all_day: false,
+        location: null,
+        description: null,
+        category_id: null,
+      }),
+    });
+    expect(proposed.status).toBe(201);
+    const body = await proposed.json() as { operation: { id: string; resource_id: string } };
+
+    const selfApproval = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: proposer.cookie } },
+    );
+    expect(selfApproval.status).toBe(403);
+    expect(await env.DB.prepare("SELECT id FROM calendar_events WHERE id = ?")
+      .bind(body.operation.resource_id).first()).toBeNull();
+
+    const secondApproval = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: reviewer.cookie } },
+    );
+    expect(secondApproval.status).toBe(200);
+    expect(await secondApproval.json()).toMatchObject({
+      operation: { id: body.operation.id, status: "executed" },
+    });
+    expect(await env.DB.prepare("SELECT created_by FROM calendar_events WHERE id = ?")
+      .bind(body.operation.resource_id).first()).toMatchObject({ created_by: reviewer.userId });
+  });
+
   it("requires schedule.create permission to propose calendar events", async () => {
     const fixture = await createFixture();
     await env.DB.prepare(
