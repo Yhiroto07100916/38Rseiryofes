@@ -418,7 +418,7 @@
                   <v-card-text class="py-3">
                     <div class="d-flex align-center ga-2 mb-2">
                       <v-icon icon="mdi-file-edit-outline" color="primary" />
-                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : message.operation_proposal.type === 'news.create' ? 'お知らせ作成の提案' : message.operation_proposal.type === 'task.create' ? 'タスク作成の提案' : 'タスク変更の提案' }}</span>
+                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : message.operation_proposal.type === 'news.create' ? 'お知らせ作成の提案' : message.operation_proposal.type === 'task.create' ? 'タスク作成の提案' : message.operation_proposal.type === 'task.priority.update' ? 'タスク優先度変更の提案' : 'タスク変更の提案' }}</span>
                       <v-spacer />
                       <v-chip size="x-small" color="info" variant="tonal">承認必須</v-chip>
                     </div>
@@ -692,7 +692,7 @@
 
     <v-dialog v-model="approveOperationDialog" max-width="440" :persistent="operationBusy">
       <v-card rounded="xl">
-        <v-card-title class="text-h6">{{ selectedOperation?.type === 'calendar.event.create' ? '予定を作成しますか？' : selectedOperation?.type === 'news.create' ? 'お知らせを作成しますか？' : selectedOperation?.type === 'task.create' ? 'タスクを作成しますか？' : 'タスクの変更を実行しますか？' }}</v-card-title>
+        <v-card-title class="text-h6">{{ selectedOperation?.type === 'calendar.event.create' ? '予定を作成しますか？' : selectedOperation?.type === 'news.create' ? 'お知らせを作成しますか？' : selectedOperation?.type === 'task.create' ? 'タスクを作成しますか？' : selectedOperation?.type === 'task.priority.update' ? 'タスクの優先度を変更しますか？' : 'タスクの変更を実行しますか？' }}</v-card-title>
         <v-card-text>
           <div class="font-weight-medium mb-2">{{ selectedOperation ? operationTitle(selectedOperation) : '' }}</div>
           {{ selectedOperation ? operationSummary(selectedOperation) : '' }}
@@ -709,7 +709,7 @@
             <div v-if="selectedOperation.payload.location">場所：{{ selectedOperation.payload.location }}</div>
             <div v-if="selectedOperation.payload.description">内容：{{ selectedOperation.payload.description }}</div>
           </div>
-          {{ selectedOperation?.type === 'calendar.event.create' ? 'この操作はカレンダーに新しい予定を作成します。' : selectedOperation?.type === 'news.create' ? 'この操作はお知らせを新規作成し、閲覧権限のある利用者へ通知します。' : selectedOperation?.type === 'task.create' ? 'この操作は新しいタスクを作成します。' : 'この操作は実際のタスクに反映されます。' }}
+          {{ selectedOperation?.type === 'calendar.event.create' ? 'この操作はカレンダーに新しい予定を作成します。' : selectedOperation?.type === 'news.create' ? 'この操作はお知らせを新規作成し、閲覧権限のある利用者へ通知します。' : selectedOperation?.type === 'task.create' ? 'この操作は新しいタスクを作成します。' : selectedOperation?.type === 'task.priority.update' ? 'この操作はタスクの優先度を変更します。' : 'この操作は実際のタスクに反映されます。' }}
         </v-card-text>
         <v-card-actions class="px-5 pb-4">
           <v-spacer />
@@ -784,6 +784,14 @@ type AiOperationProposal =
       task_title: string
       current_status: string
       target_status: string
+      reason: string
+    }
+  | {
+      type: 'task.priority.update'
+      task_id: string
+      task_title: string
+      current_priority: 'low' | 'medium' | 'high' | 'urgent'
+      target_priority: 'low' | 'medium' | 'high' | 'urgent'
       reason: string
     }
   | {
@@ -900,7 +908,7 @@ interface AiAssigneeOption {
 
 interface AiOperation {
   id: string
-  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.deadline.update' | 'calendar.event.create' | 'news.create'
+  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.deadline.update' | 'task.priority.update' | 'calendar.event.create' | 'news.create'
   task_id: string | null
   resource_id: string
   payload: Record<string, unknown>
@@ -1079,6 +1087,9 @@ function proposalSummary(proposal: AiOperationProposal) {
   if (proposal.type === 'task.status.update') {
     return `${statusLabel(proposal.current_status)} → ${statusLabel(proposal.target_status)}`
   }
+  if (proposal.type === 'task.priority.update') {
+    return `優先度：${priorityLabel(proposal.current_priority)} → ${priorityLabel(proposal.target_priority)}`
+  }
   if (proposal.type === 'task.deadline.update') {
     return `期限：${deadlineLabel(proposal.current_due_at)} → ${deadlineLabel(proposal.target_due_at)}`
   }
@@ -1101,6 +1112,9 @@ function operationSummary(operation: AiOperation) {
   }
   if (operation.type === 'task.status.update') {
     return `${statusLabel(String(operation.expected_state.status))} → ${statusLabel(String(operation.payload.status))}`
+  }
+  if (operation.type === 'task.priority.update') {
+    return `優先度：${priorityLabel(String(operation.expected_state.priority))} → ${priorityLabel(String(operation.payload.priority))}`
   }
   if (operation.type === 'task.deadline.update') {
     return `期限：${deadlineLabel(operation.expected_state.due_at)} → ${deadlineLabel(operation.payload.due_at)}`
@@ -1286,6 +1300,7 @@ async function createOperationFromMessage(message: AiMessage) {
           task_id: proposal.task_id,
           ...(proposal.type === 'task.status.update' ? { status: proposal.target_status } : {}),
           ...(proposal.type === 'task.deadline.update' ? { due_at: proposal.target_due_at } : {}),
+          ...(proposal.type === 'task.priority.update' ? { priority: proposal.target_priority } : {}),
           ...(proposal.type === 'task.assignees.update' ? { assignee_user_ids: proposal.target_assignee_user_ids } : {}),
         }),
         source_message_id: message.id,
