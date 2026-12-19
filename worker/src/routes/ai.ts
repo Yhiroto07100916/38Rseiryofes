@@ -1195,8 +1195,9 @@ export async function getAuthorizedContext(
       title: string
       scope: string
       status: string
+      priority: string
       due_at: string | null
-      assignees?: Array<{ id: string }>
+      assignees?: Array<{ id: string; name: string; nickname: string | null }>
       assigned_roles?: Array<{ id: string; name: string }>
     }>
     truncated?: boolean
@@ -1224,7 +1225,12 @@ export async function getAuthorizedContext(
     detail: [
       task.due_at ? `期限：${task.due_at.slice(0, 10)}` : "期限未設定",
       task.status === "todo" ? "未着手" : task.status === "in_progress" ? "進行中" : task.status === "review" ? "確認待ち" : task.status,
+      `優先度：${task.priority === "urgent" ? "緊急" : task.priority === "high" ? "高" : task.priority === "medium" ? "中" : task.priority === "low" ? "低" : task.priority}`,
+      task.assignees?.length
+        ? `担当者：${task.assignees.map(user => user.nickname || user.name).join("・")}`
+        : "",
       task.assigned_roles?.length ? `担当ロール：${task.assigned_roles.map(role => role.name).join("・")}` : "",
+      !task.assignees?.length && !task.assigned_roles?.length ? "担当未設定" : "",
     ].filter(Boolean).join(" · "),
   })
   const submissionEvidence = (item: typeof submissionItems[number]) => ({
