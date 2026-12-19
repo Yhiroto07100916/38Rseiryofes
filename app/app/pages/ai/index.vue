@@ -34,6 +34,69 @@
     </v-alert>
 
     <v-card rounded="xl" variant="outlined" class="mb-4">
+      <v-card-title class="d-flex align-center justify-space-between">
+        <span class="text-subtitle-1 font-weight-bold">保存した記憶</span>
+        <v-chip size="small" variant="tonal">{{ memories.length }} / 30</v-chip>
+      </v-card-title>
+      <v-card-text>
+        <p class="text-body-2 text-medium-emphasis mb-3">
+          ここに自分で入力して保存した情報だけを、今後の会話で参照する機能です。パスワードや個人情報など、機微な内容は保存しないでください。
+        </p>
+        <v-textarea
+          v-model="memoryDraft"
+          label="記憶する内容"
+          placeholder="例：回答は日本語で、手順を省略せずに説明してほしい"
+          rows="2"
+          auto-grow
+          :counter="500"
+          maxlength="500"
+          variant="outlined"
+          density="comfortable"
+          :disabled="memoryBusy || memories.length >= 30"
+        />
+        <div class="d-flex flex-wrap align-center ga-2">
+          <v-select
+            v-model="memoryCategory"
+            :items="memoryCategoryOptions"
+            item-title="title"
+            item-value="value"
+            label="分類"
+            variant="outlined"
+            density="comfortable"
+            hide-details
+            max-width="220"
+            :disabled="memoryBusy || memories.length >= 30"
+          />
+          <v-btn color="primary" variant="flat" :loading="memoryBusy" :disabled="!memoryDraft.trim() || memories.length >= 30" @click="saveMemory">
+            記憶を保存
+          </v-btn>
+          <v-btn variant="text" :loading="memoriesLoading" @click="loadMemories">
+            更新
+          </v-btn>
+        </div>
+        <v-alert v-if="memoryError" type="error" variant="tonal" density="compact" class="mt-3">{{ memoryError }}</v-alert>
+        <v-list v-if="memories.length" class="mt-3 pa-0" lines="two">
+          <v-list-item v-for="memory in memories" :key="memory.id" rounded="lg">
+            <v-list-item-title class="text-body-2 text-wrap">{{ memory.content }}</v-list-item-title>
+            <v-list-item-subtitle>
+              {{ memoryCategoryLabel(memory.category) }} · 更新 {{ formatOperationExpiry(memory.updated_at) }}
+              <span v-if="memory.source_conversation_id"> · 会話を出典として保存</span>
+            </v-list-item-subtitle>
+            <template #append>
+              <div class="d-flex ga-1">
+                <v-btn icon="mdi-pencil-outline" size="small" variant="text" aria-label="記憶を編集" @click="editMemory(memory)" />
+                <v-btn icon="mdi-delete-outline" size="small" variant="text" color="error" aria-label="記憶を削除" @click="requestDeleteMemory(memory)" />
+              </div>
+            </template>
+          </v-list-item>
+        </v-list>
+        <div v-else-if="!memoriesLoading" class="text-body-2 text-medium-emphasis py-3 text-center">
+          保存した記憶はありません。
+        </div>
+      </v-card-text>
+    </v-card>
+
+    <v-card rounded="xl" variant="outlined" class="mb-4">
       <v-card-title class="d-flex align-center justify-space-between flex-wrap ga-2">
         <span class="text-subtitle-1 font-weight-bold">AI操作の提案・承認</span>
         <v-chip size="small" color="info" variant="tonal">承認必須</v-chip>
@@ -649,6 +712,16 @@ interface AiMessage {
   operation_status?: AiOperation['status']
 }
 
+interface AiMemory {
+  id: string
+  content: string
+  category: 'preference' | 'project_context' | 'decision' | 'other'
+  source_conversation_id: string | null
+  source_message_id: string | null
+  created_at: string
+  updated_at: string
+}
+
 interface AiConversation {
   id: string
   title: string
@@ -722,6 +795,20 @@ interface AiOperationEvent {
 
 const { apiFetch } = useApi()
 const conversations = ref<AiConversation[]>([])
+const memories = ref<AiMemory[]>([])
+const memoriesLoading = ref(false)
+const memoryBusy = ref(false)
+const memoryDraft = ref('')
+const memoryCategory = ref<AiMemory['category']>('other')
+const memoryError = ref('')
+const editingMemory = ref<AiMemory | null>(null)
+const memoryCategoryOptions = [
+  { title: '好み・回答設定', value: 'preference' },
+  { title: 'プロジェクト情報', value: 'project_context' },
+  { title: '決定事項', value: 'decision' },
+  { title: 'その他', value: 'other' },
+]
+
 const activeConversationId = ref<string | null>(null)
 const messages = ref<AiMessage[]>([])
 const sources = ref<AiSource[]>([])
@@ -1112,6 +1199,78 @@ async function rejectOperation(operation: AiOperation) {
   }
 }
 
+function memoryCategoryLabel(category: AiMemory['category']) {
+  return memoryCategoryOptions.find(item => item.value === category)?.title ?? 'その他'
+}
+
+async function loadMemories() {
+  memoriesLoading.value = true
+  memoryError.value = ''
+  try {
+    const response = await apiFetch<{ memories: AiMemory[] }>('/api/ai/memories')
+    memories.value = response.memories
+  } catch {
+    memoryError.value = '保存した記憶を読み込めませんでした。'
+  } finally {
+    memoriesLoading.value = false
+  }
+}
+
+async function saveMemory() {
+  const content = memoryDraft.value.trim()
+  if (!content || memoryBusy.value || memories.value.length >= 30) return
+  memoryBusy.value = true
+  memoryError.value = ''
+  try {
+    await apiFetch('/api/ai/memories', {
+      method: 'POST',
+      body: {
+        content,
+        category: memoryCategory.value,
+        source_conversation_id: activeConversationId.value,
+      },
+    })
+    memoryDraft.value = ''
+    await loadMemories()
+  } catch (error: unknown) {
+    memoryError.value = error instanceof Error ? error.message : '記憶を保存できませんでした。'
+  } finally {
+    memoryBusy.value = false
+  }
+}
+
+async function editMemory(memory: AiMemory) {
+  const content = window.prompt('記憶の内容を編集', memory.content)
+  if (content === null || !content.trim() || memoryBusy.value) return
+  memoryBusy.value = true
+  memoryError.value = ''
+  try {
+    await apiFetch('/api/ai/memories/' + memory.id, {
+      method: 'PUT',
+      body: { content: content.trim(), category: memory.category },
+    })
+    await loadMemories()
+  } catch (error: unknown) {
+    memoryError.value = error instanceof Error ? error.message : '記憶を更新できませんでした。'
+  } finally {
+    memoryBusy.value = false
+  }
+}
+
+async function requestDeleteMemory(memory: AiMemory) {
+  if (!window.confirm('この記憶を削除しますか？')) return
+  memoryBusy.value = true
+  memoryError.value = ''
+  try {
+    await apiFetch('/api/ai/memories/' + memory.id, { method: 'DELETE' })
+    memories.value = memories.value.filter(item => item.id !== memory.id)
+  } catch (error: unknown) {
+    memoryError.value = error instanceof Error ? error.message : '記憶を削除できませんでした。'
+  } finally {
+    memoryBusy.value = false
+  }
+}
+
 async function loadConversations() {
   try {
     const response = await apiFetch<{ conversations: AiConversation[] }>('/api/ai/conversations')
@@ -1249,6 +1408,7 @@ async function sendMessage() {
 }
 
 onMounted(() => {
+  void loadMemories()
   void loadConversations()
   void loadTasks()
   void loadAssignableUsers()
