@@ -460,6 +460,7 @@ describe("AI authorized context", () => {
         }),
       ]),
     )
+    expect(overdueTaskRecommendation?.evidence_note).toBeUndefined()
     const overdueSubmissionRecommendation = result.recommendations.find(item => item.id === "overdue_submissions")
     expect(overdueSubmissionRecommendation?.evidence_records).toEqual([
       expect.objectContaining({
@@ -467,6 +468,7 @@ describe("AI authorized context", () => {
         href: `/submissions/${encodeURIComponent(fixture.submissionId)}`,
       }),
     ])
+    expect(overdueSubmissionRecommendation?.evidence_note).toBeUndefined()
 
     expect(context.accounting.summary).toEqual({
       budget_amount: 10000, purchase_amount: 12000, remaining_budget: -2000,
