@@ -1,4 +1,4 @@
-import { hasPermission, requireAuth } from "../lib/authz"
+import { getUsersWithPermission, hasPermission, requireAuth } from "../lib/authz"
 import { createNotificationsForUsers } from "../lib/notifications"
 
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
@@ -438,17 +438,14 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       AND NOT EXISTS (SELECT 1 FROM calendar_events WHERE id = ?)
     `).bind(
       operation.resource_id, title, description, startsAt, endsAt,
-      isAllDay ? 1 : 0, location, categoryColor, categoryId, operation.user_id,
+      isAllDay ? 1 : 0, location, categoryColor, categoryId, userId,
       now, now, operation.id, operation.resource_id,
     ).run()
     if (insert.meta.changes !== 1) {
       return failOperation(env, userId, operation.id, "Calendar event could not be created; refresh and create a new proposal", 409)
     }
     try {
-      const recipientResult = await env.DB.prepare(
-        "SELECT id FROM users WHERE id IN (SELECT user_id FROM user_permissions WHERE permission = 'schedule.view')",
-      ).all<{ id: string }>()
-      const recipientUserIds = recipientResult.results.map(row => row.id)
+      const recipientUserIds = await getUsersWithPermission(env, "schedule.view")
       await createNotificationsForUsers(env, {
         recipientUserIds,
         eventKey: "calendar.created",
@@ -457,7 +454,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
         body: title,
         targetUrl: "/calendar/" + operation.resource_id,
         requiredPermission: "schedule.view",
-        actorUserId: operation.user_id,
+        actorUserId: userId,
         entityType: "calendar_event",
         entityId: operation.resource_id,
         dedupeKey: "calendar.created:" + operation.resource_id,
