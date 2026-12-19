@@ -427,22 +427,33 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       if (!category) return failOperation(env, userId, operation.id, "Calendar category is no longer available", 409)
       categoryColor = category.color
     }
-    const insert = await env.DB.prepare(`
-      INSERT INTO calendar_events (
-        id, title, description, starts_at, ends_at, is_all_day, location,
-        color, category_id, created_by, created_at, updated_at
-      )
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-      WHERE EXISTS (
-        SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved'
-      )
-      AND NOT EXISTS (SELECT 1 FROM calendar_events WHERE id = ?)
-    `).bind(
-      operation.resource_id, title, description, startsAt, endsAt,
-      isAllDay ? 1 : 0, location, categoryColor, categoryId, userId,
-      now, now, operation.id, operation.resource_id,
-    ).run()
-    if (insert.meta.changes !== 1) {
+    result = { event_id: operation.resource_id, title, starts_at: startsAt, ends_at: endsAt }
+    const finalizedAt = new Date().toISOString()
+    const calendarCommit = await env.DB.batch([
+      env.DB.prepare(`
+        INSERT INTO calendar_events (
+          id, title, description, starts_at, ends_at, is_all_day, location,
+          color, category_id, created_by, created_at, updated_at
+        )
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE EXISTS (
+          SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved'
+        )
+        AND NOT EXISTS (SELECT 1 FROM calendar_events WHERE id = ?)
+      `).bind(
+        operation.resource_id, title, description, startsAt, endsAt,
+        isAllDay ? 1 : 0, location, categoryColor, categoryId, userId,
+        finalizedAt, finalizedAt, operation.id, operation.resource_id,
+      ),
+      env.DB.prepare(
+        "UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM calendar_events WHERE id = ?)",
+      ).bind(finalizedAt, JSON.stringify(result), operation.id, operation.resource_id),
+      env.DB.prepare(
+        "INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')",
+      ).bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (calendarCommit[0]?.meta.changes !== 1 || calendarCommit[1]?.meta.changes !== 1 ||
+        calendarCommit[2]?.meta.changes !== 1) {
       return failOperation(env, userId, operation.id, "Calendar event could not be created; refresh and create a new proposal", 409)
     }
     try {
@@ -463,7 +474,6 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     } catch (notificationError) {
       console.error("Failed to create AI calendar notifications:", notificationError)
     }
-    result = { event_id: operation.resource_id, title, starts_at: startsAt, ends_at: endsAt }
   } else if (operation.operation_type === "task.status.update") {
     const targetStatus = payload.status
     const expectedStatus = expected.status
@@ -595,13 +605,15 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     return failOperation(env, userId, operation.id, "Unsupported operation type")
   }
 
-  const finalized = await env.DB.prepare(
-    "UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved'",
-  ).bind(now, JSON.stringify(result), operation.id).run()
-  if (finalized.meta.changes !== 1) {
-    return jsonError("Operation state changed during execution; refresh the operation history", 409)
+  if (operation.operation_type !== "calendar.event.create") {
+    const finalized = await env.DB.prepare(
+      "UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved'",
+    ).bind(now, JSON.stringify(result), operation.id).run()
+    if (finalized.meta.changes !== 1) {
+      return jsonError("Operation state changed during execution; refresh the operation history", 409)
+    }
+    await addEvent(env, operation.id, userId, "executed", result)
   }
-  await addEvent(env, operation.id, userId, "executed", result)
   return Response.json({ operation: { id: operation.id, status: "executed", result } })
 }
 
