@@ -9,7 +9,7 @@ const MAX_HISTORY_MESSAGES = 8
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "news.create"
 
 export interface AiRoleMemberCandidateRow {
   task_id: string
@@ -76,6 +76,14 @@ type AiOperationProposal =
       current_assignee_user_ids: string[]
       target_assignee_user_ids: string[]
       target_assignee_names: string[]
+      reason: string
+    }
+  | {
+      type: "news.create"
+      title: string
+      detail: string
+      author: string | null
+      is_important: boolean
       reason: string
     }
   | {
@@ -381,6 +389,13 @@ export function isExplicitTaskCreateIntent(message: string): boolean {
   return hasTaskNoun && hasCreateVerb && hasScope && !asksForInformation
 }
 
+export function isExplicitNewsCreateIntent(message: string): boolean {
+  const hasNewsNoun = /お知らせ|ニュース|NEWS|告知|連絡事項/.test(message)
+  const hasCreateVerb = /作成して|作って|追加して|投稿して|掲載して|登録して|作成をお願い|投稿をお願い|掲載をお願い/.test(message)
+  const asksForInformation = /方法|やり方|仕組み|どうすれば|どうやって|教えて|可能|できる/.test(message)
+  return hasNewsNoun && hasCreateVerb && !asksForInformation
+}
+
 export function isExplicitCalendarCreateIntent(message: string): boolean {
   const hasEventNoun = /予定|スケジュール|カレンダー|会議|打ち合わせ|リハーサル/.test(message)
   const hasCreateVerb = /作成して|作って|追加して|登録して|入れて|設定して|作成をお願い|追加をお願い|登録をお願い/.test(message)
@@ -401,6 +416,7 @@ export function extractOperationProposal(
   allowedUsers: Array<{ id: string; name: string; nickname: string | null }> = [],
   canCreateCalendar = false,
   canCreateTasks = false,
+  canCreateNews = false,
 ): { answer: string; proposal: AiOperationProposal | null } {
   const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
   const match = answer.match(marker)
@@ -423,6 +439,9 @@ export function extractOperationProposal(
       category_id?: unknown
       scope?: unknown
       priority?: unknown
+      detail?: unknown
+      author?: unknown
+      is_important?: unknown
       reason?: unknown
     }
     const reason = typeof parsed.reason === "string" ? parsed.reason.slice(0, 240) : "会話内容に基づく変更提案です。"
@@ -453,6 +472,27 @@ export function extractOperationProposal(
           scope: parsed.scope as "class" | "class_representative",
           priority: (parsed.priority === undefined ? "medium" : parsed.priority) as "low" | "medium" | "high" | "urgent",
           due_at: dueAt as string | null,
+          reason,
+        },
+      }
+    }
+    if (parsed.type === "news.create") {
+      if (!canCreateNews ||
+          typeof parsed.title !== "string" || !parsed.title.trim() || parsed.title.trim().length > 100 ||
+          typeof parsed.detail !== "string" || !parsed.detail.trim() || parsed.detail.trim().length > 10000 ||
+          !(parsed.author === null || parsed.author === undefined ||
+            (typeof parsed.author === "string" && parsed.author.trim().length > 0 && parsed.author.trim().length <= 100)) ||
+          !(parsed.is_important === undefined || typeof parsed.is_important === "boolean")) {
+        return { answer: cleanAnswer, proposal: null }
+      }
+      return {
+        answer: cleanAnswer,
+        proposal: {
+          type: "news.create",
+          title: parsed.title.trim(),
+          detail: parsed.detail.trim(),
+          author: typeof parsed.author === "string" ? parsed.author.trim() : null,
+          is_important: parsed.is_important === true,
           reason,
         },
       }
@@ -1496,11 +1536,12 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       .reverse()
       .map(item => ({ role: item.role, content: item.content.slice(0, 3000) }))
 
-    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks] = await Promise.all([
+    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews] = await Promise.all([
       hasPermission(env, userId, "tasks.edit"),
       hasPermission(env, userId, "tasks.assign"),
       hasPermission(env, userId, "schedule.create"),
       hasPermission(env, userId, "tasks.create"),
+      hasPermission(env, userId, "news.create"),
     ])
     const taskContext = authorized.context.tasks as {
       items?: Array<{
@@ -1577,6 +1618,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "operational_recommendations はWorkerが権限のある集計値から作った確認候補です。回答では必要に応じて優先順位・理由・根拠・次の行動を簡潔に説明し、根拠の件数を変更したり、実行済みと表現したりしないでください。",
       "会計情報は accounting.view 権限がある場合だけ含まれます。budget_amount は予算収入の登録額合計、purchase_amount は購入記録の合計、remaining_budget はその差額であり、銀行残高や現金残高ではありません。立替精算額を購入額に加算せず、精算状態は別に説明してください。予算項目は最大30件の抜粋で、全件と断定しないでください。金額は提示された数値をそのまま使い、会計データの作成・変更・削除・支払処理は行わないでください。",
       "あなた自身は読み取り専用であり、データを直接変更できません。会話だけで操作を実行したと主張してはいけません。",
+      "利用者がお知らせの新規作成を明示し、タイトルと本文が確定している場合だけ、type=news.create の <operation_proposal> JSONを返せます。news.create 権限が必要です。タイトルや本文が曖昧なら先に確認してください。author は利用者が投稿者名を明示した場合だけ文字列にし、それ以外は null としてください。is_important は利用者が重要表示を明示した場合だけ true、それ以外は false にしてください。関連予定・関連タスク・添付ファイルは設定しません。JSON項目は type,title,detail,author,is_important,reason です。作成したと主張せず、必ず承認提案として提示してください。",
       "利用者がタスクの新規作成を明示し、タイトルと対象範囲（class または class_representative）が確定している場合だけ、type=task.create の <operation_proposal> JSONを返せます。tasks.create 権限が必要です。タイトルや範囲が曖昧なら先に確認してください。description は不明なら null、priority は明示がなければ medium、due_at は利用者が具体的な日付を示した場合だけ YYYY-MM-DD、それ以外は null にしてください。担当者・担当ロール・関連予定・ファイル・リンクは設定せず、初期状態は todo とします。JSON項目は type,title,description,scope,priority,due_at,reason です。作成したと主張せず、必ず承認提案として提示してください。",
       "利用者が予定の新規作成を明示し、タイトルと具体的な開始日時が確定している場合だけ、type=calendar.event.create の <operation_proposal> JSONを返せます。予定作成を依頼されても日時やタイトルが曖昧なら、先に質問してください。終了日時が不明なら ends_at=null、終日予定なら is_all_day=true、それ以外は false にしてください。location・description・category_id は不明なら null とし、category_id を推測してはいけません。JSON項目は type,title,starts_at,ends_at,is_all_day,location,description,category_id,reason です。calendar.event.create は schedule.create 権限がある場合だけ提案してください。",
       "カレンダー予定の新規作成以外（既存予定の編集・削除・出欠変更）は操作提案にしてはいけません。",
@@ -1610,7 +1652,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       throw new Error("AI_EMPTY_RESPONSE")
     }
     const memoryConflict = extractMemoryConflictProposal(rawAnswer, savedMemories.results)
-    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks)
+    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews)
     const explicitTargetStatus = getExplicitTaskStatusTarget(message)
     const explicitTaskId = getExplicitTaskTargetId(message, allowedProposalTasks)
     const explicitDeadline = getExplicitTaskDeadlineTarget(message)
@@ -1619,7 +1661,9 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const operationProposal =
       proposal?.type === "calendar.event.create"
         ? isExplicitCalendarCreateIntent(message) ? proposal : null
-        : proposal?.type === "task.create"
+        : proposal?.type === "news.create"
+          ? isExplicitNewsCreateIntent(message) ? proposal : null
+          : proposal?.type === "task.create"
           ? isExplicitTaskCreateIntent(message) ? proposal : null
           : proposal?.type === "task.status.update"
         ? explicitTargetStatus === proposal.target_status && explicitTaskId === proposal.task_id ? proposal : null
