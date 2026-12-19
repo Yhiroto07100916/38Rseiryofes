@@ -101,7 +101,17 @@
             <v-list-item-title class="text-body-2 text-wrap">{{ memory.content }}</v-list-item-title>
             <v-list-item-subtitle>
               {{ memoryCategoryLabel(memory.category) }} · 更新 {{ formatOperationExpiry(memory.updated_at) }}
-              <span v-if="memory.source_conversation_id"> · 会話を出典として保存</span>
+              <v-btn
+                v-if="memory.source_conversation_id"
+                size="x-small"
+                variant="text"
+                color="primary"
+                prepend-icon="mdi-open-in-new"
+                class="ml-1"
+                @click.stop="openConversation(memory.source_conversation_id)"
+              >
+                出典の会話を開く
+              </v-btn>
             </v-list-item-subtitle>
             <template #append>
               <div class="d-flex ga-1">
