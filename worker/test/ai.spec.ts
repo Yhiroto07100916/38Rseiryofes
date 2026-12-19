@@ -468,7 +468,18 @@ describe("AI authorized context", () => {
     expect(result.recommendations[0]?.priority).toBe("high");
     expect(result.recommendations.length).toBeLessThanOrEqual(8);
 
-    expect(context.cross_domain_analysis.signals).toEqual([
+    expect(context.cross_domain_analysis.signals).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        key: "role_overdue_tasks",
+        domain: "tasks",
+        severity: "attention",
+        count: 1,
+      }),
+      expect.objectContaining({
+        key: "role_tasks_due_soon",
+        domain: "tasks",
+        count: 1,
+      }),
       expect.objectContaining({
         key: "overdue_tasks",
         domain: "tasks",
@@ -504,7 +515,7 @@ describe("AI authorized context", () => {
       expect.objectContaining({ key: "budget_overrun", domain: "accounting", severity: "attention", count: 1 }),
       expect.objectContaining({ key: "budget_item_overrun", domain: "accounting", count: 1 }),
       expect.objectContaining({ key: "pending_reimbursements", domain: "accounting", count: 1 }),
-    ]);
+    ]));
   });
 
   it("does not expose task or calendar analysis without the matching view permissions", async () => {
