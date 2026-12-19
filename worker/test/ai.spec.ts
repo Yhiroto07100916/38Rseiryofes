@@ -573,6 +573,27 @@ describe("AI authorized context", () => {
     ]));
   });
 
+  it("limits role-member candidate query results while preserving the total candidate count", async () => {
+    const fixture = await createContextFixture();
+    const extraUserIds = Array.from({ length: 6 }, () => crypto.randomUUID());
+    fixture.userIds.push(...extraUserIds);
+    await env.DB.batch(extraUserIds.flatMap((userId, index) => [
+      env.DB.prepare(
+        "INSERT INTO users (id, student_number, name, nickname) VALUES (?, ?, ?, ?)",
+      ).bind(userId, `ai-candidate-${userId}`, `追加候補者${index}`, null),
+      env.DB.prepare(
+        "INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)",
+      ).bind(userId, fixture.roleId),
+    ]));
+
+    const candidates = await getRoleMemberCandidates(env.DB, [fixture.taskId]);
+    expect(candidates).toHaveLength(6);
+    expect(candidates.every(candidate => candidate.candidate_count === 7)).toBe(true);
+    expect(new Set(candidates.map(candidate => candidate.id)).size).toBe(6);
+    expect(candidates.some(candidate => candidate.id === fixture.userIds[0])).toBe(false);
+    expect(candidates.some(candidate => candidate.id === fixture.userIds[1])).toBe(false);
+  });
+
   it("does not expose task or calendar analysis without the matching view permissions", async () => {
     const fixture = await createContextFixture();
     const result = await getAuthorizedContext(env, fixture.userIds[1]);
