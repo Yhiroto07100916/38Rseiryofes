@@ -614,6 +614,32 @@ describe("AI operation proposal extraction", () => {
     expect(invalidUser.proposal).toBeNull();
   });
 
+  it("extracts a calendar event proposal only when calendar creation is authorized", () => {
+    const answer = `予定を作成する提案です。
+<operation_proposal>{"type":"calendar.event.create","title":"舞台リハーサル","starts_at":"2027-01-15T10:00:00+09:00","ends_at":"2027-01-15T12:00:00+09:00","is_all_day":false,"location":"体育館","description":null,"category_id":null,"reason":"依頼された予定"}</operation_proposal>`;
+    const allowed = extractOperationProposal(answer, allowedTasks, allowedUsers, true);
+    expect(allowed.proposal).toMatchObject({
+      type: "calendar.event.create",
+      title: "舞台リハーサル",
+      starts_at: "2027-01-15T10:00:00+09:00",
+      ends_at: "2027-01-15T12:00:00+09:00",
+      is_all_day: false,
+      location: "体育館",
+      category_id: null,
+    });
+    expect(extractOperationProposal(answer, allowedTasks, allowedUsers, false).proposal).toBeNull();
+  });
+
+  it("rejects malformed calendar event proposals", () => {
+    const invalid = extractOperationProposal(
+      `<operation_proposal>{"type":"calendar.event.create","title":"予定","starts_at":"2027-01-15T12:00:00+09:00","ends_at":"2027-01-15T10:00:00+09:00","is_all_day":false,"location":null,"description":null,"category_id":null}</operation_proposal>`,
+      allowedTasks,
+      allowedUsers,
+      true,
+    );
+    expect(invalid.proposal).toBeNull();
+  });
+
   it("does not create proposals for unknown tasks", () => {
     const result = extractOperationProposal(
       `<operation_proposal>{"task_id":"other-task","status":"done"}</operation_proposal>`,
