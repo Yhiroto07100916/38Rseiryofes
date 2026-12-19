@@ -11,6 +11,38 @@ const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type OperationType = "task.status.update" | "task.assignees.update" | "task.deadline.update"
 
+export interface AiRoleMemberCandidateRow {
+  task_id: string
+  id: string
+  name: string
+  nickname: string | null
+  role_names: string
+  candidate_count: number
+}
+
+export async function getRoleMemberCandidates(
+  db: D1Database,
+  taskIds: string[],
+): Promise<AiRoleMemberCandidateRow[]> {
+  if (!taskIds.length) return []
+  const result = await db.prepare(
+    "WITH candidates AS (" +
+    "SELECT tr.task_id, u.id, u.name, u.nickname, GROUP_CONCAT(DISTINCT r.name) AS role_names " +
+    "FROM task_roles tr INNER JOIN roles r ON r.id = tr.role_id " +
+    "INNER JOIN user_roles ur ON ur.role_id = tr.role_id " +
+    "INNER JOIN users u ON u.id = ur.user_id " +
+    "WHERE tr.task_id IN (" + taskIds.map(() => "?").join(", ") + ") " +
+    "AND NOT EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = tr.task_id AND ta.user_id = u.id) " +
+    "GROUP BY tr.task_id, u.id, u.name, u.nickname" +
+    "), ranked AS (" +
+    "SELECT candidates.*, ROW_NUMBER() OVER (PARTITION BY task_id ORDER BY name, id) AS candidate_rank, " +
+    "COUNT(*) OVER (PARTITION BY task_id) AS candidate_count FROM candidates" +
+    ") SELECT task_id, id, name, nickname, role_names, candidate_count FROM ranked " +
+    "WHERE candidate_rank <= 6 ORDER BY task_id, candidate_rank",
+  ).bind(...taskIds).all<AiRoleMemberCandidateRow>()
+  return result.results
+}
+
 type AiOperationProposal =
   | {
       type: "task.status.update"
@@ -1440,33 +1472,12 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const allowedUsers = allowedUsersResult.results
     const proposalTaskItems = (taskContext?.items ?? [])
       .filter(task => task.assigned_to_current_user || task.assigned_to_current_user_role)
-    const roleCandidateRows = canAssignTasks && proposalTaskItems.length
-      ? await env.DB.prepare(
-          "WITH candidates AS (" +
-          "SELECT tr.task_id, u.id, u.name, u.nickname, GROUP_CONCAT(DISTINCT r.name) AS role_names " +
-          "FROM task_roles tr INNER JOIN roles r ON r.id = tr.role_id " +
-          "INNER JOIN user_roles ur ON ur.role_id = tr.role_id " +
-          "INNER JOIN users u ON u.id = ur.user_id " +
-          "WHERE tr.task_id IN (" + proposalTaskItems.map(() => "?").join(", ") + ") " +
-          "AND NOT EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = tr.task_id AND ta.user_id = u.id) " +
-          "GROUP BY tr.task_id, u.id, u.name, u.nickname" +
-          "), ranked AS (" +
-          "SELECT candidates.*, ROW_NUMBER() OVER (PARTITION BY task_id ORDER BY name, id) AS candidate_rank, " +
-          "COUNT(*) OVER (PARTITION BY task_id) AS candidate_count FROM candidates" +
-          ") SELECT task_id, id, name, nickname, role_names, candidate_count FROM ranked " +
-          "WHERE candidate_rank <= 6 ORDER BY task_id, candidate_rank",
-        ).bind(...proposalTaskItems.map(task => task.id)).all<{
-          task_id: string
-          id: string
-          name: string
-          nickname: string | null
-          role_names: string
-          candidate_count: number
-        }>()
-      : { results: [] as Array<{ task_id: string; id: string; name: string; nickname: string | null; role_names: string; candidate_count: number }> }
+    const roleCandidateRows = canAssignTasks
+      ? await getRoleMemberCandidates(env.DB, proposalTaskItems.map(task => task.id))
+      : []
     const roleCandidatesByTask = new Map<string, Array<{ id: string; name: string; role_names: string[] }>>()
     const roleCandidateTruncationByTask = new Map<string, boolean>()
-    for (const candidate of roleCandidateRows.results) {
+    for (const candidate of roleCandidateRows) {
       const task = proposalTaskItems.find(item => item.id === candidate.task_id)
       if (!task || task.assignees.some(assignee => assignee.id === candidate.id)) continue
       if (!allowedUsers.some(user => user.id === candidate.id)) {
