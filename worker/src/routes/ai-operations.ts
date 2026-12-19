@@ -216,10 +216,12 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
         (typeof body.location !== "string" || body.location.length > 200)) {
       return jsonError("location must be at most 200 characters", 400)
     }
-    const categoryId = body.category_id === undefined || body.category_id === null || body.category_id === ""
-      ? null
-      : typeof body.category_id === "string" ? body.category_id.trim() : "__invalid__"
-    if (categoryId === "__invalid__") return jsonError("category_id must be a string or null", 400)
+    if (body.category_id !== undefined && body.category_id !== null &&
+        (typeof body.category_id !== "string" || body.category_id.length > 100)) {
+      return jsonError("category_id must be a string or null", 400)
+    }
+    const categoryValue = typeof body.category_id === "string" ? body.category_id.trim() : ""
+    const categoryId = categoryValue || null
     if (categoryId) {
       const category = await env.DB.prepare(
         "SELECT id FROM calendar_categories WHERE id = ? AND is_active = 1",
