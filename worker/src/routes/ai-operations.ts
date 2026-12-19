@@ -396,6 +396,9 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
         return Response.json({ operation: { id: operation.id, status: "executed" } })
       }
       if (latest?.status !== "approved") return jsonError("Operation was already handled", 409)
+      if (latest.approved_by !== userId) {
+        return jsonError("Only the approving operator can retry this operation", 403)
+      }
       operation = latest
     }
   }
@@ -596,46 +599,48 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
         return failOperation(env, userId, operation.id, "Task assignees changed after proposal; create a new proposal", 409)
       }
     }
-    try {
-      const currentRecipients = await getTaskNotificationRecipientIds(env, operation.resource_id)
-      const previousSet = new Set(previousRecipients)
-      const currentSet = new Set(currentRecipients)
-      const addedUserIds = currentRecipients.filter(id => !previousSet.has(id))
-      const removedUserIds = previousRecipients.filter(id => !currentSet.has(id))
-      const task = await env.DB.prepare("SELECT title, scope FROM tasks WHERE id = ?")
-        .bind(operation.resource_id).first<{ title: string; scope: string }>()
-      const changeId = crypto.randomUUID()
-      if (task && addedUserIds.length > 0) {
-        await createNotificationsForUsers(env, {
-          recipientUserIds: addedUserIds,
-          eventKey: "task.assignee_added",
-          category: "tasks",
-          title: "タスクの担当に追加されました",
-          body: task.title,
-          targetUrl: taskTargetUrl(task.scope, operation.resource_id),
-          actorUserId: userId,
-          entityType: "task",
-          entityId: operation.resource_id,
-          dedupeKey: "task.assignee_added:" + operation.resource_id + ":" + changeId,
-        })
+    if (assignmentResults[0]?.meta.changes === 1) {
+      try {
+        const currentRecipients = await getTaskNotificationRecipientIds(env, operation.resource_id)
+        const previousSet = new Set(previousRecipients)
+        const currentSet = new Set(currentRecipients)
+        const addedUserIds = currentRecipients.filter(id => !previousSet.has(id))
+        const removedUserIds = previousRecipients.filter(id => !currentSet.has(id))
+        const task = await env.DB.prepare("SELECT title, scope FROM tasks WHERE id = ?")
+          .bind(operation.resource_id).first<{ title: string; scope: string }>()
+        const changeId = crypto.randomUUID()
+        if (task && addedUserIds.length > 0) {
+          await createNotificationsForUsers(env, {
+            recipientUserIds: addedUserIds,
+            eventKey: "task.assignee_added",
+            category: "tasks",
+            title: "タスクの担当に追加されました",
+            body: task.title,
+            targetUrl: taskTargetUrl(task.scope, operation.resource_id),
+            actorUserId: userId,
+            entityType: "task",
+            entityId: operation.resource_id,
+            dedupeKey: "task.assignee_added:" + operation.resource_id + ":" + changeId,
+          })
+        }
+        if (task && removedUserIds.length > 0) {
+          await createNotificationsForUsers(env, {
+            recipientUserIds: removedUserIds,
+            eventKey: "task.assignee_removed",
+            category: "tasks",
+            title: "タスクの担当から外されました",
+            body: task.title,
+            targetUrl: taskTargetUrl(task.scope, operation.resource_id),
+            requiredPermission: "tasks.view",
+            actorUserId: userId,
+            entityType: "task",
+            entityId: operation.resource_id,
+            dedupeKey: "task.assignee_removed:" + operation.resource_id + ":" + changeId,
+          })
+        }
+      } catch (notificationError) {
+        console.error("Failed to create task assignee notifications:", notificationError)
       }
-      if (task && removedUserIds.length > 0) {
-        await createNotificationsForUsers(env, {
-          recipientUserIds: removedUserIds,
-          eventKey: "task.assignee_removed",
-          category: "tasks",
-          title: "タスクの担当から外されました",
-          body: task.title,
-          targetUrl: taskTargetUrl(task.scope, operation.resource_id),
-          requiredPermission: "tasks.view",
-          actorUserId: userId,
-          entityType: "task",
-          entityId: operation.resource_id,
-          dedupeKey: "task.assignee_removed:" + operation.resource_id + ":" + changeId,
-        })
-      }
-    } catch (notificationError) {
-      console.error("Failed to create task assignee notifications:", notificationError)
     }
     }
     result = {
