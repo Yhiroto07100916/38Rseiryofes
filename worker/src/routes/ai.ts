@@ -783,7 +783,7 @@ export async function getAuthorizedContext(
       type: "tasks",
       label: "タスク一覧",
       href: "/tasks",
-      count: tasks.results.length,
+      count: Math.min(tasks.results.length, 40),
     })
   }
 
@@ -982,7 +982,7 @@ export async function getAuthorizedContext(
       type: "submissions",
       label: "提出物",
       href: "/submissions",
-      count: submissions.results.length,
+      count: Math.min(submissions.results.length, 20),
     })
   }
 
