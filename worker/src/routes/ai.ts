@@ -1239,8 +1239,16 @@ export async function getAuthorizedContext(
     href: `/submissions/${encodeURIComponent(item.id)}`,
     detail: [
       item.due_at ? `期限：${item.due_at.slice(0, 10)}` : "期限未設定",
+      item.status === "preparing" ? "準備中"
+        : item.status === "ready_to_submit" ? "提出可能"
+          : item.status === "submitted" ? "提出済み"
+            : item.status === "under_review" ? "確認中"
+              : item.status === "changes_requested" ? "修正依頼"
+                : item.status === "resubmitted" ? "再提出済み"
+                  : item.status === "completed" ? "完了"
+                    : item.status === "cancelled" ? "取消" : item.status,
       item.destination ? `提出先：${item.destination}` : "",
-      item.assigned_role_name ? `担当：${item.assigned_role_name}` : "",
+      item.assigned_role_name ? `担当ロール：${item.assigned_role_name}` : "担当ロール未設定",
     ].filter(Boolean).join(" · "),
   })
   for (const recommendation of recommendations) {
