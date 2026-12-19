@@ -150,7 +150,7 @@
           <v-card-text class="d-flex align-center justify-space-between flex-wrap ga-3">
             <div>
               <div class="text-body-2 font-weight-medium">
-                {{ taskTitle(operation.task_id) }}
+                {{ operationTitle(operation) }}
               </div>
               <div class="text-caption text-medium-emphasis">
                 {{ operationSummary(operation) }}
@@ -324,11 +324,11 @@
                   <v-card-text class="py-3">
                     <div class="d-flex align-center ga-2 mb-2">
                       <v-icon icon="mdi-file-edit-outline" color="primary" />
-                      <span class="text-subtitle-2 font-weight-bold">タスク変更の提案</span>
+                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : 'タスク変更の提案' }}</span>
                       <v-spacer />
                       <v-chip size="x-small" color="info" variant="tonal">承認必須</v-chip>
                     </div>
-                    <div class="text-body-2 font-weight-medium">{{ message.operation_proposal.task_title }}</div>
+                    <div class="text-body-2 font-weight-medium">{{ message.operation_proposal.type === 'calendar.event.create' ? message.operation_proposal.title : message.operation_proposal.task_title }}</div>
                     <div class="text-body-2 mt-1">
                       {{ proposalSummary(message.operation_proposal) }}
                     </div>
@@ -542,11 +542,11 @@
 
     <v-dialog v-model="approveOperationDialog" max-width="440" :persistent="operationBusy">
       <v-card rounded="xl">
-        <v-card-title class="text-h6">タスクの変更を実行しますか？</v-card-title>
+        <v-card-title class="text-h6">{{ selectedOperation?.type === 'calendar.event.create' ? '予定を作成しますか？' : 'タスクの変更を実行しますか？' }}</v-card-title>
         <v-card-text>
-          <div class="font-weight-medium mb-2">{{ selectedOperation ? taskTitle(selectedOperation.task_id) : '' }}</div>
+          <div class="font-weight-medium mb-2">{{ selectedOperation ? operationTitle(selectedOperation) : '' }}</div>
           {{ selectedOperation ? operationSummary(selectedOperation) : '' }}
-          この操作は実際のタスクに反映されます。
+          {{ selectedOperation?.type === 'calendar.event.create' ? 'この操作はカレンダーに新しい予定を作成します。' : 'この操作は実際のタスクに反映されます。' }}
         </v-card-text>
         <v-card-actions class="px-5 pb-4">
           <v-spacer />
@@ -616,6 +616,17 @@ type AiOperationProposal =
       target_assignee_names: string[]
       reason: string
     }
+  | {
+      type: 'calendar.event.create'
+      title: string
+      starts_at: string
+      ends_at: string | null
+      is_all_day: boolean
+      location: string | null
+      description: string | null
+      category_id: string | null
+      reason: string
+    }
 
 interface AiMessage {
   id: string
@@ -675,8 +686,9 @@ interface AiAssigneeOption {
 
 interface AiOperation {
   id: string
-  type: 'task.status.update' | 'task.assignees.update' | 'task.deadline.update'
-  task_id: string
+  type: 'task.status.update' | 'task.assignees.update' | 'task.deadline.update' | 'calendar.event.create'
+  task_id: string | null
+  resource_id: string
   payload: Record<string, unknown>
   expected_state: Record<string, unknown>
   status: 'pending' | 'approved' | 'executed' | 'rejected' | 'expired' | 'failed'
@@ -787,6 +799,13 @@ function taskTitle(taskId: string) {
   return tasks.value.find(task => task.id === taskId)?.title ?? `タスク（${taskId.slice(0, 8)}）`
 }
 
+function operationTitle(operation: AiOperation) {
+  if (operation.type === 'calendar.event.create') {
+    return typeof operation.payload.title === 'string' ? operation.payload.title : '新しい予定'
+  }
+  return operation.task_id ? taskTitle(operation.task_id) : '対象'
+}
+
 function assigneeNames(ids: unknown) {
   if (!Array.isArray(ids)) return '未設定'
   if (!ids.length) return '未設定'
@@ -803,6 +822,11 @@ function deadlineLabel(value: unknown) {
 }
 
 function proposalSummary(proposal: AiOperationProposal) {
+  if (proposal.type === 'calendar.event.create') {
+    const start = new Date(proposal.starts_at).toLocaleString('ja-JP')
+    const end = proposal.ends_at ? new Date(proposal.ends_at).toLocaleString('ja-JP') : '終了時刻未設定'
+    return start + ' ～ ' + end + (proposal.is_all_day ? '（終日）' : '') + (proposal.location ? ' · ' + proposal.location : '')
+  }
   if (proposal.type === 'task.status.update') {
     return `${statusLabel(proposal.current_status)} → ${statusLabel(proposal.target_status)}`
   }
@@ -813,6 +837,12 @@ function proposalSummary(proposal: AiOperationProposal) {
 }
 
 function operationSummary(operation: AiOperation) {
+  if (operation.type === 'calendar.event.create') {
+    const start = typeof operation.payload.starts_at === 'string' ? new Date(operation.payload.starts_at).toLocaleString('ja-JP') : ''
+    const end = typeof operation.payload.ends_at === 'string' ? new Date(operation.payload.ends_at).toLocaleString('ja-JP') : '終了時刻未設定'
+    const location = typeof operation.payload.location === 'string' ? ' · ' + operation.payload.location : ''
+    return start + ' ～ ' + end + location
+  }
   if (operation.type === 'task.status.update') {
     return `${statusLabel(String(operation.expected_state.status))} → ${statusLabel(String(operation.payload.status))}`
   }
@@ -972,10 +1002,20 @@ async function createOperationFromMessage(message: AiMessage) {
       method: 'POST',
       body: {
         type: proposal.type,
-        task_id: proposal.task_id,
-        ...(proposal.type === 'task.status.update' ? { status: proposal.target_status } : {}),
-        ...(proposal.type === 'task.deadline.update' ? { due_at: proposal.target_due_at } : {}),
-        ...(proposal.type === 'task.assignees.update' ? { assignee_user_ids: proposal.target_assignee_user_ids } : {}),
+        ...(proposal.type === 'calendar.event.create' ? {
+          title: proposal.title,
+          starts_at: proposal.starts_at,
+          ends_at: proposal.ends_at,
+          is_all_day: proposal.is_all_day,
+          location: proposal.location,
+          description: proposal.description,
+          category_id: proposal.category_id,
+        } : {
+          task_id: proposal.task_id,
+          ...(proposal.type === 'task.status.update' ? { status: proposal.target_status } : {}),
+          ...(proposal.type === 'task.deadline.update' ? { due_at: proposal.target_due_at } : {}),
+          ...(proposal.type === 'task.assignees.update' ? { assignee_user_ids: proposal.target_assignee_user_ids } : {}),
+        }),
         source_message_id: message.id,
       },
     })
