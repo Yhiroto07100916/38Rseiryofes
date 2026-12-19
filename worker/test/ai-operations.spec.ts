@@ -59,6 +59,9 @@ async function createFixture() {
       "INSERT INTO user_permissions (user_id, permission_id, effect) SELECT ?, id, 'allow' FROM permissions WHERE key = 'tasks.edit'",
     ).bind(fixture.userId),
     env.DB.prepare(
+      "INSERT INTO user_permissions (user_id, permission_id, effect) SELECT ?, id, 'allow' FROM permissions WHERE key = 'tasks.create'",
+    ).bind(fixture.userId),
+    env.DB.prepare(
       "INSERT INTO user_permissions (user_id, permission_id, effect) SELECT ?, id, 'allow' FROM permissions WHERE key = 'tasks.assign'",
     ).bind(fixture.userId),
     env.DB.prepare(
@@ -78,6 +81,7 @@ afterEach(async () => {
   for (const fixture of fixtures.splice(0)) {
     await env.DB.prepare("DELETE FROM ai_operations WHERE user_id = ?").bind(fixture.userId).run();
     await env.DB.prepare("DELETE FROM calendar_events WHERE created_by = ?").bind(fixture.userId).run();
+    await env.DB.prepare("DELETE FROM tasks WHERE created_by = ? AND id != ?").bind(fixture.userId, fixture.taskId).run();
     await env.DB.prepare("DELETE FROM tasks WHERE id = ?").bind(fixture.taskId).run();
     await env.DB.prepare("DELETE FROM roles WHERE id = ?").bind(fixture.roleId).run();
     await env.DB.prepare("DELETE FROM ai_conversations WHERE id = ?").bind(fixture.conversationId).run();
@@ -97,6 +101,67 @@ async function propose(cookie: string, taskId: string, status = "in_progress", s
 }
 
 describe("AI approval-gated operations", () => {
+
+  it("creates a task only after explicit approval and records the proposer as creator", async () => {
+    const fixture = await createFixture();
+    const response = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "task.create",
+        title: "AIから提案された準備タスク",
+        description: "承認後にだけ作成される",
+        scope: "class",
+        priority: "high",
+        due_at: "2027-01-20",
+      }),
+    });
+    expect(response.status).toBe(201);
+    const body = await response.json() as {
+      operation: { id: string; resource_id: string; status: string; payload: Record<string, unknown> };
+    };
+    expect(body.operation).toMatchObject({
+      status: "pending",
+      payload: {
+        title: "AIから提案された準備タスク",
+        description: "承認後にだけ作成される",
+        scope: "class",
+        status: "todo",
+        priority: "high",
+        due_at: "2027-01-20T14:59:00.000Z",
+      },
+    });
+    expect(await env.DB.prepare("SELECT id FROM tasks WHERE id = ?")
+      .bind(body.operation.resource_id).first()).toBeNull();
+
+    const approved = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: fixture.cookie } },
+    );
+    expect(approved.status).toBe(200);
+    expect(await approved.json()).toMatchObject({
+      operation: { id: body.operation.id, status: "executed" },
+    });
+    expect(await env.DB.prepare(
+      "SELECT title, description, scope, status, priority, due_at, created_by FROM tasks WHERE id = ?",
+    ).bind(body.operation.resource_id).first()).toMatchObject({
+      title: "AIから提案された準備タスク",
+      description: "承認後にだけ作成される",
+      scope: "class",
+      status: "todo",
+      priority: "high",
+      due_at: "2027-01-20T14:59:00.000Z",
+      created_by: fixture.userId,
+    });
+
+    const repeatedApproval = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: fixture.cookie } },
+    );
+    expect(repeatedApproval.status).toBe(200);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS count FROM tasks WHERE id = ?")
+      .bind(body.operation.resource_id).first()).toMatchObject({ count: 1 });
+  });
 
   it("creates a calendar event only after explicit approval", async () => {
     const fixture = await createFixture();
