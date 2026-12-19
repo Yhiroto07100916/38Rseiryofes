@@ -430,7 +430,7 @@ export function extractOperationProposal(
       const dueAt = parsed.due_at === undefined ? null : parsed.due_at
       const validDueAt = dueAt === null || (
         typeof dueAt === "string" &&
-        /^\\d{4}-\\d{2}-\\d{2}$/.test(dueAt) &&
+        /^\d{4}-\d{2}-\d{2}$/.test(dueAt) &&
         Number.isFinite(Date.parse(dueAt)) &&
         new Date(Date.parse(dueAt)).toISOString().slice(0, 10) === dueAt
       )
