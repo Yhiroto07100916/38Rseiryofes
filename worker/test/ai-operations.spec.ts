@@ -551,6 +551,55 @@ describe("AI approval-gated operations", () => {
   });
 
 
+  it("updates task priority only after approval and rejects stale priority proposals", async () => {
+    const fixture = await createFixture();
+    const response = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "task.priority.update",
+        task_id: fixture.taskId,
+        priority: "high",
+      }),
+    });
+    expect(response.status).toBe(201);
+    const body = await response.json() as { operation: { id: string; status: string; expected_state: Record<string, unknown>; payload: Record<string, unknown> } };
+    expect(body.operation).toMatchObject({
+      status: "pending",
+      expected_state: { priority: "medium" },
+      payload: { priority: "high" },
+    });
+    expect(await env.DB.prepare("SELECT priority FROM tasks WHERE id = ?")
+      .bind(fixture.taskId).first()).toMatchObject({ priority: "medium" });
+
+    const approved = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: fixture.cookie } },
+    );
+    expect(approved.status).toBe(200);
+    expect(await env.DB.prepare("SELECT priority FROM tasks WHERE id = ?")
+      .bind(fixture.taskId).first()).toMatchObject({ priority: "high" });
+
+    const staleProposal = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "task.priority.update",
+        task_id: fixture.taskId,
+        priority: "urgent",
+      }),
+    });
+    const staleBody = await staleProposal.json() as { operation: { id: string } };
+    await env.DB.prepare("UPDATE tasks SET priority = 'low' WHERE id = ?").bind(fixture.taskId).run();
+    const staleApproval = await SELF.fetch(
+      `http://example.com/api/ai/operations/${staleBody.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: fixture.cookie } },
+    );
+    expect(staleApproval.status).toBe(409);
+    expect(await env.DB.prepare("SELECT priority FROM tasks WHERE id = ?")
+      .bind(fixture.taskId).first()).toMatchObject({ priority: "low" });
+  });
+
   it("creates a deadline proposal without changing the task, then updates it only after approval", async () => {
     const fixture = await createFixture();
     const response = await SELF.fetch("http://example.com/api/ai/operations", {
