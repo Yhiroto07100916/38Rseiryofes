@@ -452,6 +452,22 @@
                     <div class="text-body-2 mb-3">{{ recommendation.evidence }}</div>
                     <div class="text-caption text-medium-emphasis mb-1">次の行動</div>
                     <div class="text-body-2 mb-3">{{ recommendation.action }}</div>
+                    <div v-if="recommendation.evidence_records?.length" class="mb-3">
+                      <div class="text-caption text-medium-emphasis mb-1">対象レコード</div>
+                      <v-list density="compact" class="pa-0 bg-transparent">
+                        <v-list-item
+                          v-for="record in recommendation.evidence_records"
+                          :key="record.id"
+                          :to="record.href"
+                          rounded="lg"
+                          class="px-2"
+                          prepend-icon="mdi-open-in-new"
+                        >
+                          <v-list-item-title class="text-body-2 text-wrap">{{ record.title }}</v-list-item-title>
+                          <v-list-item-subtitle v-if="record.detail" class="text-caption text-wrap">{{ record.detail }}</v-list-item-subtitle>
+                        </v-list-item>
+                      </v-list>
+                    </div>
                     <div
                       v-if="sourcesForRecommendation(recommendation).length"
                       class="d-flex flex-wrap align-center ga-1"
@@ -624,6 +640,13 @@ interface AiSource {
   count: number
 }
 
+interface AiRecommendationEvidence {
+  id: string
+  title: string
+  href: string
+  detail: string
+}
+
 interface AiRecommendation {
   id: string
   priority: 'high' | 'medium' | 'low'
@@ -632,6 +655,7 @@ interface AiRecommendation {
   evidence: string
   action: string
   source_types: AiSource['type'][]
+  evidence_records?: AiRecommendationEvidence[]
 }
 
 interface AiTaskOption {
