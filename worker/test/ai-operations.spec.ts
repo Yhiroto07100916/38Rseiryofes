@@ -457,7 +457,7 @@ describe("AI approval-gated operations", () => {
     expect(denied.status).toBe(403);
   });
 
-  it("does not execute an operation that has already been claimed for approval", async () => {
+  it("resumes an approved operation when the first approval request was interrupted", async () => {
     const fixture = await createFixture();
     const response = await propose(fixture.cookie, fixture.taskId);
     const body = await response.json() as { operation: { id: string } };
@@ -470,11 +470,39 @@ describe("AI approval-gated operations", () => {
       `http://example.com/api/ai/operations/${body.operation.id}/approve`,
       { method: "POST", headers: { Cookie: fixture.cookie } },
     );
-    expect(retry.status).toBe(409);
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toMatchObject({
+      operation: { id: body.operation.id, status: "executed" },
+    });
     expect(await env.DB.prepare("SELECT status FROM tasks WHERE id = ?")
-      .bind(fixture.taskId).first<{ status: string }>()).toMatchObject({ status: "todo" });
+      .bind(fixture.taskId).first<{ status: string }>()).toMatchObject({ status: "in_progress" });
     expect(await env.DB.prepare("SELECT status FROM ai_operations WHERE id = ?")
-      .bind(body.operation.id).first<{ status: string }>()).toMatchObject({ status: "approved" });
+      .bind(body.operation.id).first<{ status: string }>()).toMatchObject({ status: "executed" });
+  });
+
+  it("finalizes an approved operation when its task update already succeeded", async () => {
+    const fixture = await createFixture();
+    const response = await propose(fixture.cookie, fixture.taskId);
+    const body = await response.json() as { operation: { id: string } };
+
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE ai_operations SET status = 'approved', approved_by = ?, approved_at = datetime('now') WHERE id = ?",
+      ).bind(fixture.userId, body.operation.id),
+      env.DB.prepare("UPDATE tasks SET status = 'in_progress' WHERE id = ?").bind(fixture.taskId),
+    ]);
+
+    const retry = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: fixture.cookie } },
+    );
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toMatchObject({
+      operation: { id: body.operation.id, status: "executed" },
+    });
+    expect(await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM ai_operation_events WHERE operation_id = ? AND event_type = 'executed'",
+    ).bind(body.operation.id).first<{ count: number }>()).toMatchObject({ count: 1 });
   });
 
   it("rejects a proposal without changing the task", async () => {
