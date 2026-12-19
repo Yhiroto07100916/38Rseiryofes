@@ -803,6 +803,7 @@ type AiOperationProposal =
       target_assignee_names: string[]
       reason: string
     }
+  | {
       type: 'news.create'
       title: string
       detail: string
@@ -810,7 +811,6 @@ type AiOperationProposal =
       is_important: boolean
       reason: string
     }
-  | {
   | {
       type: 'calendar.event.create'
       title: string
