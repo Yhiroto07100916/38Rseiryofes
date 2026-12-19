@@ -209,3 +209,90 @@ describe("AI daily usage limits", () => {
     ).bind(user.userId, usageDate).first()).toEqual({ request_count: 5 });
   });
 });
+
+
+describe("AI user memories", () => {
+  it("stores and lists only the authenticated user's explicitly saved memories", async () => {
+    const owner = await createFixture("記憶所有者");
+    const other = await createFixture("別の利用者");
+    const saved = await SELF.fetch("http://example.com/api/ai/memories", {
+      method: "POST",
+      headers: { Cookie: owner.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "回答は日本語で簡潔にする", category: "preference", source_conversation_id: owner.conversationId, source_message_id: owner.messageId }),
+    });
+    expect(saved.status).toBe(201);
+    const savedBody = await saved.json() as { memory: { id: string; content: string; source_message_id: string } };
+    expect(savedBody.memory.content).toBe("回答は日本語で簡潔にする");
+    expect(savedBody.memory.source_message_id).toBe(owner.messageId);
+
+    const otherSave = await SELF.fetch("http://example.com/api/ai/memories", {
+      method: "POST",
+      headers: { Cookie: other.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "別ユーザーの記憶", category: "other" }),
+    });
+    expect(otherSave.status).toBe(201);
+    const otherId = (await otherSave.json() as { memory: { id: string } }).memory.id;
+
+    const listed = await SELF.fetch("http://example.com/api/ai/memories", { headers: { Cookie: owner.cookie } });
+    expect(listed.status).toBe(200);
+    const body = await listed.json() as { memories: Array<{ id: string }> };
+    expect(body.memories.map(item => item.id)).toContain(savedBody.memory.id);
+    expect(body.memories.map(item => item.id)).not.toContain(otherId);
+  });
+
+  it("rejects invalid content, categories, and another user's source conversation", async () => {
+    const owner = await createFixture("記憶所有者");
+    const other = await createFixture("別の利用者");
+    const headers = { Cookie: owner.cookie, "Content-Type": "application/json" };
+    const empty = await SELF.fetch("http://example.com/api/ai/memories", { method: "POST", headers, body: JSON.stringify({ content: "   ", category: "other" }) });
+    expect(empty.status).toBe(400);
+    const tooLong = await SELF.fetch("http://example.com/api/ai/memories", { method: "POST", headers, body: JSON.stringify({ content: "あ".repeat(501), category: "other" }) });
+    expect(tooLong.status).toBe(400);
+    const invalidCategory = await SELF.fetch("http://example.com/api/ai/memories", { method: "POST", headers, body: JSON.stringify({ content: "保存対象", category: "secret" }) });
+    expect(invalidCategory.status).toBe(400);
+    const foreignSource = await SELF.fetch("http://example.com/api/ai/memories", { method: "POST", headers, body: JSON.stringify({ content: "他人の会話を出典にしない", category: "other", source_conversation_id: other.conversationId }) });
+    expect(foreignSource.status).toBe(404);
+  });
+
+  it("allows the owner to update and delete a memory but hides it from other users", async () => {
+    const owner = await createFixture("記憶所有者");
+    const other = await createFixture("別の利用者");
+    const created = await SELF.fetch("http://example.com/api/ai/memories", {
+      method: "POST",
+      headers: { Cookie: owner.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "最初の内容", category: "other" }),
+    });
+    const memoryId = (await created.json() as { memory: { id: string } }).memory.id;
+    const foreignUpdate = await SELF.fetch("/api/ai/memories/" + memoryId, {
+      method: "PUT",
+      headers: { Cookie: other.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "書き換え", category: "other" }),
+    });
+    expect(foreignUpdate.status).toBe(404);
+    const updated = await SELF.fetch("http://example.com/api/ai/memories/" + memoryId, {
+      method: "PUT",
+      headers: { Cookie: owner.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "更新後の内容", category: "decision" }),
+    });
+    expect(updated.status).toBe(200);
+    expect((await updated.json() as { memory: { content: string; category: string } }).memory).toMatchObject({ content: "更新後の内容", category: "decision" });
+    const foreignDelete = await SELF.fetch("http://example.com/api/ai/memories/" + memoryId, { method: "DELETE", headers: { Cookie: other.cookie } });
+    expect(foreignDelete.status).toBe(404);
+    const deleted = await SELF.fetch("http://example.com/api/ai/memories/" + memoryId, { method: "DELETE", headers: { Cookie: owner.cookie } });
+    expect(deleted.status).toBe(200);
+    expect(await env.DB.prepare("SELECT id FROM ai_user_memories WHERE id = ?").bind(memoryId).first()).toBeNull();
+  });
+
+  it("detaches source references when the source conversation is deleted", async () => {
+    const owner = await createFixture("記憶出典");
+    const saved = await SELF.fetch("http://example.com/api/ai/memories", {
+      method: "POST",
+      headers: { Cookie: owner.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ content: "会話から明示保存した情報", category: "project_context", source_conversation_id: owner.conversationId, source_message_id: owner.messageId }),
+    });
+    const memoryId = (await saved.json() as { memory: { id: string } }).memory.id;
+    const deleted = await SELF.fetch("http://example.com/api/ai/conversations/" + owner.conversationId, { method: "DELETE", headers: { Cookie: owner.cookie } });
+    expect(deleted.status).toBe(200);
+    expect(await env.DB.prepare("SELECT source_conversation_id, source_message_id FROM ai_user_memories WHERE id = ?").bind(memoryId).first()).toEqual({ source_conversation_id: null, source_message_id: null });
+  });
+});
