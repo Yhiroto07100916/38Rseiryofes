@@ -362,14 +362,12 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
   if (operation.status === "executed") {
     return Response.json({ operation: { id: operation.id, status: "executed" } })
   }
-  // An approved operation is already being executed by the request that claimed it.
-  // Reject retries so two requests cannot execute the same approved operation concurrently.
-  if (operation.status !== "pending") {
-    return jsonError("Operation is already approved or has been handled", 409)
+  if (operation.status !== "pending" && operation.status !== "approved") {
+    return jsonError("Operation has already been handled", 409)
   }
 
   const now = new Date().toISOString()
-  if (Date.parse(operation.expires_at) <= Date.now()) {
+  if (operation.status === "pending" && Date.parse(operation.expires_at) <= Date.now()) {
     await env.DB.prepare(
       "UPDATE ai_operations SET status = 'expired' WHERE id = ? AND status IN ('pending', 'approved')",
     ).bind(operation.id).run()
@@ -385,8 +383,18 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     const transition = await env.DB.prepare(
       "UPDATE ai_operations SET status = 'approved', approved_by = ?, approved_at = ? WHERE id = ? AND status = 'pending' AND expires_at > ?",
     ).bind(userId, now, operation.id, now).run()
-    if (transition.meta.changes !== 1) return jsonError("Operation was already handled", 409)
-    await addEvent(env, operation.id, userId, "approved", { approved_at: now })
+    if (transition.meta.changes === 1) {
+      operation.status = "approved"
+      await addEvent(env, operation.id, userId, "approved", { approved_at: now })
+    } else {
+      const latest = await env.DB.prepare("SELECT * FROM ai_operations WHERE id = ?")
+        .bind(operation.id).first<OperationRow>()
+      if (latest?.status === "executed") {
+        return Response.json({ operation: { id: operation.id, status: "executed" } })
+      }
+      if (latest?.status !== "approved") return jsonError("Operation was already handled", 409)
+      operation = latest
+    }
   }
 
   let payload: Record<string, unknown>
@@ -481,11 +489,22 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
         typeof expectedStatus !== "string" || !VALID_TASK_STATUSES.includes(expectedStatus as TaskStatus)) {
       return failOperation(env, userId, operation.id, "Stored operation payload is invalid")
     }
-    const update = await env.DB.prepare(
-      "UPDATE tasks SET status = ?, updated_at = ? WHERE id = ? AND status = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')",
-    ).bind(targetStatus, now, operation.resource_id, expectedStatus, operation.id).run()
-    if (update.meta.changes !== 1) {
-      return failOperation(env, userId, operation.id, "Task changed after proposal; review the latest task state and create a new proposal", 409)
+    const currentTask = await env.DB.prepare("SELECT status FROM tasks WHERE id = ?")
+      .bind(operation.resource_id).first<{ status: string }>()
+    if (currentTask?.status !== targetStatus) {
+      if (currentTask?.status !== expectedStatus) {
+        return failOperation(env, userId, operation.id, "Task changed after proposal; review the latest task state and create a new proposal", 409)
+      }
+      const update = await env.DB.prepare(
+        "UPDATE tasks SET status = ?, updated_at = ? WHERE id = ? AND status = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')",
+      ).bind(targetStatus, now, operation.resource_id, expectedStatus, operation.id).run()
+      if (update.meta.changes !== 1) {
+        const latestTask = await env.DB.prepare("SELECT status FROM tasks WHERE id = ?")
+          .bind(operation.resource_id).first<{ status: string }>()
+        if (latestTask?.status !== targetStatus) {
+          return failOperation(env, userId, operation.id, "Task changed after proposal; review the latest task state and create a new proposal", 409)
+        }
+      }
     }
     result = { task_id: operation.resource_id, from_status: expectedStatus, to_status: targetStatus }
   } else if (operation.operation_type === "task.deadline.update") {
@@ -495,11 +514,22 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
         !(typeof expectedDeadline === "string" || expectedDeadline === null)) {
       return failOperation(env, userId, operation.id, "Stored operation deadline is invalid")
     }
-    const update = await env.DB.prepare(
-      "UPDATE tasks SET due_at = ?, updated_at = ? WHERE id = ? AND due_at IS ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')",
-    ).bind(targetDeadline, now, operation.resource_id, expectedDeadline, operation.id).run()
-    if (update.meta.changes !== 1) {
-      return failOperation(env, userId, operation.id, "Task deadline changed after proposal; create a new proposal", 409)
+    const currentTask = await env.DB.prepare("SELECT due_at FROM tasks WHERE id = ?")
+      .bind(operation.resource_id).first<{ due_at: string | null }>()
+    if (currentTask?.due_at !== targetDeadline) {
+      if (currentTask?.due_at !== expectedDeadline) {
+        return failOperation(env, userId, operation.id, "Task deadline changed after proposal; create a new proposal", 409)
+      }
+      const update = await env.DB.prepare(
+        "UPDATE tasks SET due_at = ?, updated_at = ? WHERE id = ? AND due_at IS ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')",
+      ).bind(targetDeadline, now, operation.resource_id, expectedDeadline, operation.id).run()
+      if (update.meta.changes !== 1) {
+        const latestTask = await env.DB.prepare("SELECT due_at FROM tasks WHERE id = ?")
+          .bind(operation.resource_id).first<{ due_at: string | null }>()
+        if (latestTask?.due_at !== targetDeadline) {
+          return failOperation(env, userId, operation.id, "Task deadline changed after proposal; create a new proposal", 409)
+        }
+      }
     }
     result = { task_id: operation.resource_id, from_due_at: expectedDeadline, to_due_at: targetDeadline }
   } else if (operation.operation_type === "task.assignees.update") {
@@ -512,9 +542,11 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       "SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id",
     ).bind(operation.resource_id).all<{ user_id: string }>()
     const currentUserIds = current.results.map(row => row.user_id).sort()
-    if (JSON.stringify(currentUserIds) !== JSON.stringify(expectedUserIds)) {
+    const alreadyApplied = JSON.stringify(currentUserIds) === JSON.stringify(targetUserIds)
+    if (!alreadyApplied && JSON.stringify(currentUserIds) !== JSON.stringify(expectedUserIds)) {
       return failOperation(env, userId, operation.id, "Task assignees changed after proposal; create a new proposal", 409)
     }
+    if (!alreadyApplied) {
     const placeholders = targetUserIds.map(() => "?").join(", ")
     const users = await env.DB.prepare(
       `SELECT id FROM users WHERE id IN (${placeholders})`,
@@ -553,7 +585,13 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     ]
     const assignmentResults = await env.DB.batch(statements)
     if (assignmentResults[0]?.meta.changes !== 1) {
-      return failOperation(env, userId, operation.id, "Task assignees changed after proposal; create a new proposal", 409)
+      const latestAssignments = await env.DB.prepare(
+        "SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id",
+      ).bind(operation.resource_id).all<{ user_id: string }>()
+      const latestUserIds = latestAssignments.results.map(row => row.user_id).sort()
+      if (JSON.stringify(latestUserIds) !== JSON.stringify(targetUserIds)) {
+        return failOperation(env, userId, operation.id, "Task assignees changed after proposal; create a new proposal", 409)
+      }
     }
     try {
       const currentRecipients = await getTaskNotificationRecipientIds(env, operation.resource_id)
@@ -595,6 +633,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       }
     } catch (notificationError) {
       console.error("Failed to create task assignee notifications:", notificationError)
+    }
     }
     result = {
       task_id: operation.resource_id,
