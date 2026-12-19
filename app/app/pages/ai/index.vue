@@ -481,6 +481,46 @@
                     </div>
                   </v-card-text>
                 </v-card>
+                <v-card
+                  v-if="message.role === 'assistant' && message.memory_conflict_proposal"
+                  variant="outlined"
+                  rounded="lg"
+                  class="mt-2"
+                >
+                  <v-card-text class="py-3">
+                    <div class="d-flex align-center ga-2 mb-2">
+                      <v-icon icon="mdi-sync-alert" color="warning" />
+                      <span class="text-subtitle-2 font-weight-bold">保存した記憶の更新確認</span>
+                      <v-spacer />
+                      <v-chip size="x-small" color="warning" variant="tonal">確認が必要</v-chip>
+                    </div>
+                    <div class="text-caption text-medium-emphasis">現在保存されている内容</div>
+                    <div class="text-body-2 mb-2">{{ message.memory_conflict_proposal.existing_content }}</div>
+                    <div class="text-caption text-medium-emphasis">更新候補</div>
+                    <div class="text-body-2 font-weight-medium mb-2">{{ message.memory_conflict_proposal.proposed_content }}</div>
+                    <div class="text-caption text-medium-emphasis">{{ message.memory_conflict_proposal.reason }}</div>
+                    <div class="d-flex flex-wrap ga-2 mt-3">
+                      <v-btn
+                        size="small"
+                        color="primary"
+                        variant="flat"
+                        :loading="memoryBusy"
+                        :disabled="memoryBusy"
+                        @click="approveMemoryConflict(message)"
+                      >
+                        この内容で記憶を更新
+                      </v-btn>
+                      <v-btn
+                        size="small"
+                        variant="text"
+                        :disabled="memoryBusy"
+                        @click="dismissMemoryConflict(message)"
+                      >
+                        今の記憶を残す
+                      </v-btn>
+                    </div>
+                  </v-card-text>
+                </v-card>
               </div>
               <v-avatar
                 v-if="message.role === 'user'"
@@ -759,6 +799,15 @@ interface AiMessage {
   operation_created?: boolean
   operation_id?: string
   operation_status?: AiOperation['status']
+  memory_conflict_proposal?: AiMemoryConflictProposal | null
+}
+
+interface AiMemoryConflictProposal {
+  memory_id: string
+  existing_content: string
+  proposed_content: string
+  expected_updated_at: string
+  reason: string
 }
 
 interface AiMemory {
@@ -1251,6 +1300,45 @@ async function rejectOperation(operation: AiOperation) {
   } finally {
     operationBusy.value = false
   }
+}
+
+async function approveMemoryConflict(message: AiMessage) {
+  const proposal = message.memory_conflict_proposal
+  if (!proposal || memoryBusy.value) return
+  const memory = memories.value.find(item => item.id === proposal.memory_id)
+  if (!memory) {
+    memoryError.value = '対象の記憶が見つかりません。記憶一覧を更新してください。'
+    await loadMemories()
+    return
+  }
+  memoryBusy.value = true
+  memoryError.value = ''
+  try {
+    const response = await apiFetch<{ memory: AiMemory }>('/api/ai/memories/' + proposal.memory_id, {
+      method: 'PUT',
+      body: {
+        content: proposal.proposed_content,
+        category: memory.category,
+        expected_updated_at: proposal.expected_updated_at,
+      },
+    })
+    memories.value = memories.value.map(item => item.id === response.memory.id ? response.memory : item)
+    message.memory_conflict_proposal = null
+  } catch (error: unknown) {
+    const status = typeof error === 'object' && error !== null && 'statusCode' in error
+      ? Number((error as { statusCode?: unknown }).statusCode)
+      : 0
+    memoryError.value = status === 409
+      ? 'この記憶は別の操作で更新されています。最新の内容を確認してください。'
+      : '記憶を更新できませんでした。'
+    if (status === 409) await loadMemories()
+  } finally {
+    memoryBusy.value = false
+  }
+}
+
+function dismissMemoryConflict(message: AiMessage) {
+  message.memory_conflict_proposal = null
 }
 
 function memoryCategoryLabel(category: AiMemory['category']) {
