@@ -163,6 +163,48 @@ describe("AI approval-gated operations", () => {
       .bind(body.operation.resource_id).first()).toMatchObject({ count: 1 });
   });
 
+  it("requires a different operator to approve task creation when tasks are important", async () => {
+    const proposer = await createFixture();
+    const reviewer = await createFixture();
+    await env.DB.prepare(
+      "INSERT INTO site_settings (key, value) VALUES ('ai_approval_settings', ?)",
+    ).bind(JSON.stringify({ tasks: true })).run();
+
+    const proposed = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: proposer.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "task.create",
+        title: "重要タスク",
+        scope: "class",
+      }),
+    });
+    expect(proposed.status).toBe(201);
+    const body = await proposed.json() as { operation: { id: string; resource_id: string } };
+
+    const selfApproval = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: proposer.cookie } },
+    );
+    expect(selfApproval.status).toBe(403);
+
+    const pendingForReviewer = await SELF.fetch(
+      "http://example.com/api/ai/operations",
+      { headers: { Cookie: reviewer.cookie } },
+    );
+    expect(await pendingForReviewer.json()).toMatchObject({
+      operations: [expect.objectContaining({ id: body.operation.id, can_approve: true })],
+    });
+
+    const secondApproval = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: reviewer.cookie } },
+    );
+    expect(secondApproval.status).toBe(200);
+    expect(await env.DB.prepare("SELECT created_by FROM tasks WHERE id = ?")
+      .bind(body.operation.resource_id).first()).toMatchObject({ created_by: proposer.userId });
+  });
+
   it("creates a calendar event only after explicit approval", async () => {
     const fixture = await createFixture();
     const response = await SELF.fetch("http://example.com/api/ai/operations", {
