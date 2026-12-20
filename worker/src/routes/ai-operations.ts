@@ -42,6 +42,27 @@ function jsonError(error: string, status: number): Response {
   return Response.json({ error }, { status })
 }
 
+const DEFAULT_AI_APPROVAL_SETTINGS: Record<string, boolean> = {
+  tasks: false,
+  calendar: false,
+  scripts: false,
+  minutes: false,
+  ai_analysis: false,
+  news: true,
+  accounting: true,
+  equipment: true,
+  attendance: true,
+  surveys: true,
+  files: true,
+  submissions: true,
+  decisions: true,
+  tool_rental: true,
+  wishlist: true,
+  milk_collection: true,
+  members: true,
+  account_admin: true,
+}
+
 async function isImportantOperation(env: Env, operation: OperationRow): Promise<boolean> {
   const categoryPrefixes: Array<[string, string]> = [
     ["task.", "tasks"],
@@ -68,10 +89,12 @@ async function isImportantOperation(env: Env, operation: OperationRow): Promise<
   const row = await env.DB.prepare(
     "SELECT value FROM site_settings WHERE key = 'ai_approval_settings'",
   ).first<{ value: string }>()
-  if (!row) return false
+  if (!row) return DEFAULT_AI_APPROVAL_SETTINGS[category] ?? true
   try {
     const settings = JSON.parse(row.value) as Record<string, unknown>
-    return typeof settings[category] === "boolean" ? settings[category] as boolean : true
+    return typeof settings[category] === "boolean"
+      ? settings[category] as boolean
+      : DEFAULT_AI_APPROVAL_SETTINGS[category] ?? true
   } catch {
     return true
   }
