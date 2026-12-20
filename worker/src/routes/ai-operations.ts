@@ -567,6 +567,15 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     expected = {}
   }
 
+  const proposerPermission = operation.operation_type === "task.assignees.update"
+    ? "tasks.assign"
+    : operation.operation_type === "task.status.update" || operation.operation_type === "task.deadline.update"
+      ? "tasks.edit"
+      : null
+  if (proposerPermission && !(await hasPermission(env, operation.user_id, proposerPermission))) {
+    return failOperation(env, userId, operation.id, `Proposer no longer has ${proposerPermission} permission`, 403)
+  }
+
   let result: Record<string, unknown>
   if (operation.operation_type === "news.create") {
     const title = payload.title
