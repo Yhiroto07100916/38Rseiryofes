@@ -862,4 +862,57 @@ describe("AI approval-gated operations", () => {
     );
     expect(events.status).toBe(404);
   });
+
+  it("rechecks the proposer's permission before another operator executes task changes", async () => {
+    const proposer = await createFixture();
+    const reviewer = await createFixture();
+    await env.DB.prepare(
+      "INSERT INTO site_settings (key, value) VALUES ('ai_approval_settings', ?)",
+    ).bind(JSON.stringify({ tasks: true })).run();
+    await env.DB.prepare(
+      "INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)",
+    ).bind(proposer.taskId, reviewer.userId).run();
+
+    const proposals = await Promise.all([
+      SELF.fetch("http://example.com/api/ai/operations", {
+        method: "POST",
+        headers: { Cookie: proposer.cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "task.status.update", task_id: proposer.taskId, status: "in_progress" }),
+      }),
+      SELF.fetch("http://example.com/api/ai/operations", {
+        method: "POST",
+        headers: { Cookie: proposer.cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "task.deadline.update", task_id: proposer.taskId, due_at: "2027-02-01" }),
+      }),
+      SELF.fetch("http://example.com/api/ai/operations", {
+        method: "POST",
+        headers: { Cookie: proposer.cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ type: "task.assignees.update", task_id: proposer.taskId, assignee_user_ids: [proposer.assigneeUserId] }),
+      }),
+    ]);
+    const operationIds = await Promise.all(proposals.map(async response => {
+      expect(response.status).toBe(201);
+      const body = await response.json() as { operation: { id: string } };
+      return body.operation.id;
+    }));
+
+    await env.DB.prepare(
+      "DELETE FROM user_permissions WHERE user_id = ? AND permission_id IN (SELECT id FROM permissions WHERE key IN ('tasks.edit', 'tasks.assign'))",
+    ).bind(proposer.userId).run();
+
+    for (const operationId of operationIds) {
+      const approval = await SELF.fetch(
+        `http://example.com/api/ai/operations/${operationId}/approve`,
+        { method: "POST", headers: { Cookie: reviewer.cookie } },
+      );
+      expect(approval.status).toBe(403);
+    }
+
+    expect(await env.DB.prepare("SELECT status, due_at FROM tasks WHERE id = ?")
+      .bind(proposer.taskId).first()).toMatchObject({ status: "todo", due_at: null });
+    expect(await env.DB.prepare("SELECT user_id FROM task_assignees WHERE task_id = ? ORDER BY user_id")
+      .bind(proposer.taskId).all<{ user_id: string }>()).toMatchObject({
+        results: [{ user_id: reviewer.userId }],
+      });
+  });
 });
