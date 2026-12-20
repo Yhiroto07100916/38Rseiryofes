@@ -211,6 +211,9 @@ describe("AI approval-gated operations", () => {
 
   it("creates an AI-proposed news item only after approval and records the proposer", async () => {
     const fixture = await createFixture();
+    await env.DB.prepare(
+      "INSERT INTO site_settings (key, value) VALUES ('ai_approval_settings', ?)",
+    ).bind(JSON.stringify({ news: false })).run();
     const response = await SELF.fetch("http://example.com/api/ai/operations", {
       method: "POST",
       headers: { Cookie: fixture.cookie, "Content-Type": "application/json" },
@@ -268,12 +271,9 @@ describe("AI approval-gated operations", () => {
     ).bind(body.operation.id).first()).toMatchObject({ count: 1 });
   });
 
-  it("requires a different news operator when news operations are configured as important", async () => {
+  it("requires a different news operator by default when approval settings are not saved", async () => {
     const proposer = await createFixture();
     const reviewer = await createFixture();
-    await env.DB.prepare(
-      "INSERT INTO site_settings (key, value) VALUES ('ai_approval_settings', ?)",
-    ).bind(JSON.stringify({ news: true })).run();
 
     const proposed = await SELF.fetch("http://example.com/api/ai/operations", {
       method: "POST",
