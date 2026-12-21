@@ -157,11 +157,19 @@ interface StoredMessage {
   created_at: string
 }
 
+interface AiSourceItem {
+  id: string
+  title: string
+  href: string
+}
+
 interface AiSource {
   type: "tasks" | "calendar" | "news" | "minutes" | "submissions" | "accounting"
   label: string
   href: string
   count: number
+  items?: AiSourceItem[]
+  items_truncated?: boolean
 }
 
 type AiRecommendationPriority = "high" | "medium" | "low"
@@ -1054,6 +1062,12 @@ export async function getAuthorizedContext(
       label: "タスク一覧",
       href: "/tasks",
       count: Math.min(tasks.results.length, 40),
+      items: tasks.results.slice(0, 5).map(task => ({
+        id: task.id,
+        title: task.title,
+        href: `${task.scope === "class_representative" ? "/tasks/class-representative" : "/tasks/class"}/${encodeURIComponent(task.id)}`,
+      })),
+      items_truncated: tasks.results.length > 5,
     })
   }
 
@@ -1150,6 +1164,12 @@ export async function getAuthorizedContext(
       label: "今後30日間の予定",
       href: "/calendar",
       count: events.results.length,
+      items: events.results.slice(0, 5).map(event => ({
+        id: event.id,
+        title: event.title,
+        href: `/calendar/${encodeURIComponent(event.id)}`,
+      })),
+      items_truncated: events.results.length > 5,
     })
   }
 
@@ -1253,6 +1273,12 @@ export async function getAuthorizedContext(
       label: "提出物",
       href: "/submissions",
       count: Math.min(submissions.results.length, 20),
+      items: submissions.results.slice(0, 5).map(item => ({
+        id: item.id,
+        title: item.title,
+        href: `/submissions/${encodeURIComponent(item.id)}`,
+      })),
+      items_truncated: submissions.results.length > 5,
     })
   }
 
@@ -1346,6 +1372,12 @@ export async function getAuthorizedContext(
       label: "お知らせ",
       href: "/news",
       count: news.results.length,
+      items: news.results.slice(0, 5).map(item => ({
+        id: item.id,
+        title: item.title,
+        href: `/news/${encodeURIComponent(item.id)}`,
+      })),
+      items_truncated: news.results.length > 5,
     })
   }
 
