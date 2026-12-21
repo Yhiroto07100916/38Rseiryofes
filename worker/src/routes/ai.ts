@@ -1700,6 +1700,70 @@ export async function searchAuthorizedRecords(
   return results
 }
 
+export async function runModelWithReadTools(
+  messages: AiModelMessage[],
+  runInference: (
+    messages: AiModelMessage[],
+    options: { tools?: AiModelTool[]; tool_choice?: "auto" | "none" },
+  ) => Promise<AiModelResponse>,
+  executeSearch: (rawArguments: string) => Promise<AiSearchResult[]>,
+): Promise<{
+  response: AiModelResponse
+  promptTokens: number
+  completionTokens: number
+  searchResults: AiSearchResult[]
+}> {
+  let response = await runInference(messages, {
+    tools: AI_READ_TOOLS,
+    tool_choice: "auto",
+  })
+  let promptTokens = response.usage?.prompt_tokens ?? 0
+  let completionTokens = response.usage?.completion_tokens ?? 0
+  const toolCalls = response.choices?.[0]?.message?.tool_calls ?? []
+  const searchResults: AiSearchResult[] = []
+
+  if (toolCalls.length > 0) {
+    messages.push({
+      role: "assistant",
+      content: response.choices?.[0]?.message?.content ?? "",
+      tool_calls: toolCalls,
+    })
+    for (const [index, toolCall] of toolCalls.entries()) {
+      if (index >= 2) {
+        messages.push({
+          role: "tool",
+          tool_call_id: toolCall.id,
+          name: toolCall.function?.name ?? "unknown",
+          content: JSON.stringify({ error: "Read tool call limit reached" }),
+        })
+        continue
+      }
+      if (toolCall.type !== "function" || toolCall.function.name !== "search_authorized_records") {
+        messages.push({
+          role: "tool",
+          tool_call_id: toolCall.id,
+          name: toolCall.function?.name ?? "unknown",
+          content: JSON.stringify({ error: "Unsupported read tool" }),
+        })
+        continue
+      }
+      const results = await executeSearch(toolCall.function.arguments)
+      searchResults.push(...results)
+      messages.push({
+        role: "tool",
+        tool_call_id: toolCall.id,
+        name: toolCall.function.name,
+        content: JSON.stringify(results),
+      })
+    }
+    response = await runInference(messages, { tool_choice: "none" })
+    promptTokens += response.usage?.prompt_tokens ?? 0
+    completionTokens += response.usage?.completion_tokens ?? 0
+  }
+
+  return { response, promptTokens, completionTokens, searchResults }
+}
+
 async function runModel(
   env: Env,
   messages: AiModelMessage[],
@@ -1931,45 +1995,15 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       ...historyMessages,
       { role: "user", content: message },
     ]
-    let response = await runModel(env, modelMessages, {
-      tools: AI_READ_TOOLS,
-      tool_choice: "auto",
-    })
-    let totalPromptTokens = response.usage?.prompt_tokens ?? 0
-    let totalCompletionTokens = response.usage?.completion_tokens ?? 0
-    const toolCalls = response.choices?.[0]?.message?.tool_calls ?? []
-    const executedToolCalls = toolCalls.slice(0, 2)
-    const searchResultsForUi: AiSearchResult[] = []
-
-    if (executedToolCalls.length > 0) {
-      modelMessages.push({
-        role: "assistant",
-        content: response.choices?.[0]?.message?.content ?? "",
-        tool_calls: executedToolCalls,
-      })
-      for (const toolCall of executedToolCalls) {
-        if (toolCall.type !== "function" || toolCall.function.name !== "search_authorized_records") {
-          modelMessages.push({
-            role: "tool",
-            tool_call_id: toolCall.id,
-            name: toolCall.function?.name ?? "unknown",
-            content: JSON.stringify({ error: "Unsupported read tool" }),
-          })
-          continue
-        }
-        const searchResults = await searchAuthorizedRecords(env, userId, toolCall.function.arguments)
-        searchResultsForUi.push(...searchResults)
-        modelMessages.push({
-          role: "tool",
-          tool_call_id: toolCall.id,
-          name: toolCall.function.name,
-          content: JSON.stringify(searchResults),
-        })
-      }
-      response = await runModel(env, modelMessages, { tool_choice: "none" })
-      totalPromptTokens += response.usage?.prompt_tokens ?? 0
-      totalCompletionTokens += response.usage?.completion_tokens ?? 0
-    }
+    const modelRun = await runModelWithReadTools(
+      modelMessages,
+      (messages, options) => runModel(env, messages, options),
+      rawArguments => searchAuthorizedRecords(env, userId, rawArguments),
+    )
+    const response = modelRun.response
+    const totalPromptTokens = modelRun.promptTokens
+    const totalCompletionTokens = modelRun.completionTokens
+    const searchResultsForUi = modelRun.searchResults
 
     for (const searchResult of searchResultsForUi) {
       const source = authorized.sources.find(item => item.type === searchResult.domain)
