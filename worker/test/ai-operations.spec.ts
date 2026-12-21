@@ -915,4 +915,41 @@ describe("AI approval-gated operations", () => {
         results: [{ user_id: reviewer.userId }],
       });
   });
+
+  it("rechecks the calendar proposer's schedule.create permission before execution", async () => {
+    const proposer = await createFixture();
+    const reviewer = await createFixture();
+    await env.DB.prepare(
+      "INSERT INTO site_settings (key, value) VALUES ('ai_approval_settings', ?)",
+    ).bind(JSON.stringify({ calendar: true })).run();
+
+    const proposed = await SELF.fetch("http://example.com/api/ai/operations", {
+      method: "POST",
+      headers: { Cookie: proposer.cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "calendar.event.create",
+        title: "権限変更後の予定",
+        starts_at: "2027-02-01T10:00:00+09:00",
+        ends_at: null,
+        is_all_day: false,
+        location: null,
+        description: null,
+        category_id: null,
+      }),
+    });
+    expect(proposed.status).toBe(201);
+    const body = await proposed.json() as { operation: { id: string; resource_id: string } };
+
+    await env.DB.prepare(
+      "DELETE FROM user_permissions WHERE user_id = ? AND permission_id = (SELECT id FROM permissions WHERE key = 'schedule.create')",
+    ).bind(proposer.userId).run();
+
+    const approval = await SELF.fetch(
+      `http://example.com/api/ai/operations/${body.operation.id}/approve`,
+      { method: "POST", headers: { Cookie: reviewer.cookie } },
+    );
+    expect(approval.status).toBe(403);
+    expect(await env.DB.prepare("SELECT id FROM calendar_events WHERE id = ?")
+      .bind(body.operation.resource_id).first()).toBeNull();
+  });
 });
