@@ -960,7 +960,7 @@ describe("AI explicit task status intent", () => {
 describe("AI read-only Function Calling orchestration", () => {
   it("runs the search tool and sends its results to a final inference", async () => {
     const messages = [{ role: "user" as const, content: "議事録を調べて" }];
-    const calls: Array<{ messages: typeof messages; options: { tools?: unknown[]; tool_choice?: string } }> = [];
+    const calls: Array<{ messages: Array<{ role: string; content: string; tool_call_id?: string }>; options: { tools?: unknown[]; tool_choice?: string } }> = [];
     const searchResults = [{
       domain: "minutes" as const,
       label: "議事録",
@@ -970,7 +970,7 @@ describe("AI read-only Function Calling orchestration", () => {
     const result = await runModelWithReadTools(
       messages,
       async (currentMessages, options) => {
-        calls.push({ messages: [...currentMessages] as typeof messages, options });
+        calls.push({ messages: currentMessages.map(message => ({ role: message.role, content: message.content, tool_call_id: message.tool_call_id })), options });
         if (calls.length === 1) {
           return {
             choices: [{
@@ -1060,9 +1060,10 @@ describe("AI read-only Function Calling orchestration", () => {
   it("does not execute unknown tool names", async () => {
     const messages = [{ role: "user" as const, content: "検索して" }];
     let searchCount = 0;
+    let finalMessages: Array<{ role: string; content: string; tool_call_id?: string }> = [];
     const result = await runModelWithReadTools(
       messages,
-      async (_currentMessages, options) => options.tool_choice === "auto"
+      async (currentMessages, options) => options.tool_choice === "auto"
         ? {
             choices: [{
               message: {
@@ -1075,7 +1076,7 @@ describe("AI read-only Function Calling orchestration", () => {
               },
             }],
           }
-        : { choices: [{ message: { content: "読み取り専用の検索だけを利用できます。" } }] },
+        : (() => { finalMessages = currentMessages.map(message => ({ role: message.role, content: message.content, tool_call_id: message.tool_call_id })); return { choices: [{ message: { content: "読み取り専用の検索だけを利用できます。" } }] }; })(),
       async () => {
         searchCount += 1;
         return [];
@@ -1083,7 +1084,7 @@ describe("AI read-only Function Calling orchestration", () => {
     );
 
     expect(searchCount).toBe(0);
-    expect(messages.some(message => message.role === "tool" && message.content.includes("Unsupported read tool"))).toBe(true);
+    expect(finalMessages.some(message => message.role === "tool" && message.content.includes("Unsupported read tool"))).toBe(true);
     expect(result.response.choices?.[0]?.message?.content).toContain("読み取り専用");
   });
 });
