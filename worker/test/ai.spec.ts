@@ -2,7 +2,7 @@ declare const __D1_MIGRATIONS__: string;
 
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { buildOperationalRecommendations, extractOperationProposal, getAuthorizedContext, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent, isExplicitNewsCreateIntent, getExplicitTaskPriorityTarget } from "../src/routes/ai";
+import { buildOperationalRecommendations, extractOperationProposal, getAuthorizedContext, searchAuthorizedRecords, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent, isExplicitNewsCreateIntent, getExplicitTaskPriorityTarget } from "../src/routes/ai";
 
 describe("AI operational recommendations", () => {
   it("keeps role-specific recommendations distinct when multiple roles share a signal key", () => {
@@ -618,6 +618,54 @@ describe("AI authorized context", () => {
     expect(sources.get("calendar")?.items_truncated).toBe(false);
     expect(sources.get("submissions")?.items_truncated).toBe(false);
     expect(sources.has("news")).toBe(false);
+  });
+
+  it("searches matching operational records only within the caller's view permissions", async () => {
+    const fixture = await createContextFixture();
+    const results = await searchAuthorizedRecords(
+      env,
+      fixture.userIds[0],
+      JSON.stringify({
+        query: "AIコンテキスト確認",
+        domains: ["tasks", "calendar", "minutes", "submissions"],
+        limit: 3,
+      }),
+    );
+    const byDomain = new Map(results.map(result => [result.domain, result]));
+
+    expect(byDomain.get("tasks")?.items).toContainEqual(expect.objectContaining({
+      id: fixture.taskId,
+      title: "AIコンテキスト確認タスク",
+      href: `/tasks/class/${fixture.taskId}`,
+    }));
+    expect(byDomain.get("calendar")?.items).toContainEqual(expect.objectContaining({
+      id: fixture.eventId,
+      title: "AIコンテキスト確認予定",
+      href: `/calendar/${fixture.eventId}`,
+    }));
+    expect(results.every(result => result.items.length <= 3)).toBe(true);
+
+    const unauthorized = await searchAuthorizedRecords(
+      env,
+      fixture.userIds[1],
+      JSON.stringify({ query: "AIコンテキスト確認", domains: ["tasks", "calendar", "minutes", "submissions"] }),
+    );
+    expect(unauthorized).toEqual([]);
+  });
+
+  it("rejects malformed search tool arguments and ignores unsupported domains", async () => {
+    const fixture = await createContextFixture();
+    expect(await searchAuthorizedRecords(env, fixture.userIds[0], "{")).toEqual([]);
+    expect(await searchAuthorizedRecords(
+      env,
+      fixture.userIds[0],
+      JSON.stringify({ query: "AIコンテキスト確認", domains: ["users", "permissions"] }),
+    )).toEqual([]);
+    expect(await searchAuthorizedRecords(
+      env,
+      fixture.userIds[0],
+      JSON.stringify({ query: "   ", domains: ["tasks"] }),
+    )).toEqual([]);
   });
 
   it("does not expose task or calendar analysis without the matching view permissions", async () => {
