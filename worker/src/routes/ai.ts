@@ -1551,7 +1551,7 @@ const AI_READ_TOOLS: AiModelTool[] = [{
           type: "integer",
           minimum: 1,
           maximum: 3,
-          description: "分野ごとの最大取得件数。
+          description: "分野ごとの最大取得件数。",
         },
       },
       required: ["query", "domains"],
