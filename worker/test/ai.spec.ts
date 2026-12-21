@@ -594,6 +594,32 @@ describe("AI authorized context", () => {
     expect(candidates.some(candidate => candidate.id === fixture.userIds[1])).toBe(false);
   });
 
+  it("returns direct links to individual records only for authorized data sources", async () => {
+    const fixture = await createContextFixture();
+    const result = await getAuthorizedContext(env, fixture.userIds[0]);
+    const sources = new Map(result.sources.map(source => [source.type, source]));
+
+    expect(sources.get("tasks")?.items).toContainEqual({
+      id: fixture.taskId,
+      title: "AIコンテキスト確認タスク",
+      href: `/tasks/class/${fixture.taskId}`,
+    });
+    expect(sources.get("calendar")?.items).toContainEqual({
+      id: fixture.eventId,
+      title: "AIコンテキスト確認予定",
+      href: `/calendar/${fixture.eventId}`,
+    });
+    expect(sources.get("submissions")?.items).toContainEqual({
+      id: fixture.submissionId,
+      title: "AIテスト提出物",
+      href: `/submissions/${fixture.submissionId}`,
+    });
+    expect(sources.get("tasks")?.items_truncated).toBe(true);
+    expect(sources.get("calendar")?.items_truncated).toBe(false);
+    expect(sources.get("submissions")?.items_truncated).toBe(false);
+    expect(sources.has("news")).toBe(false);
+  });
+
   it("does not expose task or calendar analysis without the matching view permissions", async () => {
     const fixture = await createContextFixture();
     const result = await getAuthorizedContext(env, fixture.userIds[1]);
