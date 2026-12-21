@@ -116,23 +116,47 @@ interface AiMemoryConflictProposal {
   reason: string
 }
 
-type AiRole = "system" | "user" | "assistant"
+type AiRole = "system" | "user" | "assistant" | "tool"
+
+interface AiModelToolCall {
+  id: string
+  type: "function"
+  function: {
+    name: string
+    arguments: string
+  }
+}
 
 interface AiModelMessage {
   role: AiRole
   content: string
+  tool_call_id?: string
+  name?: string
+  tool_calls?: AiModelToolCall[]
+}
+
+interface AiModelTool {
+  type: "function"
+  function: {
+    name: string
+    description: string
+    parameters: Record<string, unknown>
+  }
 }
 
 interface AiModelRequest {
   messages: AiModelMessage[]
   max_completion_tokens: number
   temperature: number
+  tools?: AiModelTool[]
+  tool_choice?: "auto" | "none"
 }
 
 interface AiModelResponse {
   choices?: Array<{
     message?: {
       content?: string | null
+      tool_calls?: AiModelToolCall[]
     }
   }>
   usage?: {
@@ -1499,9 +1523,187 @@ export async function getAuthorizedContext(
   return { context, sources, recommendations }
 }
 
+const AI_READ_TOOLS: AiModelTool[] = [{
+  type: "function",
+  function: {
+    name: "search_authorized_records",
+    description: "利用者が閲覧権限を持つ星陵祭準備データから、指定分野の個別レコードを読み取り専用で検索する。詳細や過去の記録を確認する必要がある場合に使う。",
+    parameters: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          minLength: 1,
+          maxLength: 80,
+          description: "タイトルや本文に含まれる検索語。利用者の質問に出てきた具体的な語句を使う。",
+        },
+        domains: {
+          type: "array",
+          minItems: 1,
+          maxItems: 5,
+          items: {
+            type: "string",
+            enum: ["tasks", "calendar", "minutes", "submissions", "news", "accounting"],
+          },
+          description: "検索する情報分野。質問に関係するものだけを指定する。",
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 5,
+          description: "分野ごとの最大取得件数。",
+        },
+      },
+      required: ["query", "domains"],
+      additionalProperties: false,
+    },
+  },
+}]
+
+type AiSearchDomain = "tasks" | "calendar" | "minutes" | "submissions" | "news" | "accounting"
+
+interface AiSearchRecord {
+  id: string
+  title: string
+  detail?: string | null
+  href: string
+  [key: string]: unknown
+}
+
+interface AiSearchResult {
+  domain: AiSearchDomain
+  label: string
+  count: number
+  items: AiSearchRecord[]
+}
+
+function escapeSqlLike(value: string): string {
+  return value.replace(/[\\%_]/g, character => `\\${character}`)
+}
+
+async function searchAuthorizedRecords(
+  env: Env,
+  userId: string,
+  rawArguments: string,
+): Promise<AiSearchResult[]> {
+  let args: { query?: unknown; domains?: unknown; limit?: unknown }
+  try {
+    args = JSON.parse(rawArguments)
+  } catch {
+    return []
+  }
+  if (!args || typeof args !== "object" || Array.isArray(args)) return []
+  if (typeof args.query !== "string") return []
+  const query = args.query.trim().slice(0, 80)
+  if (!query) return []
+  const allowedDomains: AiSearchDomain[] = ["tasks", "calendar", "minutes", "submissions", "news", "accounting"]
+  if (!Array.isArray(args.domains)) return []
+  const domains = [...new Set(args.domains.filter((domain): domain is AiSearchDomain =>
+    typeof domain === "string" && allowedDomains.includes(domain as AiSearchDomain),
+  ))].slice(0, 5)
+  if (!domains.length) return []
+  const limit = typeof args.limit === "number" && Number.isInteger(args.limit)
+    ? Math.max(1, Math.min(5, args.limit))
+    : 5
+  const pattern = `%${escapeSqlLike(query)}%`
+  const results: AiSearchResult[] = []
+
+  for (const domain of domains) {
+    if (domain === "tasks" && await hasPermission(env, userId, "tasks.view")) {
+      const rows = await env.DB.prepare(
+        "SELECT id, title, substr(description, 1, 500) AS detail, scope, status, priority, due_at " +
+        "FROM tasks WHERE title LIKE ? ESCAPE '\\\\' OR description LIKE ? ESCAPE '\\\\' " +
+        "ORDER BY CASE WHEN status = 'done' THEN 1 ELSE 0 END, due_at ASC LIMIT ?",
+      ).bind(pattern, pattern, limit).all<{
+        id: string; title: string; detail: string | null; scope: string
+        status: string; priority: string; due_at: string | null
+      }>()
+      results.push({
+        domain, label: "タスク", count: rows.results.length,
+        items: rows.results.map(row => ({
+          ...row,
+          href: `${row.scope === "class_representative" ? "/tasks/class-representative" : "/tasks/class"}/${encodeURIComponent(row.id)}`,
+        })),
+      })
+    } else if (domain === "calendar" && await hasPermission(env, userId, "schedule.view")) {
+      const rows = await env.DB.prepare(
+        "SELECT id, title, substr(description, 1, 500) AS detail, starts_at, ends_at, location, is_all_day " +
+        "FROM calendar_events WHERE title LIKE ? ESCAPE '\\\\' OR description LIKE ? ESCAPE '\\\\' OR location LIKE ? ESCAPE '\\\\' " +
+        "ORDER BY starts_at DESC LIMIT ?",
+      ).bind(pattern, pattern, pattern, limit).all<{
+        id: string; title: string; detail: string | null; starts_at: string
+        ends_at: string | null; location: string | null; is_all_day: number
+      }>()
+      results.push({
+        domain, label: "予定", count: rows.results.length,
+        items: rows.results.map(row => ({ ...row, href: `/calendar/${encodeURIComponent(row.id)}` })),
+      })
+    } else if (domain === "minutes" && await hasPermission(env, userId, "minutes.view")) {
+      const rows = await env.DB.prepare(
+        "SELECT id, title, meeting_at, location, substr(agenda, 1, 800) AS agenda, " +
+        "substr(discussion, 1, 1000) AS discussion, substr(decisions, 1, 800) AS decisions " +
+        "FROM minutes WHERE title LIKE ? ESCAPE '\\\\' OR agenda LIKE ? ESCAPE '\\\\' " +
+        "OR discussion LIKE ? ESCAPE '\\\\' OR decisions LIKE ? ESCAPE '\\\\' " +
+        "ORDER BY meeting_at DESC LIMIT ?",
+      ).bind(pattern, pattern, pattern, pattern, limit).all<{
+        id: string; title: string; meeting_at: string; location: string | null
+        agenda: string; discussion: string; decisions: string
+      }>()
+      results.push({
+        domain, label: "議事録", count: rows.results.length,
+        items: rows.results.map(row => ({ ...row, href: "/minutes" })),
+      })
+    } else if (domain === "submissions" && await hasPermission(env, userId, "submissions.view")) {
+      const rows = await env.DB.prepare(
+        "SELECT id, title, substr(description, 1, 500) AS detail, destination, due_at, status " +
+        "FROM submissions WHERE title LIKE ? ESCAPE '\\\\' OR description LIKE ? ESCAPE '\\\\' OR destination LIKE ? ESCAPE '\\\\' " +
+        "ORDER BY CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, due_at ASC LIMIT ?",
+      ).bind(pattern, pattern, pattern, limit).all<{
+        id: string; title: string; detail: string | null; destination: string
+        due_at: string | null; status: string
+      }>()
+      results.push({
+        domain, label: "提出物", count: rows.results.length,
+        items: rows.results.map(row => ({ ...row, href: `/submissions/${encodeURIComponent(row.id)}` })),
+      })
+    } else if (domain === "news" && await hasPermission(env, userId, "news.view")) {
+      const rows = await env.DB.prepare(
+        "SELECT id, title, substr(detail, 1, 700) AS detail, is_important, created_at " +
+        "FROM news WHERE title LIKE ? ESCAPE '\\\\' OR detail LIKE ? ESCAPE '\\\\' " +
+        "ORDER BY created_at DESC LIMIT ?",
+      ).bind(pattern, pattern, limit).all<{
+        id: string; title: string; detail: string; is_important: number; created_at: string
+      }>()
+      results.push({
+        domain, label: "お知らせ", count: rows.results.length,
+        items: rows.results.map(row => ({ ...row, href: `/news/${encodeURIComponent(row.id)}` })),
+      })
+    } else if (domain === "accounting" && await hasPermission(env, userId, "accounting.view")) {
+      const rows = await env.DB.prepare(
+        "SELECT bi.id, bi.name AS title, bi.category, bi.budgeted_amount, " +
+        "COALESCE(SUM(ri.amount), 0) AS used_amount, " +
+        "bi.budgeted_amount - COALESCE(SUM(ri.amount), 0) AS remaining_amount " +
+        "FROM budget_items bi LEFT JOIN receipt_items ri ON ri.budget_item_id = bi.id " +
+        "WHERE bi.name LIKE ? ESCAPE '\\\\' OR bi.category LIKE ? ESCAPE '\\\\' " +
+        "GROUP BY bi.id, bi.name, bi.category, bi.budgeted_amount ORDER BY bi.name LIMIT ?",
+      ).bind(pattern, pattern, limit).all<{
+        id: string; title: string; category: string | null; budgeted_amount: number
+        used_amount: number; remaining_amount: number
+      }>()
+      results.push({
+        domain, label: "会計項目", count: rows.results.length,
+        items: rows.results.map(row => ({ ...row, href: "/accounting" })),
+      })
+    }
+  }
+
+  return results
+}
+
 async function runModel(
   env: Env,
   messages: AiModelMessage[],
+  options: { tools?: AiModelTool[]; tool_choice?: "auto" | "none" } = {},
 ): Promise<AiModelResponse> {
   const run = env.AI.run.bind(env.AI) as unknown as (
     model: string,
@@ -1512,6 +1714,7 @@ async function runModel(
     messages,
     max_completion_tokens: 768,
     temperature: 0.25,
+    ...options,
   })
 }
 
