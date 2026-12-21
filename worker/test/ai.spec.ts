@@ -686,6 +686,17 @@ describe("AI authorized context", () => {
       fixture.userIds[0],
       JSON.stringify({ query: "   ", domains: ["tasks"] }),
     )).toEqual([]);
+
+    const cappedDomains = await searchAuthorizedRecords(
+      env,
+      fixture.userIds[0],
+      JSON.stringify({
+        query: "AI",
+        domains: ["tasks", "calendar", "minutes", "submissions", "news", "accounting"],
+        limit: 3,
+      }),
+    );
+    expect(cappedDomains.length).toBeLessThanOrEqual(3);
   });
 
   it("does not expose task or calendar analysis without the matching view permissions", async () => {
