@@ -570,6 +570,36 @@
             </div>
           </div>
 
+          <div
+            v-if="sources.some(source => source.items?.length)"
+            class="px-4 pb-3"
+          >
+            <div class="text-caption text-medium-emphasis mb-2">個別の参照先</div>
+            <div
+              v-for="source in sources.filter(source => source.items?.length)"
+              :key="source.type"
+              class="mb-2"
+            >
+              <div class="text-caption text-medium-emphasis mb-1">{{ source.label }}</div>
+              <div class="d-flex flex-wrap ga-2">
+                <v-chip
+                  v-for="item in source.items ?? []"
+                  :key="item.id"
+                  :to="item.href"
+                  size="small"
+                  variant="tonal"
+                  prepend-icon="mdi-open-in-new"
+                  class="text-truncate"
+                >
+                  {{ item.title }}
+                </v-chip>
+              </div>
+              <div v-if="source.items_truncated" class="text-caption text-medium-emphasis mt-1">
+                個別リンクは一部のみ表示しています。
+              </div>
+            </div>
+          </div>
+
           <div v-if="recommendations.length" class="px-4 pb-4">
             <div class="text-subtitle-2 font-weight-bold mb-3">
               次に取り組むとよいこと
@@ -869,11 +899,19 @@ interface AiConversation {
   last_message: string | null
 }
 
+interface AiSourceItem {
+  id: string
+  title: string
+  href: string
+}
+
 interface AiSource {
   type: 'tasks' | 'calendar' | 'news' | 'minutes' | 'submissions' | 'accounting'
   label: string
   href: string
   count: number
+  items?: AiSourceItem[]
+  items_truncated?: boolean
 }
 
 interface AiRecommendationEvidence {
