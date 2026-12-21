@@ -1600,7 +1600,7 @@ export async function searchAuthorizedRecords(
   if (!Array.isArray(args.domains)) return []
   const domains = [...new Set(args.domains.filter((domain): domain is AiSearchDomain =>
     typeof domain === "string" && allowedDomains.includes(domain as AiSearchDomain),
-  ))].slice(0, 5)
+  ))].slice(0, 3)
   if (!domains.length) return []
   const limit = typeof args.limit === "number" && Number.isInteger(args.limit)
     ? Math.max(1, Math.min(3, args.limit))
