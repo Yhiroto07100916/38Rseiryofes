@@ -1,6 +1,7 @@
 declare const __D1_MIGRATIONS__: string;
 
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
+import { runModelWithReadTools } from "../src/routes/ai";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { buildOperationalRecommendations, extractOperationProposal, getAuthorizedContext, searchAuthorizedRecords, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent, isExplicitNewsCreateIntent, getExplicitTaskPriorityTarget } from "../src/routes/ai";
 
@@ -952,5 +953,137 @@ describe("AI explicit task status intent", () => {
     expect(getExplicitTaskStatusTarget("完了したタスクを一覧にして")).toBeNull();
     expect(getExplicitTaskStatusTarget("タスクの進捗を更新して")).toBeNull();
     expect(getExplicitTaskStatusTarget("完了にして、確認待ちにもして")).toBeNull();
+  });
+});
+
+
+describe("AI read-only Function Calling orchestration", () => {
+  it("runs the search tool and sends its results to a final inference", async () => {
+    const messages = [{ role: "user" as const, content: "議事録を調べて" }];
+    const calls: Array<{ messages: typeof messages; options: { tools?: unknown[]; tool_choice?: string } }> = [];
+    const searchResults = [{
+      domain: "minutes" as const,
+      label: "議事録",
+      count: 1,
+      items: [{ id: "minute-1", title: "舞台準備の議事録", href: "/minutes" }],
+    }];
+    const result = await runModelWithReadTools(
+      messages,
+      async (currentMessages, options) => {
+        calls.push({ messages: [...currentMessages] as typeof messages, options });
+        if (calls.length === 1) {
+          return {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: "call-1",
+                  type: "function",
+                  function: {
+                    name: "search_authorized_records",
+                    arguments: JSON.stringify({ query: "舞台", domains: ["minutes"] }),
+                  },
+                }],
+              },
+            }],
+            usage: { prompt_tokens: 100, completion_tokens: 20 },
+          };
+        }
+        return {
+          choices: [{ message: { content: "議事録を確認したところ、舞台準備について記録があります。" } }],
+          usage: { prompt_tokens: 150, completion_tokens: 30 },
+        };
+      },
+      async rawArguments => {
+        expect(JSON.parse(rawArguments)).toEqual({ query: "舞台", domains: ["minutes"] });
+        return searchResults;
+      },
+    );
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0].options).toMatchObject({ tool_choice: "auto" });
+    expect(calls[0].options.tools).toBeDefined();
+    expect(calls[1].options).toEqual({ tool_choice: "none" });
+    expect(calls[1].messages.some(message => message.role === "tool" && message.content === JSON.stringify(searchResults))).toBe(true);
+    expect(result.response.choices?.[0]?.message?.content).toContain("議事録を確認");
+    expect(result.promptTokens).toBe(250);
+    expect(result.completionTokens).toBe(50);
+    expect(result.searchResults).toEqual(searchResults);
+  });
+
+  it("limits execution to two tool calls and returns a tool error for additional calls", async () => {
+    const messages = [{ role: "user" as const, content: "検索して" }];
+    let searchCount = 0;
+    let finalMessages: Array<{ role: string; content: string; tool_call_id?: string }> = [];
+    const result = await runModelWithReadTools(
+      messages,
+      async (currentMessages, options) => {
+        if (options.tool_choice === "auto") {
+          return {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [1, 2, 3].map(index => ({
+                  id: `call-${index}`,
+                  type: "function" as const,
+                  function: {
+                    name: "search_authorized_records",
+                    arguments: JSON.stringify({ query: `q${index}`, domains: ["tasks"] }),
+                  },
+                })),
+              },
+            }],
+          };
+        }
+        finalMessages = currentMessages.map(message => ({
+          role: message.role,
+          content: message.content,
+          tool_call_id: message.tool_call_id,
+        }));
+        return { choices: [{ message: { content: "検索結果をまとめました。" } }] };
+      },
+      async () => {
+        searchCount += 1;
+        return [];
+      },
+    );
+
+    expect(searchCount).toBe(2);
+    expect(finalMessages).toContainEqual(expect.objectContaining({
+      role: "tool",
+      tool_call_id: "call-3",
+      content: JSON.stringify({ error: "Read tool call limit reached" }),
+    }));
+    expect(result.response.choices?.[0]?.message?.content).toBe("検索結果をまとめました。");
+  });
+
+  it("does not execute unknown tool names", async () => {
+    const messages = [{ role: "user" as const, content: "検索して" }];
+    let searchCount = 0;
+    const result = await runModelWithReadTools(
+      messages,
+      async (_currentMessages, options) => options.tool_choice === "auto"
+        ? {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: "call-unknown",
+                  type: "function",
+                  function: { name: "delete_records", arguments: "{}" },
+                }],
+              },
+            }],
+          }
+        : { choices: [{ message: { content: "読み取り専用の検索だけを利用できます。" } }] },
+      async () => {
+        searchCount += 1;
+        return [];
+      },
+    );
+
+    expect(searchCount).toBe(0);
+    expect(messages.some(message => message.role === "tool" && message.content.includes("Unsupported read tool"))).toBe(true);
+    expect(result.response.choices?.[0]?.message?.content).toContain("読み取り専用");
   });
 });
