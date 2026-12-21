@@ -1540,7 +1540,7 @@ const AI_READ_TOOLS: AiModelTool[] = [{
         domains: {
           type: "array",
           minItems: 1,
-          maxItems: 5,
+          maxItems: 3,
           items: {
             type: "string",
             enum: ["tasks", "calendar", "minutes", "submissions", "news", "accounting"],
@@ -1550,8 +1550,8 @@ const AI_READ_TOOLS: AiModelTool[] = [{
         limit: {
           type: "integer",
           minimum: 1,
-          maximum: 5,
-          description: "分野ごとの最大取得件数。",
+          maximum: 3,
+          description: "分野ごとの最大取得件数。
         },
       },
       required: ["query", "domains"],
@@ -1581,7 +1581,7 @@ function escapeSqlLike(value: string): string {
   return value.replace(/[\\%_]/g, character => `\\${character}`)
 }
 
-async function searchAuthorizedRecords(
+export async function searchAuthorizedRecords(
   env: Env,
   userId: string,
   rawArguments: string,
@@ -1603,8 +1603,8 @@ async function searchAuthorizedRecords(
   ))].slice(0, 5)
   if (!domains.length) return []
   const limit = typeof args.limit === "number" && Number.isInteger(args.limit)
-    ? Math.max(1, Math.min(5, args.limit))
-    : 5
+    ? Math.max(1, Math.min(3, args.limit))
+    : 3
   const pattern = `%${escapeSqlLike(query)}%`
   const results: AiSearchResult[] = []
 
@@ -1612,7 +1612,7 @@ async function searchAuthorizedRecords(
     if (domain === "tasks" && await hasPermission(env, userId, "tasks.view")) {
       const rows = await env.DB.prepare(
         "SELECT id, title, substr(description, 1, 500) AS detail, scope, status, priority, due_at " +
-        "FROM tasks WHERE title LIKE ? ESCAPE '\\\\' OR description LIKE ? ESCAPE '\\\\' " +
+        "FROM tasks WHERE title LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' " +
         "ORDER BY CASE WHEN status = 'done' THEN 1 ELSE 0 END, due_at ASC LIMIT ?",
       ).bind(pattern, pattern, limit).all<{
         id: string; title: string; detail: string | null; scope: string
@@ -1628,7 +1628,7 @@ async function searchAuthorizedRecords(
     } else if (domain === "calendar" && await hasPermission(env, userId, "schedule.view")) {
       const rows = await env.DB.prepare(
         "SELECT id, title, substr(description, 1, 500) AS detail, starts_at, ends_at, location, is_all_day " +
-        "FROM calendar_events WHERE title LIKE ? ESCAPE '\\\\' OR description LIKE ? ESCAPE '\\\\' OR location LIKE ? ESCAPE '\\\\' " +
+        "FROM calendar_events WHERE title LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR location LIKE ? ESCAPE '\\' " +
         "ORDER BY starts_at DESC LIMIT ?",
       ).bind(pattern, pattern, pattern, limit).all<{
         id: string; title: string; detail: string | null; starts_at: string
@@ -1642,8 +1642,8 @@ async function searchAuthorizedRecords(
       const rows = await env.DB.prepare(
         "SELECT id, title, meeting_at, location, substr(agenda, 1, 800) AS agenda, " +
         "substr(discussion, 1, 1000) AS discussion, substr(decisions, 1, 800) AS decisions " +
-        "FROM minutes WHERE title LIKE ? ESCAPE '\\\\' OR agenda LIKE ? ESCAPE '\\\\' " +
-        "OR discussion LIKE ? ESCAPE '\\\\' OR decisions LIKE ? ESCAPE '\\\\' " +
+        "FROM minutes WHERE title LIKE ? ESCAPE '\\' OR agenda LIKE ? ESCAPE '\\' " +
+        "OR discussion LIKE ? ESCAPE '\\' OR decisions LIKE ? ESCAPE '\\' " +
         "ORDER BY meeting_at DESC LIMIT ?",
       ).bind(pattern, pattern, pattern, pattern, limit).all<{
         id: string; title: string; meeting_at: string; location: string | null
@@ -1656,7 +1656,7 @@ async function searchAuthorizedRecords(
     } else if (domain === "submissions" && await hasPermission(env, userId, "submissions.view")) {
       const rows = await env.DB.prepare(
         "SELECT id, title, substr(description, 1, 500) AS detail, destination, due_at, status " +
-        "FROM submissions WHERE title LIKE ? ESCAPE '\\\\' OR description LIKE ? ESCAPE '\\\\' OR destination LIKE ? ESCAPE '\\\\' " +
+        "FROM submissions WHERE title LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR destination LIKE ? ESCAPE '\\' " +
         "ORDER BY CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, due_at ASC LIMIT ?",
       ).bind(pattern, pattern, pattern, limit).all<{
         id: string; title: string; detail: string | null; destination: string
@@ -1669,7 +1669,7 @@ async function searchAuthorizedRecords(
     } else if (domain === "news" && await hasPermission(env, userId, "news.view")) {
       const rows = await env.DB.prepare(
         "SELECT id, title, substr(detail, 1, 700) AS detail, is_important, created_at " +
-        "FROM news WHERE title LIKE ? ESCAPE '\\\\' OR detail LIKE ? ESCAPE '\\\\' " +
+        "FROM news WHERE title LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\' " +
         "ORDER BY created_at DESC LIMIT ?",
       ).bind(pattern, pattern, limit).all<{
         id: string; title: string; detail: string; is_important: number; created_at: string
@@ -1684,7 +1684,7 @@ async function searchAuthorizedRecords(
         "COALESCE(SUM(ri.amount), 0) AS used_amount, " +
         "bi.budgeted_amount - COALESCE(SUM(ri.amount), 0) AS remaining_amount " +
         "FROM budget_items bi LEFT JOIN receipt_items ri ON ri.budget_item_id = bi.id " +
-        "WHERE bi.name LIKE ? ESCAPE '\\\\' OR bi.category LIKE ? ESCAPE '\\\\' " +
+        "WHERE bi.name LIKE ? ESCAPE '\\' OR bi.category LIKE ? ESCAPE '\\' " +
         "GROUP BY bi.id, bi.name, bi.category, bi.budgeted_amount ORDER BY bi.name LIMIT ?",
       ).bind(pattern, pattern, limit).all<{
         id: string; title: string; category: string | null; budgeted_amount: number
@@ -1916,6 +1916,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       JSON.stringify(allowedProposalTasks),
       "担当者変更に指定できるユーザー（tasks.assign権限がある場合のみ）:",
       JSON.stringify(allowedUsers),
+      "質問への回答に特定のタスク・予定・議事録・提出物・お知らせ・会計項目の詳細が必要な場合は、search_authorized_records を使って関連する分野だけを検索してください。検索ツールは読み取り専用です。ツール結果にない情報を補わず、検索結果が0件ならその旨を伝えてください。1回の検索で最大3分野・各3件までです。複数回の検索は必要最小限にしてください。",
       "参照可能なデータがない場合は、その旨を伝えてください。",
       "現在の情報:",
       JSON.stringify({
@@ -1925,11 +1926,59 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       }),
     ].join("\n\n")
 
-    const response = await runModel(env, [
+    const modelMessages: AiModelMessage[] = [
       { role: "system", content: systemMessage },
       ...historyMessages,
       { role: "user", content: message },
-    ])
+    ]
+    let response = await runModel(env, modelMessages, {
+      tools: AI_READ_TOOLS,
+      tool_choice: "auto",
+    })
+    const toolCalls = response.choices?.[0]?.message?.tool_calls ?? []
+    const executedToolCalls = toolCalls.slice(0, 2)
+    const searchResultsForUi: AiSearchResult[] = []
+
+    if (executedToolCalls.length > 0) {
+      modelMessages.push({
+        role: "assistant",
+        content: response.choices?.[0]?.message?.content ?? "",
+        tool_calls: executedToolCalls,
+      })
+      for (const toolCall of executedToolCalls) {
+        if (toolCall.type !== "function" || toolCall.function.name !== "search_authorized_records") {
+          modelMessages.push({
+            role: "tool",
+            tool_call_id: toolCall.id,
+            name: toolCall.function?.name ?? "unknown",
+            content: JSON.stringify({ error: "Unsupported read tool" }),
+          })
+          continue
+        }
+        const searchResults = await searchAuthorizedRecords(env, userId, toolCall.function.arguments)
+        searchResultsForUi.push(...searchResults)
+        modelMessages.push({
+          role: "tool",
+          tool_call_id: toolCall.id,
+          name: toolCall.function.name,
+          content: JSON.stringify(searchResults),
+        })
+      }
+      response = await runModel(env, modelMessages, { tool_choice: "none" })
+    }
+
+    for (const searchResult of searchResultsForUi) {
+      const source = authorized.sources.find(item => item.type === searchResult.domain)
+      if (!source) continue
+      const mergedItems = [...(source.items ?? []), ...searchResult.items.map(item => ({
+        id: item.id,
+        title: item.title,
+        href: item.href,
+      }))]
+      source.items = [...new Map(mergedItems.map(item => [item.id, item])).values()].slice(0, 10)
+      source.items_truncated = Boolean(source.items_truncated || searchResult.count >= 3)
+    }
+
     const rawAnswer = response.choices?.[0]?.message?.content?.trim()
 
     if (!rawAnswer) {
