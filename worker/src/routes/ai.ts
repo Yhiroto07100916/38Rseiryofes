@@ -1935,6 +1935,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       tools: AI_READ_TOOLS,
       tool_choice: "auto",
     })
+    let totalPromptTokens = response.usage?.prompt_tokens ?? 0
+    let totalCompletionTokens = response.usage?.completion_tokens ?? 0
     const toolCalls = response.choices?.[0]?.message?.tool_calls ?? []
     const executedToolCalls = toolCalls.slice(0, 2)
     const searchResultsForUi: AiSearchResult[] = []
@@ -1965,6 +1967,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
         })
       }
       response = await runModel(env, modelMessages, { tool_choice: "none" })
+      totalPromptTokens += response.usage?.prompt_tokens ?? 0
+      totalCompletionTokens += response.usage?.completion_tokens ?? 0
     }
 
     for (const searchResult of searchResultsForUi) {
@@ -2025,8 +2029,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
         "UPDATE ai_usage_daily SET input_tokens = input_tokens + ?, output_tokens = output_tokens + ?, updated_at = ? " +
         "WHERE user_id = ? AND usage_date = ?",
       ).bind(
-        response.usage?.prompt_tokens ?? 0,
-        response.usage?.completion_tokens ?? 0,
+        totalPromptTokens,
+        totalCompletionTokens,
         completedAt,
         userId,
         usageDate,
