@@ -227,7 +227,7 @@ Toolごとに既存の権限キーを再確認し、呼び出し直前に `hasPe
 - CIの実行結果はPR #171で管理する。Worker/API/UIに変更を加えた場合は、最新コミットに対するWorker tests・Nuxt typecheck・Nuxt buildの結果を確認する。
 - 実際のWorkers AI推論、日本語品質、Neurons消費量は未計測。
 - 初期コンテキストの事前収集に加え、GLM-4.7-Flashの読み取り専用Function Callingで必要な個別レコードを追加検索する。ツール名・引数・分野数・取得件数をWorker側で制限し、実行ごとに閲覧権限を再確認する。
-- 台本・会計情報は初期版ではまだAIに渡さない。議事録・提出物は、それぞれ `minutes.view` / `submissions.view` の権限がある場合に限り読み取りコンテキストへ含める。
+- 台本情報は初期版ではまだAIに渡さない。会計情報は `accounting.view` の権限がある場合に限り、予算・購入額などの集計情報だけを読み取りコンテキストと読み取り専用検索へ含める。議事録・提出物も、それぞれ `minutes.view` / `submissions.view` の権限がある場合に限り参照する。
 
 ## 9. 次段階
 
