@@ -692,6 +692,9 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     }
     return Response.json({ operation: { id: operation.id, status: "executed", result } })
   } else if (operation.operation_type === "calendar.event.create") {
+    if (!(await hasPermission(env, operation.user_id, "schedule.create"))) {
+      return failOperation(env, userId, operation.id, "Proposer no longer has schedule.create permission", 403)
+    }
     const title = payload.title
     const startsAt = payload.starts_at
     const endsAt = payload.ends_at
