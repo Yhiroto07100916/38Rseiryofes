@@ -645,6 +645,26 @@ describe("AI authorized context", () => {
     }));
     expect(results.every(result => result.items.length <= 3)).toBe(true);
 
+    const minutesAndSubmissions = await searchAuthorizedRecords(
+      env,
+      fixture.userIds[0],
+      JSON.stringify({ query: "AIテスト", domains: ["minutes", "submissions"], limit: 3 }),
+    );
+    expect(minutesAndSubmissions.find(result => result.domain === "minutes")?.items)
+      .toContainEqual(expect.objectContaining({ id: fixture.minuteId, title: "AIテスト議事録" }));
+    expect(minutesAndSubmissions.find(result => result.domain === "submissions")?.items)
+      .toContainEqual(expect.objectContaining({ id: fixture.submissionId, title: "AIテスト提出物" }));
+
+    const accounting = await searchAuthorizedRecords(
+      env,
+      fixture.userIds[0],
+      JSON.stringify({ query: "AIテスト備品", domains: ["accounting"], limit: 3 }),
+    );
+    expect(accounting[0]?.items).toContainEqual(expect.objectContaining({
+      id: fixture.budgetItemId,
+      title: "AIテスト備品",
+    }));
+
     const unauthorized = await searchAuthorizedRecords(
       env,
       fixture.userIds[1],
