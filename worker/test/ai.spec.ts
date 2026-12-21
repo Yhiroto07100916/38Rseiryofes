@@ -958,6 +958,34 @@ describe("AI explicit task status intent", () => {
 
 
 describe("AI read-only Function Calling orchestration", () => {
+  it("does not run a second inference when the model answers without calling a tool", async () => {
+    const messages = [{ role: "user" as const, content: "今日の準備で大切なことは？" }];
+    let inferenceCount = 0;
+    let searchCount = 0;
+    const result = await runModelWithReadTools(
+      messages,
+      async (_currentMessages, options) => {
+        inferenceCount += 1;
+        expect(options.tool_choice).toBe("auto");
+        return {
+          choices: [{ message: { content: "まず期限の近い準備を確認しましょう。" } }],
+          usage: { prompt_tokens: 80, completion_tokens: 24 },
+        };
+      },
+      async () => {
+        searchCount += 1;
+        return [];
+      },
+    );
+
+    expect(inferenceCount).toBe(1);
+    expect(searchCount).toBe(0);
+    expect(result.response.choices?.[0]?.message?.content).toContain("期限の近い準備");
+    expect(result.promptTokens).toBe(80);
+    expect(result.completionTokens).toBe(24);
+    expect(result.searchResults).toEqual([]);
+  });
+
   it("runs the search tool and sends its results to a final inference", async () => {
     const messages = [{ role: "user" as const, content: "議事録を調べて" }];
     const calls: Array<{ messages: Array<{ role: string; content: string; tool_call_id?: string }>; options: { tools?: unknown[]; tool_choice?: string } }> = [];
