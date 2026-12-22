@@ -1117,7 +1117,12 @@ describe("AI read-only Function Calling orchestration", () => {
 
     expect(finalMessages).toContainEqual(expect.objectContaining({
       role: "tool",
-      tool_call_id: "invalid-read-tool-call-2",
+      tool_call_id: "call-missing-function",
+      content: JSON.stringify({ error: "Unsupported read tool" }),
+    }));
+    expect(finalMessages).toContainEqual(expect.objectContaining({
+      role: "tool",
+      tool_call_id: "invalid-read-tool-call-1",
       content: JSON.stringify({ error: "Unsupported read tool" }),
     }));
     expect(finalMessages).toContainEqual(expect.objectContaining({
