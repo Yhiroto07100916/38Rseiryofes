@@ -1085,6 +1085,102 @@ describe("AI read-only Function Calling orchestration", () => {
     expect(result.response.choices?.[0]?.message?.content).toBe("検索結果をまとめました。");
   });
 
+  it("normalizes malformed tool-call IDs and missing function fields without crashing", async () => {
+    const messages = [{ role: "user" as const, content: "検索して" }];
+    let finalMessages: Array<{ role: string; content: string; tool_call_id?: string }> = [];
+    const result = await runModelWithReadTools(
+      messages,
+      async (currentMessages, options) => options.tool_choice === "auto"
+        ? {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [
+                  { id: "", type: "function", function: { name: "unknown_tool", arguments: "{}" } },
+                  { id: "call-missing-function", type: "function" } as never,
+                ],
+              },
+            }],
+          }
+        : (() => {
+            finalMessages = currentMessages.map(message => ({
+              role: message.role,
+              content: message.content,
+              tool_call_id: message.tool_call_id,
+            }));
+            return { choices: [{ message: { content: "検索ツールの形式を確認できませんでした。" } }] };
+          })(),
+      async () => {
+        throw new Error("must not execute unsupported calls");
+      },
+    );
+
+    expect(finalMessages).toContainEqual(expect.objectContaining({
+      role: "tool",
+      tool_call_id: "invalid-read-tool-call-2",
+      content: JSON.stringify({ error: "Unsupported read tool" }),
+    }));
+    expect(finalMessages).toContainEqual(expect.objectContaining({
+      role: "tool",
+      tool_call_id: "call-missing-function",
+      content: JSON.stringify({ error: "Unsupported read tool" }),
+    }));
+    expect(result.response.choices?.[0]?.message?.content).toContain("形式を確認");
+    expect(result.searchResults).toEqual([]);
+  });
+
+  it("converts search executor failures into a safe tool error and completes the conversation", async () => {
+    const messages = [{ role: "user" as const, content: "議事録を調べて" }];
+    let inferenceCount = 0;
+    let finalMessages: Array<{ role: string; content: string; tool_call_id?: string }> = [];
+    const result = await runModelWithReadTools(
+      messages,
+      async (currentMessages, options) => {
+        inferenceCount += 1;
+        if (options.tool_choice === "auto") {
+          return {
+            choices: [{
+              message: {
+                content: null,
+                tool_calls: [{
+                  id: "call-failing-search",
+                  type: "function",
+                  function: {
+                    name: "search_authorized_records",
+                    arguments: JSON.stringify({ query: "舞台", domains: ["minutes"] }),
+                  },
+                }],
+              },
+            }],
+          };
+        }
+        finalMessages = currentMessages.map(message => ({
+          role: message.role,
+          content: message.content,
+          tool_call_id: message.tool_call_id,
+        }));
+        return {
+          choices: [{ message: { content: "検索処理で問題が発生したため、記録を確認できませんでした。" } }],
+          usage: { prompt_tokens: 40, completion_tokens: 12 },
+        };
+      },
+      async () => {
+        throw new Error("database unavailable");
+      },
+    );
+
+    expect(inferenceCount).toBe(2);
+    expect(finalMessages).toContainEqual(expect.objectContaining({
+      role: "tool",
+      tool_call_id: "call-failing-search",
+      content: JSON.stringify({ error: "Read tool execution failed. No search results are available." }),
+    }));
+    expect(finalMessages.some(message => message.content.includes("database unavailable"))).toBe(false);
+    expect(result.searchResults).toEqual([]);
+    expect(result.promptTokens).toBe(40);
+    expect(result.completionTokens).toBe(12);
+  });
+
   it("does not execute unknown tool names", async () => {
     const messages = [{ role: "user" as const, content: "検索して" }];
     let searchCount = 0;
