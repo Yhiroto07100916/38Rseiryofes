@@ -3,7 +3,49 @@ declare const __D1_MIGRATIONS__: string;
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { runModelWithReadTools } from "../src/routes/ai";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { buildOperationalRecommendations, extractOperationProposal, getAuthorizedContext, searchAuthorizedRecords, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent, isExplicitNewsCreateIntent, getExplicitTaskPriorityTarget } from "../src/routes/ai";
+import { buildOperationalRecommendations, mergeAiSearchResultsIntoSources, extractOperationProposal, getAuthorizedContext, searchAuthorizedRecords, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent, isExplicitNewsCreateIntent, getExplicitTaskPriorityTarget } from "../src/routes/ai";
+
+
+describe("AI search source merging", () => {
+  it("prefers detailed search links when a record already exists in the initial context", () => {
+    const sources = [{
+      type: "tasks" as const,
+      label: "タスク",
+      href: "/tasks",
+      count: 1,
+      items: [{ id: "task-1", title: "初期コンテキスト", href: "/tasks?scope=mine" }],
+    }];
+    const merged = mergeAiSearchResultsIntoSources(sources, [{
+      domain: "tasks",
+      label: "タスク",
+      count: 1,
+      items: [
+        { id: "task-1", title: "検索結果のタイトル", href: "/tasks/class/task-1" },
+        { id: "task-2", title: "追加タスク", href: "/tasks/class/task-2" },
+      ],
+    }]);
+
+    expect(merged[0].items).toEqual([
+      { id: "task-1", title: "検索結果のタイトル", href: "/tasks/class/task-1" },
+      { id: "task-2", title: "追加タスク", href: "/tasks/class/task-2" },
+    ]);
+    expect(merged[0].items_truncated).toBe(false);
+  });
+
+  it("deduplicates records, keeps at most ten links, and marks capped search results as truncated", () => {
+    const sources = [{ type: "news" as const, label: "お知らせ", href: "/news", count: 0, items: [] }];
+    const items = Array.from({ length: 11 }, (_, index) => ({
+      id: `news-${index}`, title: `お知らせ ${index}`, href: `/news/${index}`,
+    }));
+    const merged = mergeAiSearchResultsIntoSources(sources, [{
+      domain: "news", label: "お知らせ", count: 3, items,
+    }]);
+
+    expect(merged[0].items).toHaveLength(10);
+    expect(merged[0].items_truncated).toBe(true);
+    expect(new Set(merged[0].items?.map(item => item.id)).size).toBe(10);
+  });
+});
 
 describe("AI operational recommendations", () => {
   it("keeps role-specific recommendations distinct when multiple roles share a signal key", () => {
