@@ -1723,38 +1723,66 @@ export async function runModelWithReadTools(
   const searchResults: AiSearchResult[] = []
 
   if (toolCalls.length > 0) {
+    // Normalize untrusted model output before constructing the tool-call exchange.
+    // Synthetic IDs keep the protocol valid even if the model omits an ID.
+    const normalizedToolCalls: AiModelToolCall[] = toolCalls.map((toolCall, index) => {
+      const candidate = toolCall as Partial<AiModelToolCall> | null
+      const fn = candidate?.function as Partial<AiModelToolCall["function"]> | undefined
+      return {
+        id: typeof candidate?.id === "string" && candidate.id.trim()
+          ? candidate.id
+          : `invalid-read-tool-call-${index + 1}`,
+        type: "function",
+        function: {
+          name: typeof fn?.name === "string" ? fn.name : "",
+          arguments: typeof fn?.arguments === "string" ? fn.arguments : "",
+        },
+      }
+    })
+
     messages.push({
       role: "assistant",
       content: response.choices?.[0]?.message?.content ?? "",
-      tool_calls: toolCalls,
+      tool_calls: normalizedToolCalls,
     })
-    for (const [index, toolCall] of toolCalls.entries()) {
+    for (const [index, toolCall] of normalizedToolCalls.entries()) {
       if (index >= 2) {
         messages.push({
           role: "tool",
           tool_call_id: toolCall.id,
-          name: toolCall.function?.name ?? "unknown",
+          name: toolCall.function.name || "unknown",
           content: JSON.stringify({ error: "Read tool call limit reached" }),
         })
         continue
       }
-      if (toolCall.type !== "function" || toolCall.function.name !== "search_authorized_records") {
+      if (toolCall.function.name !== "search_authorized_records") {
         messages.push({
           role: "tool",
           tool_call_id: toolCall.id,
-          name: toolCall.function?.name ?? "unknown",
+          name: toolCall.function.name || "unknown",
           content: JSON.stringify({ error: "Unsupported read tool" }),
         })
         continue
       }
-      const results = await executeSearch(toolCall.function.arguments)
-      searchResults.push(...results)
-      messages.push({
-        role: "tool",
-        tool_call_id: toolCall.id,
-        name: toolCall.function.name,
-        content: JSON.stringify(results),
-      })
+
+      try {
+        const results = await executeSearch(toolCall.function.arguments)
+        searchResults.push(...results)
+        messages.push({
+          role: "tool",
+          tool_call_id: toolCall.id,
+          name: toolCall.function.name,
+          content: JSON.stringify(results),
+        })
+      } catch {
+        // Keep the conversation usable without exposing internal DB or runtime errors.
+        messages.push({
+          role: "tool",
+          tool_call_id: toolCall.id,
+          name: toolCall.function.name,
+          content: JSON.stringify({ error: "Read tool execution failed. No search results are available." }),
+        })
+      }
     }
     response = await runInference(messages, { tool_choice: "none" })
     promptTokens += response.usage?.prompt_tokens ?? 0
