@@ -1577,6 +1577,24 @@ interface AiSearchResult {
   items: AiSearchRecord[]
 }
 
+export function mergeAiSearchResultsIntoSources(
+  sources: AiSource[],
+  searchResults: AiSearchResult[],
+): AiSource[] {
+  for (const searchResult of searchResults) {
+    const source = sources.find(item => item.type === searchResult.domain)
+    if (!source) continue
+
+    const mergedItems = new Map((source.items ?? []).map(item => [item.id, item]))
+    for (const item of searchResult.items) {
+      mergedItems.set(item.id, { id: item.id, title: item.title, href: item.href })
+    }
+    source.items = [...mergedItems.values()].slice(0, 10)
+    source.items_truncated = Boolean(source.items_truncated || searchResult.count >= 3)
+  }
+  return sources
+}
+
 function escapeSqlLike(value: string): string {
   return value.replace(/[\\%_]/g, character => `\\${character}`)
 }
@@ -2033,17 +2051,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const totalCompletionTokens = modelRun.completionTokens
     const searchResultsForUi = modelRun.searchResults
 
-    for (const searchResult of searchResultsForUi) {
-      const source = authorized.sources.find(item => item.type === searchResult.domain)
-      if (!source) continue
-      const mergedItems = [...(source.items ?? []), ...searchResult.items.map(item => ({
-        id: item.id,
-        title: item.title,
-        href: item.href,
-      }))]
-      source.items = [...new Map(mergedItems.map(item => [item.id, item])).values()].slice(0, 10)
-      source.items_truncated = Boolean(source.items_truncated || searchResult.count >= 3)
-    }
+    mergeAiSearchResultsIntoSources(authorized.sources, searchResultsForUi)
 
     const rawAnswer = response.choices?.[0]?.message?.content?.trim()
 
