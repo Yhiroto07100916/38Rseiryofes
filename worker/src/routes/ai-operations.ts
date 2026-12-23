@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "submission.status.update" | "news.create" | "news.update" | "news.delete"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -189,6 +189,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     detail?: unknown
     author?: unknown
     is_important?: unknown
+    minute_id?: unknown
     meeting_at?: unknown
     attendees?: unknown
     absentees?: unknown
@@ -221,6 +222,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "calendar.event.delete" &&
       operationType !== "calendar.attendance.update" &&
       operationType !== "minutes.create" &&
+      operationType !== "minutes.update" &&
+      operationType !== "minutes.delete" &&
       operationType !== "submission.status.update" &&
       operationType !== "news.create" &&
       operationType !== "news.update" &&
@@ -233,6 +236,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     : operationType === "calendar.attendance.update" ? "schedule.attendance"
       : operationType === "calendar.event.update" ? "schedule.edit"
       : operationType === "calendar.event.delete" ? "schedule.delete"
+      : operationType === "minutes.update" ? "minutes.edit"
+      : operationType === "minutes.delete" ? "minutes.delete"
       : operationType === "minutes.create" ? "minutes.create"
       : operationType === "submission.status.update" ? submissionOperationPermission(body.action) ?? "submissions.edit"
       : operationType === "news.update" ? "news.edit"
@@ -587,6 +592,45 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     return Response.json({ operation: { id, type: operationType, resource_id: submissionId, source_message_id: sourceMessageId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
   }
 
+  if (operationType === "minutes.update" || operationType === "minutes.delete") {
+    if (typeof body.minute_id !== "string" || !body.minute_id.trim()) return jsonError("minute_id is required", 400)
+    const minuteId = body.minute_id.trim()
+    const current = await env.DB.prepare("SELECT id, title, meeting_at, location, attendees, absentees, agenda, discussion, decisions, next_meeting_at, updated_at FROM minutes WHERE id = ?")
+      .bind(minuteId).first<{ id: string; title: string; meeting_at: string; location: string | null; attendees: string; absentees: string; agenda: string; discussion: string; decisions: string; next_meeting_at: string | null; updated_at: string }>()
+    if (!current) return jsonError("Minutes not found", 404)
+    const expected = { title: current.title, meeting_at: current.meeting_at, location: current.location, attendees: current.attendees, absentees: current.absentees, agenda: current.agenda, discussion: current.discussion, decisions: current.decisions, next_meeting_at: current.next_meeting_at, updated_at: current.updated_at }
+    let payload: Record<string, unknown> = {}
+    if (operationType === "minutes.update") {
+      const title = body.title === undefined ? current.title : typeof body.title === "string" ? body.title.trim() : ""
+      const meetingAt = body.meeting_at === undefined ? current.meeting_at : body.meeting_at
+      const location = body.location === undefined ? current.location : body.location
+      const attendees = body.attendees === undefined ? current.attendees : body.attendees
+      const absentees = body.absentees === undefined ? current.absentees : body.absentees
+      const agenda = body.agenda === undefined ? current.agenda : body.agenda
+      const discussion = body.discussion === undefined ? current.discussion : body.discussion
+      const decisions = body.decisions === undefined ? current.decisions : body.decisions
+      const nextMeetingAt = body.next_meeting_at === undefined ? current.next_meeting_at : body.next_meeting_at
+      if (!title || title.length > 200 || typeof meetingAt !== "string" || !Number.isFinite(Date.parse(meetingAt)) ||
+          !(location === null || (typeof location === "string" && location.length <= 200)) ||
+          typeof attendees !== "string" || attendees.length > 10000 || typeof absentees !== "string" || absentees.length > 10000 ||
+          typeof agenda !== "string" || agenda.length > 20000 || typeof discussion !== "string" || discussion.length > 50000 ||
+          typeof decisions !== "string" || decisions.length > 20000 ||
+          !(nextMeetingAt === null || (typeof nextMeetingAt === "string" && Number.isFinite(Date.parse(nextMeetingAt))))) return jsonError("Invalid minutes fields", 400)
+      payload = { title, meeting_at: meetingAt, location, attendees, absentees, agenda, discussion, decisions, next_meeting_at: nextMeetingAt }
+      const currentPayload = { title: current.title, meeting_at: current.meeting_at, location: current.location, attendees: current.attendees, absentees: current.absentees, agenda: current.agenda, discussion: current.discussion, decisions: current.decisions, next_meeting_at: current.next_meeting_at }
+      if (JSON.stringify(payload) === JSON.stringify(currentPayload)) return jsonError("Minutes already have the requested values", 409)
+    }
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(id, userId, sourceMessageId, operationType, minuteId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)")
+        .bind(crypto.randomUUID(), id, userId, JSON.stringify({ minute_title: current.title, action: operationType, before: expected, after: payload, expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: minuteId, source_message_id: sourceMessageId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
   if (operationType === "minutes.create") {
     const title = typeof body.title === "string" ? body.title.trim() : ""
     const meetingAt = body.meeting_at
@@ -754,8 +798,14 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
         : operation.operation_type === "news.delete" ? "news.delete"
         : operation.operation_type === "submission.status.update"
           ? submissionOperationPermission(payload.action) ?? "submissions.edit"
-        : operation.operation_type === "minutes.create"
-          ? "minutes.create"
+        : operation.operation_type === "minutes.update"
+          ? "minutes.edit"
+          : operation.operation_type === "minutes.delete"
+            ? "minutes.delete"
+             : operation.operation_type === "minutes.update" ? "minutes.edit"
+            : operation.operation_type === "minutes.delete" ? "minutes.delete"
+            : operation.operation_type === "minutes.create"
+              ? "minutes.create"
         : operation.operation_type === "news.create"
           ? "news.create"
         : operation.operation_type === "task.create"
@@ -828,7 +878,11 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     expected = {}
   }
 
-  const proposerPermission = operation.operation_type === "news.update"
+  const proposerPermission = operation.operation_type === "minutes.update"
+    ? "minutes.edit"
+    : operation.operation_type === "minutes.delete"
+      ? "minutes.delete"
+      : operation.operation_type === "news.update"
     ? "news.edit"
     : operation.operation_type === "news.delete"
       ? "news.delete"
@@ -954,6 +1008,57 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       await createNotificationsForUsers(env, { recipientUserIds, eventKey: eventKeyByAction[action], category: "submissions", title: titleByAction[action], body: current.title, targetUrl: "/submissions/" + operation.resource_id, requiredPermission: "submissions.view", actorUserId: userId, entityType: "submission", entityId: operation.resource_id, dedupeKey: "submissions." + action + ":" + operation.id })
     } catch (notificationError) {
       console.error("Failed to create AI submission notifications:", notificationError)
+    }
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
+  }
+
+  if (operation.operation_type === "minutes.update" || operation.operation_type === "minutes.delete") {
+    const expectedFields = ["title", "meeting_at", "location", "attendees", "absentees", "agenda", "discussion", "decisions", "next_meeting_at", "updated_at"]
+    if (expectedFields.some(field => !(field in expected))) return failOperation(env, userId, operation.id, "Stored minutes state is invalid")
+    const current = await env.DB.prepare("SELECT id, title, meeting_at, location, attendees, absentees, agenda, discussion, decisions, next_meeting_at, updated_at FROM minutes WHERE id = ?")
+      .bind(operation.resource_id).first<{ id: string; title: string; meeting_at: string; location: string | null; attendees: string; absentees: string; agenda: string; discussion: string; decisions: string; next_meeting_at: string | null; updated_at: string }>()
+    if (!current || current.title !== expected.title || current.meeting_at !== expected.meeting_at || current.location !== expected.location || current.attendees !== expected.attendees || current.absentees !== expected.absentees || current.agenda !== expected.agenda || current.discussion !== expected.discussion || current.decisions !== expected.decisions || current.next_meeting_at !== expected.next_meeting_at || current.updated_at !== expected.updated_at) {
+      return failOperation(env, userId, operation.id, "Minutes changed after proposal; review the latest minutes and create a new proposal", 409)
+    }
+    const finalizedAt = new Date().toISOString()
+    if (operation.operation_type === "minutes.delete") {
+      if (Object.keys(payload).length !== 0) return failOperation(env, userId, operation.id, "Stored minutes deletion payload is invalid")
+      result = { minute_id: operation.resource_id, title: current.title, deleted: true }
+      const commit = await env.DB.batch([
+        env.DB.prepare("DELETE FROM minutes WHERE id = ? AND title = ? AND meeting_at = ? AND location IS ? AND attendees = ? AND absentees = ? AND agenda = ? AND discussion = ? AND decisions = ? AND next_meeting_at IS ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')")
+          .bind(operation.resource_id, expected.title, expected.meeting_at, expected.location, expected.attendees, expected.absentees, expected.agenda, expected.discussion, expected.decisions, expected.next_meeting_at, expected.updated_at, operation.id),
+        env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND NOT EXISTS (SELECT 1 FROM minutes WHERE id = ?)")
+          .bind(finalizedAt, JSON.stringify(result), operation.id, operation.resource_id),
+        env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')")
+          .bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+      ])
+      if (commit.some(statement => statement.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Minutes could not be deleted; refresh and create a new proposal", 409)
+    } else {
+      const title = payload.title
+      const meetingAt = payload.meeting_at
+      const location = payload.location
+      const attendees = payload.attendees
+      const absentees = payload.absentees
+      const agenda = payload.agenda
+      const discussion = payload.discussion
+      const decisions = payload.decisions
+      const nextMeetingAt = payload.next_meeting_at
+      if (typeof title !== "string" || !title.trim() || title.length > 200 || typeof meetingAt !== "string" || !Number.isFinite(Date.parse(meetingAt)) ||
+          !(location === null || (typeof location === "string" && location.length <= 200)) ||
+          typeof attendees !== "string" || attendees.length > 10000 || typeof absentees !== "string" || absentees.length > 10000 ||
+          typeof agenda !== "string" || agenda.length > 20000 || typeof discussion !== "string" || discussion.length > 50000 ||
+          typeof decisions !== "string" || decisions.length > 20000 ||
+          !(nextMeetingAt === null || (typeof nextMeetingAt === "string" && Number.isFinite(Date.parse(nextMeetingAt))))) return failOperation(env, userId, operation.id, "Stored minutes update payload is invalid")
+      result = { minute_id: operation.resource_id, title, updated: true }
+      const commit = await env.DB.batch([
+        env.DB.prepare("UPDATE minutes SET title = ?, meeting_at = ?, location = ?, attendees = ?, absentees = ?, agenda = ?, discussion = ?, decisions = ?, next_meeting_at = ?, updated_at = ? WHERE id = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')")
+          .bind(title, meetingAt, location, attendees, absentees, agenda, discussion, decisions, nextMeetingAt, finalizedAt, operation.resource_id, expected.updated_at, operation.id),
+        env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM minutes WHERE id = ? AND updated_at = ?)")
+          .bind(finalizedAt, JSON.stringify(result), operation.id, operation.resource_id, finalizedAt),
+        env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')")
+          .bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+      ])
+      if (commit.some(statement => statement.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Minutes could not be updated; refresh and create a new proposal", 409)
     }
     return Response.json({ operation: { id: operation.id, status: "executed", result } })
   }
@@ -1614,6 +1719,8 @@ export async function handleAiOperations(
              : item.operation_type === "news.update" ? "news.edit"
             : item.operation_type === "news.delete" ? "news.delete"
             : item.operation_type === "submission.status.update" ? submissionOperationPermission(parseOperationPayload(item.payload_json).action) ?? "submissions.edit"
+             : item.operation_type === "minutes.update" ? "minutes.edit"
+            : item.operation_type === "minutes.delete" ? "minutes.delete"
             : item.operation_type === "minutes.create" ? "minutes.create"
             : item.operation_type === "news.create" ? "news.create"
              : item.operation_type === "calendar.attendance.update" ? "schedule.attendance"
@@ -1624,7 +1731,7 @@ export async function handleAiOperations(
               : item.operation_type === "task.delete" ? "tasks.delete"
               : item.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
         if (!important || !(await hasPermission(env, userId, requiredPermission))) continue
-        if (item.operation_type !== "calendar.event.create" && item.operation_type !== "calendar.event.update" && item.operation_type !== "calendar.event.delete" && item.operation_type !== "calendar.attendance.update" && item.operation_type !== "minutes.create" && item.operation_type !== "submission.status.update" && item.operation_type !== "news.update" && item.operation_type !== "news.delete" && item.operation_type !== "task.create" &&
+        if (item.operation_type !== "calendar.event.create" && item.operation_type !== "calendar.event.update" && item.operation_type !== "calendar.event.delete" && item.operation_type !== "calendar.attendance.update" && item.operation_type !== "minutes.create" && item.operation_type !== "minutes.update" && item.operation_type !== "minutes.delete" && item.operation_type !== "submission.status.update" && item.operation_type !== "news.update" && item.operation_type !== "news.delete" && item.operation_type !== "task.create" &&
             item.operation_type !== "news.create" && !(await canAccessTask(env, userId, item.resource_id))) continue
       }
       visibleOperations.push({ ...item, can_approve: item.user_id === userId ? !important : important })
@@ -1706,7 +1813,7 @@ export async function handleAiOperations(
                   : "tasks.edit"
       if (!(await isImportantOperation(env, operation)) ||
           !(await hasPermission(env, userId, requiredPermission)) ||
-          (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "calendar.event.update" && operation.operation_type !== "calendar.event.delete" && operation.operation_type !== "calendar.attendance.update" && operation.operation_type !== "minutes.create" && operation.operation_type !== "submission.status.update" && operation.operation_type !== "news.update" && operation.operation_type !== "news.delete" && operation.operation_type !== "task.create" && operation.operation_type !== "news.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
+          (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "calendar.event.update" && operation.operation_type !== "calendar.event.delete" && operation.operation_type !== "calendar.attendance.update" && operation.operation_type !== "minutes.create" && operation.operation_type !== "minutes.update" && operation.operation_type !== "minutes.delete" && operation.operation_type !== "submission.status.update" && operation.operation_type !== "news.update" && operation.operation_type !== "news.delete" && operation.operation_type !== "task.create" && operation.operation_type !== "news.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
         return jsonError("Operation not found", 404)
       }
     }
