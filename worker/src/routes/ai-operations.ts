@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.reimbursement.update"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -242,7 +242,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "script.block.update" &&
       operationType !== "accounting.receipt.create" &&
       operationType !== "accounting.reimbursement.update" &&
-      operationType !== "accounting.receipt.update") {
+      operationType !== "accounting.receipt.update" &&
+      operationType !== "accounting.receipt.delete") {
     return jsonError("Unsupported operation type", 400)
   }
 
@@ -259,7 +260,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       : operationType === "news.delete" ? "news.delete"
        : operationType === "accounting.receipt.create" ? "accounting.create"
       : operationType === "accounting.reimbursement.update" ? "accounting.approve"
-      : operationType === "accounting.receipt.update" ? "accounting.edit"
+      : operationType === "accounting.receipt.update" || operationType === "accounting.receipt.delete" ? "accounting.edit"
       : operationType.startsWith("script.") ? "script.edit"
       : operationType === "news.create" ? "news.create"
       : operationType === "task.create" ? "tasks.create"
@@ -604,6 +605,25 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ store_name: current.store_name, purchased_at: current.purchased_at, amount: current.amount, from_status: current.status, to_status: payload.status, expires_at: expiresAt })),
     ])
     return Response.json({ operation: { id, type: operationType, resource_id: reimbursementId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
+  if (operationType === "accounting.receipt.delete") {
+    if (typeof body.receipt_id !== "string" || !body.receipt_id.trim()) return jsonError("receipt_id is required", 400)
+    const receiptId = body.receipt_id.trim()
+    const current = await env.DB.prepare("SELECT id, purchased_at, store_name, total_amount, payment_method, paid_by_user_id, description, updated_at FROM receipts WHERE id = ?").bind(receiptId).first<{ id: string; purchased_at: string; store_name: string; total_amount: number; payment_method: string; paid_by_user_id: string | null; description: string | null; updated_at: string }>()
+    if (!current) return jsonError("Receipt not found", 404)
+    if (current.payment_method !== "budget" || current.paid_by_user_id !== null) return jsonError("Only budget-paid receipts can be deleted by AI", 409)
+    const reimbursement = await env.DB.prepare("SELECT id FROM receipt_reimbursements WHERE receipt_id = ? LIMIT 1").bind(receiptId).first<{ id: string }>()
+    if (reimbursement) return jsonError("Receipts linked to reimbursement records cannot be deleted by AI", 409)
+    const itemCount = await env.DB.prepare("SELECT COUNT(*) AS count FROM receipt_items WHERE receipt_id = ?").bind(receiptId).first<{ count: number }>()
+    const expected = { purchased_at: current.purchased_at, store_name: current.store_name, total_amount: current.total_amount, payment_method: current.payment_method, paid_by_user_id: current.paid_by_user_id, description: current.description, updated_at: current.updated_at, item_count: Number(itemCount?.count ?? 0) }
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, sourceMessageId, operationType, receiptId, JSON.stringify({}), JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ receipt_id: receiptId, store_name: current.store_name, purchased_at: current.purchased_at, total_amount: current.total_amount, expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: receiptId, payload: {}, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
   }
 
   if (operationType === "accounting.receipt.create") {
@@ -1012,7 +1032,8 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       !operation.operation_type.startsWith("minutes.") &&
       operation.operation_type !== "accounting.receipt.create" &&
       operation.operation_type !== "accounting.reimbursement.update" &&
-      operation.operation_type !== "accounting.receipt.update" && &&
+      operation.operation_type !== "accounting.receipt.update" &&
+      operation.operation_type !== "accounting.receipt.delete" &&
       operation.operation_type !== "submission.status.update" &&
       operation.operation_type !== "news.update" &&
       operation.operation_type !== "news.delete" &&
@@ -1126,6 +1147,20 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     statements.push(env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id))
     const commit = await env.DB.batch(statements)
     if (commit[0]?.meta.changes !== 1 || commit[1]?.meta.changes !== currentItems.results.length || commit.slice(2, 2 + parsedItems.length).some(item => item.meta.changes !== 1) || commit[commit.length - 2]?.meta.changes !== 1 || commit[commit.length - 1]?.meta.changes !== 1) return failOperation(env, userId, operation.id, "Receipt could not be updated", 409)
+  } else if (operation.operation_type === "accounting.receipt.delete") {
+    if (Object.keys(payload).length !== 0 || typeof expected.purchased_at !== "string" || typeof expected.store_name !== "string" || typeof expected.total_amount !== "number" || expected.payment_method !== "budget" || expected.paid_by_user_id !== null || !(expected.description === null || typeof expected.description === "string") || typeof expected.updated_at !== "string" || typeof expected.item_count !== "number") return failOperation(env, userId, operation.id, "Stored receipt deletion state is invalid")
+    const current = await env.DB.prepare("SELECT id, purchased_at, store_name, total_amount, payment_method, paid_by_user_id, description, updated_at FROM receipts WHERE id = ?").bind(operation.resource_id).first<{ id: string; purchased_at: string; store_name: string; total_amount: number; payment_method: string; paid_by_user_id: string | null; description: string | null; updated_at: string }>()
+    const itemCount = await env.DB.prepare("SELECT COUNT(*) AS count FROM receipt_items WHERE receipt_id = ?").bind(operation.resource_id).first<{ count: number }>()
+    const reimbursement = await env.DB.prepare("SELECT id FROM receipt_reimbursements WHERE receipt_id = ? LIMIT 1").bind(operation.resource_id).first<{ id: string }>()
+    if (!current || current.purchased_at !== expected.purchased_at || current.store_name !== expected.store_name || current.total_amount !== expected.total_amount || current.payment_method !== expected.payment_method || current.paid_by_user_id !== expected.paid_by_user_id || current.description !== expected.description || current.updated_at !== expected.updated_at || Number(itemCount?.count ?? 0) !== expected.item_count || reimbursement) return failOperation(env, userId, operation.id, "Receipt changed after proposal or is linked to reimbursement; create a new proposal", 409)
+    const at = new Date().toISOString()
+    result = { receipt_id: operation.resource_id, store_name: current.store_name, purchased_at: current.purchased_at, total_amount: current.total_amount, deleted: true }
+    const commit = await env.DB.batch([
+      env.DB.prepare("DELETE FROM receipts WHERE id = ? AND purchased_at = ? AND store_name = ? AND total_amount = ? AND payment_method = 'budget' AND paid_by_user_id IS NULL AND description IS ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(operation.resource_id, expected.purchased_at, expected.store_name, expected.total_amount, expected.description, expected.updated_at, operation.id),
+      env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND NOT EXISTS (SELECT 1 FROM receipts WHERE id = ?)").bind(at, JSON.stringify(result), operation.id, operation.resource_id),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Receipt could not be deleted", 409)
   } else if (operation.operation_type === "accounting.reimbursement.update") {
     const status = payload.status
     const note = payload.note
