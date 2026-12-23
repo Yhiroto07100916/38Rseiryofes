@@ -2686,7 +2686,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       .reverse()
       .map(item => ({ role: item.role, content: item.content.slice(0, 3000) }))
 
-    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks, canDeleteCalendar, canEditCalendar, canUpdateCalendarAttendance, canCreateMinutes, canEditSubmissions, canReviewSubmissions, canEditNews, canDeleteNews, canEditScripts, canEditMinutes, canDeleteMinutes, canCreateAccounting] = await Promise.all([
+    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks, canDeleteCalendar, canEditCalendar, canUpdateCalendarAttendance, canCreateMinutes, canEditSubmissions, canReviewSubmissions, canEditNews, canDeleteNews, canEditScripts, canEditMinutes, canDeleteMinutes, canCreateAccounting, canApproveAccounting] = await Promise.all([
       hasPermission(env, userId, "tasks.edit"),
       hasPermission(env, userId, "tasks.assign"),
       hasPermission(env, userId, "schedule.create"),
@@ -2705,6 +2705,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       hasPermission(env, userId, "minutes.edit"),
       hasPermission(env, userId, "minutes.delete"),
       hasPermission(env, userId, "accounting.create"),
+      hasPermission(env, userId, "accounting.approve"),
     ])
     const taskContext = authorized.context.tasks as {
       items?: Array<{
@@ -2826,6 +2827,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       JSON.stringify(allowedMinutes),
       "会計レシートに紐付け可能な現在の予算項目（accounting.create権限がある場合のみ）:",
       JSON.stringify(allowedBudgetItems),
+      "支払・取消の対象にできる未精算の立替申請（accounting.approve権限がある場合のみ）:",
+      JSON.stringify(allowedReimbursements),
       "質問への回答に特定のタスク・予定・議事録・提出物・お知らせ・会計項目の詳細が必要な場合は、search_authorized_records を使って関連する分野だけを検索してください。検索ツールは読み取り専用です。ツール結果にない情報を補わず、検索結果が0件ならその旨を伝えてください。1回の検索で最大3分野・各3件までです。複数回の検索は必要最小限にしてください。",
       "参照可能なデータがない場合は、その旨を伝えてください。",
       "現在の情報:",
@@ -2882,6 +2885,9 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitMinutesUpdateId = isExplicitMinutesUpdateIntent(message) && namedMinutesUpdateMatches.length === 1 ? namedMinutesUpdateMatches[0].id : null
     const namedMinutesDeleteMatches = allowedMinutes.filter(item => item.title.trim().length >= 2 && message.includes(item.title.trim()))
     const explicitMinutesDeleteId = isExplicitMinutesDeleteIntent(message) && namedMinutesDeleteMatches.length === 1 ? namedMinutesDeleteMatches[0].id : null
+    const allowedReimbursements = canApproveAccounting
+      ? (await env.DB.prepare("SELECT rr.id, r.store_name, rr.amount, rr.status, rr.note FROM receipt_reimbursements rr INNER JOIN receipts r ON r.id = rr.receipt_id WHERE rr.status = 'pending' ORDER BY rr.created_at DESC LIMIT 20").all<{ id: string; store_name: string; amount: number; status: string; note: string | null }>()).results
+      : []
     const allowedBudgetItems = canCreateAccounting
       ? (await env.DB.prepare("SELECT bi.id, bi.name FROM budget_items bi INNER JOIN budgets b ON b.id = bi.budget_id WHERE b.id = (SELECT id FROM budgets ORDER BY updated_at DESC, id DESC LIMIT 1) ORDER BY bi.name LIMIT 100").all<{ id: string; name: string }>()).results
       : []
@@ -2900,15 +2906,19 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitNewsUpdateId = isExplicitNewsUpdateIntent(message) && namedNewsUpdateMatches.length === 1 ? namedNewsUpdateMatches[0].id : null
     const namedNewsDeleteMatches = allowedNews.filter(item => item.title.trim().length >= 2 && message.includes(item.title.trim()))
     const explicitNewsDeleteId = isExplicitNewsDeleteIntent(message) && namedNewsDeleteMatches.length === 1 ? namedNewsDeleteMatches[0].id : null
-    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId, canCreateMinutes, allowedSubmissions, canEditSubmissions, canReviewSubmissions, explicitSubmissionId, explicitSubmissionAction, allowedNews, canEditNews, canDeleteNews, explicitNewsUpdateId, explicitNewsDeleteId, allowedScripts, canEditScripts, explicitScriptUpdateId, explicitScriptDeleteId, explicitScriptCreate, allowedMinutes, canEditMinutes, canDeleteMinutes, explicitMinutesUpdateId, explicitMinutesDeleteId, allowedBudgetItems, canCreateAccounting, isExplicitReceiptCreateIntent(message))
+    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId, canCreateMinutes, allowedSubmissions, canEditSubmissions, canReviewSubmissions, explicitSubmissionId, explicitSubmissionAction, allowedNews, canEditNews, canDeleteNews, explicitNewsUpdateId, explicitNewsDeleteId, allowedScripts, canEditScripts, explicitScriptUpdateId, explicitScriptDeleteId, explicitScriptCreate, allowedMinutes, canEditMinutes, canDeleteMinutes, explicitMinutesUpdateId, explicitMinutesDeleteId, allowedBudgetItems, canCreateAccounting, isExplicitReceiptCreateIntent(message), allowedReimbursements, canApproveAccounting, namedReimbursementMatches.length === 1 ? namedReimbursementMatches[0].id : null, explicitReimbursementStatus)
     const explicitTargetStatus = getExplicitTaskStatusTarget(message)
     const explicitTaskId = getExplicitTaskTargetId(message, allowedProposalTasks)
     const explicitDeadline = getExplicitTaskDeadlineTarget(message)
     const explicitPriority = getExplicitTaskPriorityTarget(message)
     const explicitAssigneeId = getExplicitTaskAssigneeTarget(message, allowedUsers)
     const proposal = extracted.proposal
+    const explicitReimbursementStatus = getExplicitReimbursementStatus(message)
+    const namedReimbursementMatches = allowedReimbursements.filter(item => item.store_name.trim().length >= 2 && message.includes(item.store_name.trim()))
     const operationProposal =
-      proposal?.type === "accounting.receipt.create"
+      proposal?.type === "accounting.reimbursement.update"
+        ? namedReimbursementMatches.length === 1 && proposal.reimbursement_id === namedReimbursementMatches[0].id && explicitReimbursementStatus === proposal.target_status ? proposal : null
+        : proposal?.type === "accounting.receipt.create"
         ? isExplicitReceiptCreateIntent(message) ? proposal : null
         : proposal?.type === "minutes.update"
         ? explicitMinutesUpdateId === proposal.minute_id ? proposal : null
