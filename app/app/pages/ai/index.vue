@@ -1329,6 +1329,11 @@ function operationEventDetail(event: AiOperationEvent) {
     }
   }
   if (typeof details.task_title === 'string' && details.action === 'delete') return details.task_title + ' · タスクを削除'
+  if (typeof details.task_title === 'string' && Array.isArray(details.to_assignee_role_names)) {
+    const from = Array.isArray(details.from_assignee_role_names) ? details.from_assignee_role_names.join('・') : '未設定'
+    const to = details.to_assignee_role_names.join('・') || '未設定'
+    return details.task_title + ' · 担当ロール：' + from + ' → ' + to
+  }
   if (event.event_type === 'proposed' || event.event_type === 'executed') {
     if (typeof details.title === 'string' && typeof details.starts_at === 'string') {
       const start = new Date(details.starts_at).toLocaleString('ja-JP')
