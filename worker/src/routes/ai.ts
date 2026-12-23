@@ -2561,13 +2561,26 @@ export async function handleAi(
       if (!conversation) {
         return Response.json({ error: "Conversation not found" }, { status: 404 })
       }
+      const requestedMessageId = new URL(request.url).searchParams.get("message_id")
       const messages = await env.DB.prepare(
         "SELECT id, role, content, model, created_at FROM ai_messages " +
         "WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 100",
       ).bind(conversationId).all<StoredMessage>()
+      const messageRows = [...messages.results]
+      if (requestedMessageId && !messageRows.some(message => message.id === requestedMessageId)) {
+        const requestedMessage = await env.DB.prepare(
+          "SELECT id, role, content, model, created_at FROM ai_messages WHERE id = ? AND conversation_id = ?",
+        ).bind(requestedMessageId, conversationId).first<StoredMessage>()
+        if (requestedMessage) messageRows.push(requestedMessage)
+      }
+      const uniqueMessages = [...new Map(messageRows.map(message => [message.id, message])).values()]
+        .sort((left, right) => left.created_at.localeCompare(right.created_at))
       return Response.json({
         conversation,
-        messages: messages.results.reverse(),
+        messages: uniqueMessages,
+        focused_message_id: requestedMessageId && uniqueMessages.some(message => message.id === requestedMessageId)
+          ? requestedMessageId
+          : null,
       })
     }
 
