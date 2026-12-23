@@ -445,11 +445,11 @@
                   <v-card-text class="py-3">
                     <div class="d-flex align-center ga-2 mb-2">
                       <v-icon icon="mdi-file-edit-outline" color="primary" />
-                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'submission.status.update' ? '提出物状態変更の提案' : message.operation_proposal.type === 'minutes.create' ? '議事録作成の提案' : message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : message.operation_proposal.type === 'calendar.attendance.update' ? '自分の出欠変更の提案' : message.operation_proposal.type === 'calendar.event.update' ? 'カレンダー予定変更の提案' : message.operation_proposal.type === 'calendar.event.delete' ? 'カレンダー予定削除の提案' : message.operation_proposal.type === 'news.create' ? 'お知らせ作成の提案' : message.operation_proposal.type === 'task.create' ? 'タスク作成の提案' : message.operation_proposal.type === 'task.delete' ? 'タスク削除の提案' : message.operation_proposal.type === 'task.roles.update' ? '担当ロール変更の提案' : message.operation_proposal.type === 'task.priority.update' ? 'タスク優先度変更の提案' : 'タスク変更の提案' }}</span>
+                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'news.update' ? 'お知らせ変更の提案' : message.operation_proposal.type === 'news.delete' ? 'お知らせ削除の提案' : message.operation_proposal.type === 'submission.status.update' ? '提出物状態変更の提案' : message.operation_proposal.type === 'minutes.create' ? '議事録作成の提案' : message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : message.operation_proposal.type === 'calendar.attendance.update' ? '自分の出欠変更の提案' : message.operation_proposal.type === 'calendar.event.update' ? 'カレンダー予定変更の提案' : message.operation_proposal.type === 'calendar.event.delete' ? 'カレンダー予定削除の提案' : message.operation_proposal.type === 'news.create' ? 'お知らせ作成の提案' : message.operation_proposal.type === 'task.create' ? 'タスク作成の提案' : message.operation_proposal.type === 'task.delete' ? 'タスク削除の提案' : message.operation_proposal.type === 'task.roles.update' ? '担当ロール変更の提案' : message.operation_proposal.type === 'task.priority.update' ? 'タスク優先度変更の提案' : 'タスク変更の提案' }}</span>
                       <v-spacer />
                       <v-chip size="x-small" color="info" variant="tonal">承認必須</v-chip>
                     </div>
-                    <div class="text-body-2 font-weight-medium">{{ message.operation_proposal.type === 'submission.status.update' ? message.operation_proposal.submission_title : message.operation_proposal.type === 'minutes.create' || message.operation_proposal.type === 'calendar.event.create' || message.operation_proposal.type === 'news.create' || message.operation_proposal.type === 'task.create' ? message.operation_proposal.title : message.operation_proposal.type === 'calendar.event.update' || message.operation_proposal.type === 'calendar.event.delete' || message.operation_proposal.type === 'calendar.attendance.update' ? message.operation_proposal.event_title : message.operation_proposal.task_title }}</div>
+                    <div class="text-body-2 font-weight-medium">{{ message.operation_proposal.type === 'news.update' || message.operation_proposal.type === 'news.delete' ? message.operation_proposal.news_title : message.operation_proposal.type === 'submission.status.update' ? message.operation_proposal.submission_title : message.operation_proposal.type === 'minutes.create' || message.operation_proposal.type === 'calendar.event.create' || message.operation_proposal.type === 'news.create' || message.operation_proposal.type === 'task.create' ? message.operation_proposal.title : message.operation_proposal.type === 'calendar.event.update' || message.operation_proposal.type === 'calendar.event.delete' || message.operation_proposal.type === 'calendar.attendance.update' ? message.operation_proposal.event_title : message.operation_proposal.task_title }}</div>
                     <div class="text-body-2 mt-1">
                       {{ proposalSummary(message.operation_proposal) }}
                     </div>
@@ -761,7 +761,7 @@
 
     <v-dialog v-model="approveOperationDialog" max-width="440" :persistent="operationBusy">
       <v-card rounded="xl">
-        <v-card-title class="text-h6">{{ selectedOperation?.type === 'submission.status.update' ? '提出物の状態を変更しますか？' : selectedOperation?.type === 'minutes.create' ? '議事録を作成しますか？' : selectedOperation?.type === 'calendar.event.create' ? '予定を作成しますか？' : selectedOperation?.type === 'calendar.attendance.update' ? '出欠を変更しますか？' : selectedOperation?.type === 'calendar.event.update' ? '予定を変更しますか？' : selectedOperation?.type === 'calendar.event.delete' ? '予定を削除しますか？' : selectedOperation?.type === 'news.create' ? 'お知らせを作成しますか？' : selectedOperation?.type === 'task.create' ? 'タスクを作成しますか？' : selectedOperation?.type === 'task.delete' ? 'タスクを削除しますか？' : selectedOperation?.type === 'task.roles.update' ? '担当ロールを変更しますか？' : selectedOperation?.type === 'task.priority.update' ? 'タスクの優先度を変更しますか？' : 'タスクの変更を実行しますか？' }}</v-card-title>
+        <v-card-title class="text-h6">{{ selectedOperation?.type === 'news.update' ? 'お知らせを変更しますか？' : selectedOperation?.type === 'news.delete' ? 'お知らせを削除しますか？' : selectedOperation?.type === 'submission.status.update' ? '提出物の状態を変更しますか？' : selectedOperation?.type === 'minutes.create' ? '議事録を作成しますか？' : selectedOperation?.type === 'calendar.event.create' ? '予定を作成しますか？' : selectedOperation?.type === 'calendar.attendance.update' ? '出欠を変更しますか？' : selectedOperation?.type === 'calendar.event.update' ? '予定を変更しますか？' : selectedOperation?.type === 'calendar.event.delete' ? '予定を削除しますか？' : selectedOperation?.type === 'news.create' ? 'お知らせを作成しますか？' : selectedOperation?.type === 'task.create' ? 'タスクを作成しますか？' : selectedOperation?.type === 'task.delete' ? 'タスクを削除しますか？' : selectedOperation?.type === 'task.roles.update' ? '担当ロールを変更しますか？' : selectedOperation?.type === 'task.priority.update' ? 'タスクの優先度を変更しますか？' : 'タスクの変更を実行しますか？' }}</v-card-title>
         <v-card-text>
           <div class="font-weight-medium mb-2">{{ selectedOperation ? operationTitle(selectedOperation) : '' }}</div>
           {{ selectedOperation ? operationSummary(selectedOperation) : '' }}
@@ -778,7 +778,7 @@
             <div v-if="selectedOperation.payload.location">場所：{{ selectedOperation.payload.location }}</div>
             <div v-if="selectedOperation.payload.description">内容：{{ selectedOperation.payload.description }}</div>
           </div>
-          {{ selectedOperation?.type === 'submission.status.update' ? 'この操作は提出物の状態を既存のワークフローに沿って変更し、履歴を記録します。' : selectedOperation?.type === 'minutes.create' ? 'この操作は議事録を新規作成します。内容を確認してから承認してください。' : selectedOperation?.type === 'calendar.event.create' ? 'この操作はカレンダーに新しい予定を作成します。' : selectedOperation?.type === 'calendar.attendance.update' ? 'この操作はあなた自身の出欠回答だけを変更します。' : selectedOperation?.type === 'calendar.event.update' ? 'この操作は既存の予定の内容を変更します。' : selectedOperation?.type === 'calendar.event.delete' ? 'この操作は既存の予定を削除します。削除後は元に戻せません。' : selectedOperation?.type === 'news.create' ? 'この操作はお知らせを新規作成し、閲覧権限のある利用者へ通知します。' : selectedOperation?.type === 'task.create' ? 'この操作は新しいタスクを作成します。' : selectedOperation?.type === 'task.delete' ? 'この操作はタスクと関連情報を削除します。削除後は元に戻せません。' : selectedOperation?.type === 'task.roles.update' ? 'この操作はタスクに割り当てられた担当ロールを置き換えます。' : selectedOperation?.type === 'task.priority.update' ? 'この操作はタスクの優先度を変更します。' : 'この操作は実際のタスクに反映されます。' }}
+          {{ selectedOperation?.type === 'news.update' ? 'この操作は既存のお知らせのタイトル・本文・作成者・重要度を変更します。' : selectedOperation?.type === 'news.delete' ? 'この操作は既存のお知らせを削除します。削除後は元に戻せません。' : selectedOperation?.type === 'submission.status.update' ? 'この操作は提出物の状態を既存のワークフローに沿って変更し、履歴を記録します。' : selectedOperation?.type === 'minutes.create' ? 'この操作は議事録を新規作成します。内容を確認してから承認してください。' : selectedOperation?.type === 'calendar.event.create' ? 'この操作はカレンダーに新しい予定を作成します。' : selectedOperation?.type === 'calendar.attendance.update' ? 'この操作はあなた自身の出欠回答だけを変更します。' : selectedOperation?.type === 'calendar.event.update' ? 'この操作は既存の予定の内容を変更します。' : selectedOperation?.type === 'calendar.event.delete' ? 'この操作は既存の予定を削除します。削除後は元に戻せません。' : selectedOperation?.type === 'news.create' ? 'この操作はお知らせを新規作成し、閲覧権限のある利用者へ通知します。' : selectedOperation?.type === 'task.create' ? 'この操作は新しいタスクを作成します。' : selectedOperation?.type === 'task.delete' ? 'この操作はタスクと関連情報を削除します。削除後は元に戻せません。' : selectedOperation?.type === 'task.roles.update' ? 'この操作はタスクに割り当てられた担当ロールを置き換えます。' : selectedOperation?.type === 'task.priority.update' ? 'この操作はタスクの優先度を変更します。' : 'この操作は実際のタスクに反映されます。' }}
         </v-card-text>
         <v-card-actions class="px-5 pb-4">
           <v-spacer />
@@ -854,6 +854,26 @@ type SpeechRecognitionConstructor = new () => SpeechRecognitionLike
 type SpeechRecognitionWindow = Window & { SpeechRecognition?: SpeechRecognitionConstructor; webkitSpeechRecognition?: SpeechRecognitionConstructor }
 
 type AiOperationProposal =
+  | {
+      type: 'news.update'
+      news_id: string
+      news_title: string
+      current_title: string
+      target_title: string
+      current_detail: string
+      target_detail: string
+      current_author: string
+      target_author: string
+      current_is_important: number
+      target_is_important: number
+      reason: string
+    }
+  | {
+      type: 'news.delete'
+      news_id: string
+      news_title: string
+      reason: string
+    }
   | {
       type: 'submission.status.update'
       submission_id: string
@@ -1071,7 +1091,7 @@ interface AiAssigneeOption {
 
 interface AiOperation {
   id: string
-  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.roles.update' | 'task.deadline.update' | 'task.priority.update' | 'task.delete' | 'calendar.event.create' | 'calendar.event.update' | 'calendar.event.delete' | 'calendar.attendance.update' | 'minutes.create' | 'submission.status.update' | 'news.create'
+  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.roles.update' | 'task.deadline.update' | 'task.priority.update' | 'task.delete' | 'calendar.event.create' | 'calendar.event.update' | 'calendar.event.delete' | 'calendar.attendance.update' | 'minutes.create' | 'submission.status.update' | 'news.create' | 'news.update' | 'news.delete'
   task_id: string | null
   resource_id: string
   payload: Record<string, unknown>
@@ -1213,6 +1233,8 @@ function taskTitle(taskId: string) {
 }
 
 function operationTitle(operation: AiOperation) {
+  if (operation.type === 'news.update') return typeof operation.payload.title === 'string' ? operation.payload.title : 'お知らせ'
+  if (operation.type === 'news.delete') return typeof operation.expected_state.title === 'string' ? operation.expected_state.title : 'お知らせ'
   if (operation.type === 'submission.status.update') return typeof operation.expected_state.title === 'string' ? operation.expected_state.title : '提出物'
   if (operation.type === 'minutes.create') return typeof operation.payload.title === 'string' ? operation.payload.title : '議事録'
   if (operation.type === 'calendar.attendance.update') return typeof operation.expected_state.event_title === 'string' ? operation.expected_state.event_title : '予定'
@@ -1250,6 +1272,15 @@ function deadlineLabel(value: unknown) {
 }
 
 function proposalSummary(proposal: AiOperationProposal) {
+  if (proposal.type === 'news.update') {
+    const changes: string[] = []
+    if (proposal.current_title !== proposal.target_title) changes.push('タイトル')
+    if (proposal.current_detail !== proposal.target_detail) changes.push('本文')
+    if (proposal.current_author !== proposal.target_author) changes.push('作成者')
+    if (proposal.current_is_important !== proposal.target_is_important) changes.push('重要度')
+    return 'お知らせの変更項目：' + changes.join('・')
+  }
+  if (proposal.type === 'news.delete') return 'このお知らせを削除します。削除後は元に戻せません。'
   if (proposal.type === 'submission.status.update') {
     const labels: Record<string, string> = { ready_to_submit: '提出待ち', start_review: '確認開始', request_changes: '修正依頼', complete: '完了', cancel: '取消' }
     const statuses: Record<string, string> = { preparing: '準備中', ready_to_submit: '提出待ち', submitted: '提出済み', under_review: '確認中', changes_requested: '修正依頼', resubmitted: '再提出', completed: '完了', cancelled: '取消' }
@@ -1299,6 +1330,8 @@ function proposalSummary(proposal: AiOperationProposal) {
 }
 
 function operationSummary(operation: AiOperation) {
+  if (operation.type === 'news.update') return 'お知らせを更新'
+  if (operation.type === 'news.delete') return 'お知らせを削除'
   if (operation.type === 'submission.status.update') {
     const labels: Record<string, string> = { ready_to_submit: '提出待ち', start_review: '確認開始', request_changes: '修正依頼', complete: '完了', cancel: '取消' }
     return `提出物の状態を${labels[String(operation.payload.action)] ?? '変更'}`
@@ -1529,7 +1562,15 @@ async function createOperationFromMessage(message: AiMessage) {
       method: 'POST',
       body: {
         type: proposal.type,
-        ...(proposal.type === 'submission.status.update' ? {
+        ...(proposal.type === 'news.update' ? {
+          news_id: proposal.news_id,
+          title: proposal.target_title,
+          detail: proposal.target_detail,
+          author: proposal.target_author,
+          is_important: proposal.target_is_important,
+        } : proposal.type === 'news.delete' ? {
+          news_id: proposal.news_id,
+        } : proposal.type === 'submission.status.update' ? {
           submission_id: proposal.submission_id,
           action: proposal.action,
           note: proposal.note,
