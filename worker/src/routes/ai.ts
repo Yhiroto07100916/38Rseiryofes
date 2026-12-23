@@ -2703,6 +2703,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       }))
       .filter(task => task.allowed_operations.length > 0)
 
+
     const systemMessage = [
       "あなたは38R星陵祭準備サイトのAI運営パートナーです。日本語で、具体的かつ簡潔に回答してください。",
       "次のJSONは、この利用者の現在の権限で参照できた情報だけです。JSONに含まれない情報は参照できません。",
