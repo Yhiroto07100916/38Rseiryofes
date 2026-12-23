@@ -221,7 +221,7 @@ export function findCalendarTaskTextMatches(
   events: Array<{ id: string; title: string; description?: string | null; linked_task_count: number }>,
   tasks: Array<{ id: string; title: string; description?: string | null; scope: string; status: string }>,
 ): Array<{ event_id: string; event_title: string; task_id: string; task_title: string; task_scope: string }> {
-  const normalize = (value: string | null | undefined) => String(value ?? "").toLocaleLowerCase().replace(/[\\s　]+/g, " ").trim()
+  const normalize = (value: string | null | undefined) => String(value ?? "").toLocaleLowerCase().replace(/[\s　]+/g, " ").trim()
   const matchesPhrase = (left: string, right: string) => left.length >= 4 && right.length >= 4 && (left.includes(right) || right.includes(left))
   const results: Array<{ event_id: string; event_title: string; task_id: string; task_title: string; task_scope: string }> = []
   for (const event of events) {
@@ -242,7 +242,7 @@ export function findMinutesTaskTextMatches(
   minutes: Array<{ id: string; title: string; decisions: string | null }>,
   tasks: Array<{ id: string; title: string; description?: string | null; scope: string; status: string }>,
 ): Array<{ minute_id: string; minute_title: string; decision_excerpt: string; task_id: string; task_title: string; task_scope: string }> {
-  const normalize = (value: string | null | undefined) => String(value ?? "").toLocaleLowerCase().replace(/[\\s　]+/g, " ").trim()
+  const normalize = (value: string | null | undefined) => String(value ?? "").toLocaleLowerCase().replace(/[\s　]+/g, " ").trim()
   const longestCommonSubstringLength = (left: string, right: string): number => {
     let previous = new Array<number>(right.length + 1).fill(0)
     let longest = 0
@@ -260,7 +260,7 @@ export function findMinutesTaskTextMatches(
   }
   const results: Array<{ minute_id: string; minute_title: string; decision_excerpt: string; task_id: string; task_title: string; task_scope: string }> = []
   for (const minute of minutes) {
-    const decisions = String(minute.decisions ?? "").split(/[。！？!?\\n;；]+/).map(value => value.trim()).filter(value => normalize(value).length >= 5)
+    const decisions = String(minute.decisions ?? "").split(/[。！？!?\n;；]+/).map(value => value.trim()).filter(value => normalize(value).length >= 5)
     for (const task of tasks) {
       if (task.status === "done") continue
       const taskText = [normalize(task.title), normalize(task.description)].filter(value => value.length >= 5)
