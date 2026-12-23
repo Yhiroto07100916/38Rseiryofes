@@ -1175,9 +1175,17 @@ export async function handleAiOperations(
     if (operation.user_id !== userId) {
       const requiredPermission = operation.operation_type === "calendar.event.create"
         ? "schedule.create"
-        : operation.operation_type === "news.create" ? "news.create"
-          : operation.operation_type === "task.create" ? "tasks.create"
-            : operation.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
+        : operation.operation_type === "calendar.event.delete"
+          ? "schedule.delete"
+          : operation.operation_type === "news.create"
+            ? "news.create"
+            : operation.operation_type === "task.create"
+              ? "tasks.create"
+              : operation.operation_type === "task.delete"
+                ? "tasks.delete"
+                : operation.operation_type === "task.assignees.update"
+                  ? "tasks.assign"
+                  : "tasks.edit"
       if (!(await isImportantOperation(env, operation)) ||
           !(await hasPermission(env, userId, requiredPermission)) ||
           (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "calendar.event.delete" && operation.operation_type !== "task.create" && operation.operation_type !== "news.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
