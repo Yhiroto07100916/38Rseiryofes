@@ -370,7 +370,7 @@ export function buildOperationalRecommendations(
     const aIsRoleSpecific = a.id.startsWith("role_overdue_tasks:") || a.id.startsWith("role_tasks_due_soon:")
     const bIsRoleSpecific = b.id.startsWith("role_overdue_tasks:") || b.id.startsWith("role_tasks_due_soon:")
     return Number(aIsRoleSpecific) - Number(bIsRoleSpecific)
-  }).slice(0, 8)
+  }).slice(0, 10)
 }
 
 export function matchesRoleSpecificTaskEvidence(
