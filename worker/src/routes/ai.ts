@@ -871,6 +871,7 @@ export function extractOperationProposal(
   canEditScripts = false,
   explicitScriptUpdateId: string | null = null,
   explicitScriptDeleteId: string | null = null,
+  explicitScriptCreate = false,
 ): { answer: string; proposal: AiOperationProposal | null } {
   const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
   const match = answer.match(marker)
@@ -945,7 +946,7 @@ export function extractOperationProposal(
       }
     }
     if (parsed.type === "script.create") {
-      if (!canEditScripts || !isExplicitScriptCreateIntentForProposal) return { answer: cleanAnswer, proposal: null }
+      if (!canEditScripts || !explicitScriptCreate) return { answer: cleanAnswer, proposal: null }
       const title = typeof parsed.title === "string" ? parsed.title.trim() : ""
       const description = parsed.description === null || parsed.description === undefined ? null : typeof parsed.description === "string" ? parsed.description.trim() || null : undefined
       if (!title || title.length > 200 || description === undefined || (typeof description === "string" && description.length > 2000)) return { answer: cleanAnswer, proposal: null }
@@ -2550,7 +2551,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       .reverse()
       .map(item => ({ role: item.role, content: item.content.slice(0, 3000) }))
 
-    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks, canDeleteCalendar, canEditCalendar, canUpdateCalendarAttendance, canCreateMinutes, canEditSubmissions, canReviewSubmissions, canEditNews, canDeleteNews] = await Promise.all([
+    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks, canDeleteCalendar, canEditCalendar, canUpdateCalendarAttendance, canCreateMinutes, canEditSubmissions, canReviewSubmissions, canEditNews, canDeleteNews, canEditScripts] = await Promise.all([
       hasPermission(env, userId, "tasks.edit"),
       hasPermission(env, userId, "tasks.assign"),
       hasPermission(env, userId, "schedule.create"),
@@ -2565,6 +2566,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       hasPermission(env, userId, "submissions.review"),
       hasPermission(env, userId, "news.edit"),
       hasPermission(env, userId, "news.delete"),
+      hasPermission(env, userId, "script.edit"),
     ])
     const taskContext = authorized.context.tasks as {
       items?: Array<{
@@ -2721,6 +2723,14 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitSubmissionAction = getExplicitSubmissionAction(message)
     const namedSubmissionMatches = allowedSubmissions.filter(submission => submission.title.trim().length >= 2 && message.includes(submission.title.trim()))
     const explicitSubmissionId = namedSubmissionMatches.length === 1 ? namedSubmissionMatches[0].id : null
+    const allowedScripts = canEditScripts
+      ? (await env.DB.prepare("SELECT id, title, description FROM scripts ORDER BY updated_at DESC LIMIT 10").all<{ id: string; title: string; description: string | null }>()).results
+      : []
+    const namedScriptUpdateMatches = allowedScripts.filter(item => item.title.trim().length >= 2 && message.includes(item.title.trim()))
+    const explicitScriptUpdateId = isExplicitScriptUpdateIntent(message) && namedScriptUpdateMatches.length === 1 ? namedScriptUpdateMatches[0].id : null
+    const namedScriptDeleteMatches = allowedScripts.filter(item => item.title.trim().length >= 2 && message.includes(item.title.trim()))
+    const explicitScriptDeleteId = isExplicitScriptDeleteIntent(message) && namedScriptDeleteMatches.length === 1 ? namedScriptDeleteMatches[0].id : null
+    const explicitScriptCreate = isExplicitScriptCreateIntent(message)
     const allowedNews = canEditNews || canDeleteNews
       ? (await env.DB.prepare("SELECT id, title, detail, author, is_important FROM news ORDER BY created_at DESC LIMIT 10").all<{ id: string; title: string; detail: string; author: string; is_important: number }>()).results
       : []
@@ -2728,7 +2738,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitNewsUpdateId = isExplicitNewsUpdateIntent(message) && namedNewsUpdateMatches.length === 1 ? namedNewsUpdateMatches[0].id : null
     const namedNewsDeleteMatches = allowedNews.filter(item => item.title.trim().length >= 2 && message.includes(item.title.trim()))
     const explicitNewsDeleteId = isExplicitNewsDeleteIntent(message) && namedNewsDeleteMatches.length === 1 ? namedNewsDeleteMatches[0].id : null
-    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId, canCreateMinutes, allowedSubmissions, canEditSubmissions, canReviewSubmissions, explicitSubmissionId, explicitSubmissionAction, allowedNews, canEditNews, canDeleteNews, explicitNewsUpdateId, explicitNewsDeleteId)
+    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId, canCreateMinutes, allowedSubmissions, canEditSubmissions, canReviewSubmissions, explicitSubmissionId, explicitSubmissionAction, allowedNews, canEditNews, canDeleteNews, explicitNewsUpdateId, explicitNewsDeleteId, allowedScripts, canEditScripts, explicitScriptUpdateId, explicitScriptDeleteId, explicitScriptCreate)
     const explicitTargetStatus = getExplicitTaskStatusTarget(message)
     const explicitTaskId = getExplicitTaskTargetId(message, allowedProposalTasks)
     const explicitDeadline = getExplicitTaskDeadlineTarget(message)
@@ -2736,7 +2746,13 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitAssigneeId = getExplicitTaskAssigneeTarget(message, allowedUsers)
     const proposal = extracted.proposal
     const operationProposal =
-      proposal?.type === "calendar.event.create"
+      proposal?.type === "script.create"
+        ? explicitScriptCreate ? proposal : null
+        : proposal?.type === "script.update"
+          ? explicitScriptUpdateId === proposal.script_id ? proposal : null
+          : proposal?.type === "script.delete"
+            ? explicitScriptDeleteId === proposal.script_id ? proposal : null
+      : proposal?.type === "calendar.event.create"
         ? isExplicitCalendarCreateIntent(message) ? proposal : null
         : proposal?.type === "news.update"
           ? explicitNewsUpdateId === proposal.news_id ? proposal : null
