@@ -11,7 +11,7 @@ const VALID_TASK_PRIORITIES = ["low", "medium", "high", "urgent"] as const
 
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = typeof VALID_TASK_PRIORITIES[number]
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "accounting.receipt.create" | "script.create" | "script.update" | "script.delete"
 
 export interface AiRoleMemberCandidateRow {
   task_id: string
@@ -46,6 +46,14 @@ export async function getRoleMemberCandidates(
 }
 
 type AiOperationProposal =
+  | {
+      type: "accounting.receipt.create"
+      purchased_at: string
+      store_name: string
+      description: string | null
+      items: Array<{ budget_item_id: string | null; name: string; unit_price: number; quantity: number; discount_rate: number; tax_rate: number; price_type: "tax_included" | "tax_excluded" | "unknown" }>
+      reason: string
+    }
   | {
       type: "script.create"
       title: string
@@ -795,6 +803,10 @@ export function isExplicitNewsCreateIntent(message: string): boolean {
   return hasNewsNoun && hasCreateVerb && !asksForInformation
 }
 
+export function isExplicitReceiptCreateIntent(message: string): boolean {
+  return /レシート|領収書|購入記録|会計/.test(message) && /登録して|追加して|記録して|作成して/.test(message) && !/方法|やり方|どうすれば|教えて/.test(message)
+}
+
 export function isExplicitScriptCreateIntent(message: string): boolean {
   return /台本|脚本/.test(message) && /作成して|作って|新しく追加して|登録して/.test(message) && !/方法|やり方|どうすれば|教えて/.test(message)
 }
@@ -915,6 +927,9 @@ export function extractOperationProposal(
   canDeleteMinutes = false,
   explicitMinutesUpdateId: string | null = null,
   explicitMinutesDeleteId: string | null = null,
+  allowedBudgetItems: Array<{ id: string; name: string }> = [],
+  canCreateAccounting = false,
+  explicitReceiptCreate = false,
 ): { answer: string; proposal: AiOperationProposal | null } {
   const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
   const match = answer.match(marker)
@@ -942,6 +957,9 @@ export function extractOperationProposal(
       news_id?: unknown
       script_id?: unknown
       minute_id?: unknown
+      items?: unknown
+      purchased_at?: unknown
+      store_name?: unknown
       action?: unknown
       note?: unknown
       title?: unknown
@@ -988,6 +1006,26 @@ export function extractOperationProposal(
           reason,
         },
       }
+    }
+    if (parsed.type === "accounting.receipt.create") {
+      if (!canCreateAccounting || !explicitReceiptCreate || typeof parsed.purchased_at !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(parsed.purchased_at) || !Number.isFinite(Date.parse(parsed.purchased_at)) || new Date(Date.parse(parsed.purchased_at)).toISOString().slice(0, 10) !== parsed.purchased_at || typeof parsed.store_name !== "string" || !parsed.store_name.trim() || parsed.store_name.trim().length > 200 || !Array.isArray(parsed.items) || parsed.items.length < 1 || parsed.items.length > 50) return { answer: cleanAnswer, proposal: null }
+      const items: Array<{ budget_item_id: string | null; name: string; unit_price: number; quantity: number; discount_rate: number; tax_rate: number; price_type: "tax_included" | "tax_excluded" | "unknown" }> = []
+      for (const raw of parsed.items) {
+        if (!raw || typeof raw !== "object") return { answer: cleanAnswer, proposal: null }
+        const item = raw as Record<string, unknown>
+        const name = typeof item.name === "string" ? item.name.trim() : ""
+        const unitPrice = item.unit_price
+        const quantity = item.quantity
+        const discountRate = item.discount_rate === undefined ? 0 : item.discount_rate
+        const taxRate = item.tax_rate === undefined ? 0 : item.tax_rate
+        const priceType = item.price_type === "tax_included" || item.price_type === "tax_excluded" ? item.price_type : "unknown"
+        const budgetItemId = item.budget_item_id === null || item.budget_item_id === undefined ? null : typeof item.budget_item_id === "string" ? item.budget_item_id : undefined
+        if (!name || name.length > 200 || typeof unitPrice !== "number" || !Number.isInteger(unitPrice) || unitPrice < 0 || typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || typeof discountRate !== "number" || !Number.isInteger(discountRate) || discountRate < 0 || discountRate > 100 || typeof taxRate !== "number" || !Number.isInteger(taxRate) || taxRate < 0 || taxRate > 100 || budgetItemId === undefined || (budgetItemId !== null && !allowedBudgetItems.some(option => option.id === budgetItemId))) return { answer: cleanAnswer, proposal: null }
+        items.push({ budget_item_id: budgetItemId, name, unit_price: unitPrice, quantity, discount_rate: discountRate, tax_rate: taxRate, price_type: priceType })
+      }
+      const description = parsed.description === null || parsed.description === undefined ? null : typeof parsed.description === "string" ? parsed.description.trim() || null : undefined
+      if (description === undefined || (typeof description === "string" && description.length > 2000)) return { answer: cleanAnswer, proposal: null }
+      return { answer: cleanAnswer, proposal: { type: "accounting.receipt.create", purchased_at: parsed.purchased_at, store_name: parsed.store_name.trim(), description, items, reason } }
     }
     if (parsed.type === "minutes.update") {
       if (!canEditMinutes || typeof parsed.minute_id !== "string" || parsed.minute_id !== explicitMinutesUpdateId) return { answer: cleanAnswer, proposal: null }
