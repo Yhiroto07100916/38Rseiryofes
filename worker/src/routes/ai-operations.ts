@@ -424,7 +424,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       .bind(eventId, userId).first<{ status: string }>()
     if (previous?.status === body.status) return jsonError("Attendance already has the requested status", 409)
     const payload = { status: body.status }
-    const expected = { status: previous?.status ?? null }
+    const expected = { status: previous?.status ?? null, event_title: event.title }
     const id = crypto.randomUUID()
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
     await env.DB.batch([
