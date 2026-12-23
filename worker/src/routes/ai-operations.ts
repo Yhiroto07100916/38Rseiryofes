@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "submission.status.update" | "news.create"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "submission.status.update" | "news.create" | "news.update" | "news.delete"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -197,6 +197,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     decisions?: unknown
     next_meeting_at?: unknown
     submission_id?: unknown
+    news_id?: unknown
     action?: unknown
     note?: unknown
     source_message_id?: unknown
@@ -221,7 +222,9 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "calendar.attendance.update" &&
       operationType !== "minutes.create" &&
       operationType !== "submission.status.update" &&
-      operationType !== "news.create") {
+      operationType !== "news.create" &&
+      operationType !== "news.update" &&
+      operationType !== "news.delete") {
     return jsonError("Unsupported operation type", 400)
   }
 
@@ -232,6 +235,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       : operationType === "calendar.event.delete" ? "schedule.delete"
       : operationType === "minutes.create" ? "minutes.create"
       : operationType === "submission.status.update" ? submissionOperationPermission(body.action) ?? "submissions.edit"
+      : operationType === "news.update" ? "news.edit"
+      : operationType === "news.delete" ? "news.delete"
       : operationType === "news.create" ? "news.create"
       : operationType === "task.create" ? "tasks.create"
       : operationType === "task.delete" ? "tasks.delete"
@@ -520,6 +525,34 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     return Response.json({ operation: { id, type: operationType, resource_id: eventId, source_message_id: sourceMessageId, payload: {}, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
   }
 
+  if (operationType === "news.update" || operationType === "news.delete") {
+    if (typeof body.news_id !== "string" || !body.news_id.trim()) return jsonError("news_id is required", 400)
+    const newsId = body.news_id.trim()
+    const current = await env.DB.prepare("SELECT id, title, detail, author, is_important, updated_at FROM news WHERE id = ?")
+      .bind(newsId).first<{ id: string; title: string; detail: string; author: string; is_important: number; updated_at: string }>()
+    if (!current) return jsonError("News not found", 404)
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    let payload: Record<string, unknown> = {}
+    const expected = { title: current.title, detail: current.detail, author: current.author, is_important: current.is_important, updated_at: current.updated_at }
+    if (operationType === "news.update") {
+      const title = body.title === undefined ? current.title : typeof body.title === "string" ? body.title.trim() : ""
+      const detail = body.detail === undefined ? current.detail : typeof body.detail === "string" ? body.detail.trim() : ""
+      const author = body.author === undefined ? current.author : typeof body.author === "string" ? body.author.trim() : ""
+      const isImportant = body.is_important === undefined ? current.is_important : body.is_important === true || body.is_important === 1 || body.is_important === "1" ? 1 : body.is_important === false || body.is_important === 0 || body.is_important === "0" ? 0 : -1
+      if (!title || title.length > 100 || !detail || detail.length > 10000 || !author || author.length > 100 || (isImportant !== 0 && isImportant !== 1)) return jsonError("Invalid news fields", 400)
+      payload = { title, detail, author, is_important: isImportant }
+      if (JSON.stringify(payload) === JSON.stringify({ title: current.title, detail: current.detail, author: current.author, is_important: current.is_important })) return jsonError("News already has the requested values", 409)
+    }
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(id, userId, sourceMessageId, operationType, newsId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)")
+        .bind(crypto.randomUUID(), id, userId, JSON.stringify({ news_title: current.title, action: operationType, before: expected, after: payload, expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: newsId, source_message_id: sourceMessageId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
   if (operationType === "submission.status.update") {
     if (typeof body.submission_id !== "string" || !body.submission_id.trim()) return jsonError("submission_id is required", 400)
     const action = body.action
@@ -717,8 +750,10 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
         ? "schedule.edit"
       : operation.operation_type === "calendar.event.delete"
         ? "schedule.delete"
-      : operation.operation_type === "submission.status.update"
-        ? submissionOperationPermission(payload.action) ?? "submissions.edit"
+      : operation.operation_type === "news.update" ? "news.edit"
+        : operation.operation_type === "news.delete" ? "news.delete"
+        : operation.operation_type === "submission.status.update"
+          ? submissionOperationPermission(payload.action) ?? "submissions.edit"
         : operation.operation_type === "minutes.create"
           ? "minutes.create"
         : operation.operation_type === "news.create"
@@ -754,6 +789,8 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       operation.operation_type !== "calendar.attendance.update" &&
       operation.operation_type !== "minutes.create" &&
       operation.operation_type !== "submission.status.update" &&
+      operation.operation_type !== "news.update" &&
+      operation.operation_type !== "news.delete" &&
       operation.operation_type !== "task.create" &&
       operation.operation_type !== "news.create" &&
       !(await canAccessTask(env, userId, operation.resource_id))) {
@@ -791,7 +828,11 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     expected = {}
   }
 
-  const proposerPermission = operation.operation_type === "submission.status.update"
+  const proposerPermission = operation.operation_type === "news.update"
+    ? "news.edit"
+    : operation.operation_type === "news.delete"
+      ? "news.delete"
+      : operation.operation_type === "submission.status.update"
     ? submissionOperationPermission(payload.action)
     : operation.operation_type === "minutes.create"
     ? "minutes.create"
@@ -813,6 +854,56 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
   }
 
   let result: Record<string, unknown>
+  if (operation.operation_type === "news.update" || operation.operation_type === "news.delete") {
+    const expectedTitle = expected.title
+    const expectedDetail = expected.detail
+    const expectedAuthor = expected.author
+    const expectedImportant = expected.is_important
+    const expectedUpdatedAt = expected.updated_at
+    if (typeof expectedTitle !== "string" || typeof expectedDetail !== "string" || typeof expectedAuthor !== "string" ||
+        typeof expectedImportant !== "number" || typeof expectedUpdatedAt !== "string") {
+      return failOperation(env, userId, operation.id, "Stored news state is invalid")
+    }
+    const current = await env.DB.prepare("SELECT id, title, detail, author, is_important, updated_at FROM news WHERE id = ?")
+      .bind(operation.resource_id).first<{ id: string; title: string; detail: string; author: string; is_important: number; updated_at: string }>()
+    if (!current || current.title !== expectedTitle || current.detail !== expectedDetail || current.author !== expectedAuthor || current.is_important !== expectedImportant || current.updated_at !== expectedUpdatedAt) {
+      return failOperation(env, userId, operation.id, "News changed after proposal; review the latest news and create a new proposal", 409)
+    }
+    const finalizedAt = new Date().toISOString()
+    if (operation.operation_type === "news.delete") {
+      if (Object.keys(payload).length !== 0) return failOperation(env, userId, operation.id, "Stored news deletion payload is invalid")
+      result = { news_id: operation.resource_id, title: current.title, deleted: true }
+      const commit = await env.DB.batch([
+        env.DB.prepare("DELETE FROM news WHERE id = ? AND title = ? AND detail = ? AND author = ? AND is_important = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')")
+          .bind(operation.resource_id, expectedTitle, expectedDetail, expectedAuthor, expectedImportant, expectedUpdatedAt, operation.id),
+        env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND NOT EXISTS (SELECT 1 FROM news WHERE id = ?)")
+          .bind(finalizedAt, JSON.stringify(result), operation.id, operation.resource_id),
+        env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')")
+          .bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+      ])
+      if (commit.some(statement => statement.meta.changes !== 1)) return failOperation(env, userId, operation.id, "News could not be deleted; refresh and create a new proposal", 409)
+    } else {
+      const title = payload.title
+      const detail = payload.detail
+      const author = payload.author
+      const isImportant = payload.is_important
+      if (typeof title !== "string" || !title.trim() || title.length > 100 || typeof detail !== "string" || !detail.trim() || detail.length > 10000 || typeof author !== "string" || !author.trim() || author.length > 100 || (isImportant !== 0 && isImportant !== 1)) {
+        return failOperation(env, userId, operation.id, "Stored news update payload is invalid")
+      }
+      result = { news_id: operation.resource_id, title, updated: true }
+      const commit = await env.DB.batch([
+        env.DB.prepare("UPDATE news SET title = ?, detail = ?, author = ?, is_important = ?, updated_at = ? WHERE id = ? AND title = ? AND detail = ? AND author = ? AND is_important = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')")
+          .bind(title, detail, author, isImportant, finalizedAt, operation.resource_id, expectedTitle, expectedDetail, expectedAuthor, expectedImportant, expectedUpdatedAt, operation.id),
+        env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM news WHERE id = ? AND updated_at = ?)")
+          .bind(finalizedAt, JSON.stringify(result), operation.id, operation.resource_id, finalizedAt),
+        env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')")
+          .bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+      ])
+      if (commit.some(statement => statement.meta.changes !== 1)) return failOperation(env, userId, operation.id, "News could not be updated; refresh and create a new proposal", 409)
+    }
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
+  }
+
   if (operation.operation_type === "submission.status.update") {
     const action = payload.action
     const note = payload.note
@@ -1520,6 +1611,8 @@ export async function handleAiOperations(
       if (item.user_id !== userId) {
         const requiredPermission = item.operation_type === "calendar.event.create"
           ? "schedule.create"
+             : item.operation_type === "news.update" ? "news.edit"
+            : item.operation_type === "news.delete" ? "news.delete"
             : item.operation_type === "submission.status.update" ? submissionOperationPermission(parseOperationPayload(item.payload_json).action) ?? "submissions.edit"
             : item.operation_type === "minutes.create" ? "minutes.create"
             : item.operation_type === "news.create" ? "news.create"
@@ -1531,7 +1624,7 @@ export async function handleAiOperations(
               : item.operation_type === "task.delete" ? "tasks.delete"
               : item.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
         if (!important || !(await hasPermission(env, userId, requiredPermission))) continue
-        if (item.operation_type !== "calendar.event.create" && item.operation_type !== "calendar.event.update" && item.operation_type !== "calendar.event.delete" && item.operation_type !== "calendar.attendance.update" && item.operation_type !== "minutes.create" && item.operation_type !== "submission.status.update" && item.operation_type !== "task.create" &&
+        if (item.operation_type !== "calendar.event.create" && item.operation_type !== "calendar.event.update" && item.operation_type !== "calendar.event.delete" && item.operation_type !== "calendar.attendance.update" && item.operation_type !== "minutes.create" && item.operation_type !== "submission.status.update" && item.operation_type !== "news.update" && item.operation_type !== "news.delete" && item.operation_type !== "task.create" &&
             item.operation_type !== "news.create" && !(await canAccessTask(env, userId, item.resource_id))) continue
       }
       visibleOperations.push({ ...item, can_approve: item.user_id === userId ? !important : important })
@@ -1594,8 +1687,10 @@ export async function handleAiOperations(
             ? "schedule.edit"
           : operation.operation_type === "calendar.event.delete"
             ? "schedule.delete"
-           : operation.operation_type === "submission.status.update"
-            ? submissionOperationPermission(parseOperationPayload(operation.payload_json).action) ?? "submissions.edit"
+           : operation.operation_type === "news.update" ? "news.edit"
+            : operation.operation_type === "news.delete" ? "news.delete"
+            : operation.operation_type === "submission.status.update"
+              ? submissionOperationPermission(parseOperationPayload(operation.payload_json).action) ?? "submissions.edit"
             : operation.operation_type === "minutes.create"
               ? "minutes.create"
           : operation.operation_type === "news.create"
@@ -1611,7 +1706,7 @@ export async function handleAiOperations(
                   : "tasks.edit"
       if (!(await isImportantOperation(env, operation)) ||
           !(await hasPermission(env, userId, requiredPermission)) ||
-          (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "calendar.event.update" && operation.operation_type !== "calendar.event.delete" && operation.operation_type !== "calendar.attendance.update" && operation.operation_type !== "minutes.create" && operation.operation_type !== "submission.status.update" && operation.operation_type !== "task.create" && operation.operation_type !== "news.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
+          (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "calendar.event.update" && operation.operation_type !== "calendar.event.delete" && operation.operation_type !== "calendar.attendance.update" && operation.operation_type !== "minutes.create" && operation.operation_type !== "submission.status.update" && operation.operation_type !== "news.update" && operation.operation_type !== "news.delete" && operation.operation_type !== "task.create" && operation.operation_type !== "news.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
         return jsonError("Operation not found", 404)
       }
     }
