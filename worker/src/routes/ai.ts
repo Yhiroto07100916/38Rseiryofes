@@ -11,7 +11,7 @@ const VALID_TASK_PRIORITIES = ["low", "medium", "high", "urgent"] as const
 
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = typeof VALID_TASK_PRIORITIES[number]
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "accounting.receipt.create" | "accounting.reimbursement.update" | "script.create" | "script.update" | "script.delete"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "accounting.receipt.create" | "accounting.reimbursement.update" | "script.create" | "script.update" | "script.delete" | "script.block.update"
 
 export interface AiRoleMemberCandidateRow {
   task_id: string
@@ -62,6 +62,17 @@ type AiOperationProposal =
       store_name: string
       description: string | null
       items: Array<{ budget_item_id: string | null; name: string; unit_price: number; quantity: number; discount_rate: number; tax_rate: number; price_type: "tax_included" | "tax_excluded" | "unknown" }>
+      reason: string
+    }
+  | {
+      type: "script.block.update"
+      script_id: string
+      script_title: string
+      scene_id: string
+      scene_title: string
+      block_id: string
+      current_content: string
+      target_content: string
       reason: string
     }
   | {
@@ -824,6 +835,10 @@ export function isExplicitReceiptCreateIntent(message: string): boolean {
   return /レシート|領収書|購入記録|会計/.test(message) && /登録して|追加して|記録して|作成して/.test(message) && !/方法|やり方|どうすれば|教えて/.test(message)
 }
 
+export function isExplicitScriptBlockUpdateIntent(message: string): boolean {
+  return /台本|台詞|セリフ/.test(message) && /変更して|修正して|書き換えて|置き換えて/.test(message) && !/方法|やり方|どうすれば|教えて/.test(message)
+}
+
 export function isExplicitScriptCreateIntent(message: string): boolean {
   return /台本|脚本/.test(message) && /作成して|作って|新しく追加して|登録して/.test(message) && !/方法|やり方|どうすれば|教えて/.test(message)
 }
@@ -939,6 +954,8 @@ export function extractOperationProposal(
   explicitScriptUpdateId: string | null = null,
   explicitScriptDeleteId: string | null = null,
   explicitScriptCreate = false,
+  allowedScriptBlocks: Array<{ script_id: string; script_title: string; scene_id: string; scene_title: string; block_id: string; type: string; character_id: string | null; content: string }> = [],
+  explicitScriptBlockId: string | null = null,
   allowedMinutes: Array<{ id: string; title: string; meeting_at: string; location: string | null; attendees: string; absentees: string; agenda: string; discussion: string; decisions: string; next_meeting_at: string | null }> = [],
   canEditMinutes = false,
   canDeleteMinutes = false,
@@ -977,6 +994,8 @@ export function extractOperationProposal(
       submission_id?: unknown
       news_id?: unknown
       script_id?: unknown
+      scene_id?: unknown
+      block_id?: unknown
       minute_id?: unknown
       items?: unknown
       purchased_at?: unknown
@@ -1079,6 +1098,12 @@ export function extractOperationProposal(
       const minute = allowedMinutes.find(item => item.id === parsed.minute_id)
       if (!minute) return { answer: cleanAnswer, proposal: null }
       return { answer: cleanAnswer, proposal: { type: "minutes.delete", minute_id: minute.id, minute_title: minute.title, reason } }
+    }
+    if (parsed.type === "script.block.update") {
+      if (!canEditScripts || typeof parsed.block_id !== "string" || parsed.block_id !== explicitScriptBlockId || typeof parsed.script_id !== "string" || typeof parsed.scene_id !== "string" || typeof parsed.content !== "string" || !parsed.content.trim() || parsed.content.length > 20000) return { answer: cleanAnswer, proposal: null }
+      const block = allowedScriptBlocks.find(item => item.block_id === parsed.block_id && item.script_id === parsed.script_id && item.scene_id === parsed.scene_id)
+      if (!block || block.content === parsed.content.trim()) return { answer: cleanAnswer, proposal: null }
+      return { answer: cleanAnswer, proposal: { type: "script.block.update", script_id: block.script_id, script_title: block.script_title, scene_id: block.scene_id, scene_title: block.scene_title, block_id: block.block_id, current_content: block.content, target_content: parsed.content.trim(), reason } }
     }
     if (parsed.type === "script.create") {
       if (!canEditScripts || !explicitScriptCreate) return { answer: cleanAnswer, proposal: null }
@@ -2811,6 +2836,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "既存議事録の削除は、利用者が対象議事録名と削除依頼を明示した場合だけ type=minutes.delete の <operation_proposal> JSONを返せます。minutes.delete 権限が必要です。JSON項目は type,minute_id,reason です。",
       "立替返金の状態変更は、利用者が対象の購入記録を明示し、支払済みまたは取消への変更を明確に依頼した場合だけ type=accounting.reimbursement.update の <operation_proposal> JSONを返せます。accounting.approve 権限が必要です。JSON項目は type,reimbursement_id,status,note,reason です。statusはpaidまたはcancelledのみです。対象は提示された未精算の立替申請に限り、金額や対象を推測しないでください。",
       "レシート・領収書の購入記録作成は、利用者が登録を明確に依頼し、購入日・店舗名・商品名・単価・数量を提示した場合だけ type=accounting.receipt.create の <operation_proposal> JSONを返せます。accounting.create 権限が必要です。JSON項目は type,purchased_at(YYYY-MM-DD),store_name,description,items,reason です。itemsは配列で、各項目は budget_item_id,name,unit_price,quantity,discount_rate,tax_rate,price_type を持ちます。budget_item_idは提示された現在の予算項目IDだけを使い、紐付け先が不明ならnullにしてください。支払方法は予算払いのみとし、立替・返金申請は作成しません。金額や日付を推測せず、不明な必須情報があれば質問してください。",
+      "台本の台詞・演出ブロックの編集は、利用者が対象の現在の文言と変更内容を明示した場合だけ type=script.block.update の <operation_proposal> JSONを返せます。script.edit 権限が必要です。JSON項目は type,script_id,scene_id,block_id,content,reason です。現在のブロック文言が利用者の発言に含まれ、対象が一意な場合だけ提案してください。別の台詞や演出を推測して変更しないでください。",
       "台本の新規作成は、利用者が台本作成を明確に依頼し、タイトルを提示した場合だけ type=script.create の <operation_proposal> JSONを返せます。script.edit 権限が必要です。JSON項目は type,title,description,reason です。登場人物・シーン・台詞など、依頼されていない内容を勝手に補完しないでください。",
       "既存台本の編集は、利用者が対象台本名と変更内容を明示した場合だけ type=script.update の <operation_proposal> JSONを返せます。script.edit 権限が必要です。JSON項目は type,script_id,title,description,reason です。",
       "既存台本の削除は、利用者が対象台本名と削除依頼を明示した場合だけ type=script.delete の <operation_proposal> JSONを返せます。script.edit 権限が必要です。JSON項目は type,script_id,reason です。削除は元に戻せないため、必ず承認提案にしてください。",
@@ -2836,6 +2862,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       JSON.stringify(allowedUsers),
       "台本の操作に利用できる既存台本（script.edit権限がある場合のみ）:",
       JSON.stringify(allowedScripts),
+      "編集可能な台本ブロック:",
+      JSON.stringify(allowedScriptBlocks),
       "議事録の編集・削除に利用できる既存議事録（権限がある場合のみ）:",
       JSON.stringify(allowedMinutes),
       "会計レシートに紐付け可能な現在の予算項目（accounting.create権限がある場合のみ）:",
@@ -2909,7 +2937,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitNewsDeleteId = isExplicitNewsDeleteIntent(message) && namedNewsDeleteMatches.length === 1 ? namedNewsDeleteMatches[0].id : null
     const explicitReimbursementStatus = getExplicitReimbursementStatus(message)
     const namedReimbursementMatches = allowedReimbursements.filter(item => item.store_name.trim().length >= 2 && message.includes(item.store_name.trim()))
-    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId, canCreateMinutes, allowedSubmissions, canEditSubmissions, canReviewSubmissions, explicitSubmissionId, explicitSubmissionAction, allowedNews, canEditNews, canDeleteNews, explicitNewsUpdateId, explicitNewsDeleteId, allowedScripts, canEditScripts, explicitScriptUpdateId, explicitScriptDeleteId, explicitScriptCreate, allowedMinutes, canEditMinutes, canDeleteMinutes, explicitMinutesUpdateId, explicitMinutesDeleteId, allowedBudgetItems, canCreateAccounting, isExplicitReceiptCreateIntent(message), allowedReimbursements, canApproveAccounting, namedReimbursementMatches.length === 1 ? namedReimbursementMatches[0].id : null, explicitReimbursementStatus)
+    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId, canCreateMinutes, allowedSubmissions, canEditSubmissions, canReviewSubmissions, explicitSubmissionId, explicitSubmissionAction, allowedNews, canEditNews, canDeleteNews, explicitNewsUpdateId, explicitNewsDeleteId, allowedScripts, canEditScripts, explicitScriptUpdateId, explicitScriptDeleteId, explicitScriptCreate, allowedScriptBlocks, explicitScriptBlockId, allowedMinutes, canEditMinutes, canDeleteMinutes, explicitMinutesUpdateId, explicitMinutesDeleteId, allowedBudgetItems, canCreateAccounting, isExplicitReceiptCreateIntent(message), allowedReimbursements, canApproveAccounting, namedReimbursementMatches.length === 1 ? namedReimbursementMatches[0].id : null, explicitReimbursementStatus)
     const explicitTargetStatus = getExplicitTaskStatusTarget(message)
     const explicitTaskId = getExplicitTaskTargetId(message, allowedProposalTasks)
     const explicitDeadline = getExplicitTaskDeadlineTarget(message)
@@ -2917,7 +2945,9 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitAssigneeId = getExplicitTaskAssigneeTarget(message, allowedUsers)
     const proposal = extracted.proposal
     const operationProposal =
-      proposal?.type === "accounting.reimbursement.update"
+      proposal?.type === "script.block.update"
+        ? explicitScriptBlockId === proposal.block_id ? proposal : null
+        : proposal?.type === "accounting.reimbursement.update"
         ? namedReimbursementMatches.length === 1 && proposal.reimbursement_id === namedReimbursementMatches[0].id && explicitReimbursementStatus === proposal.target_status ? proposal : null
         : proposal?.type === "accounting.receipt.create"
         ? isExplicitReceiptCreateIntent(message) ? proposal : null
