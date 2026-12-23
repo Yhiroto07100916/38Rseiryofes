@@ -1119,7 +1119,7 @@ interface AiAssigneeOption {
 
 interface AiOperation {
   id: string
-  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.roles.update' | 'task.deadline.update' | 'task.priority.update' | 'task.delete' | 'calendar.event.create' | 'calendar.event.update' | 'calendar.event.delete' | 'calendar.attendance.update' | 'minutes.create' | 'submission.status.update' | 'news.create' | 'news.update' | 'news.delete'
+  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.roles.update' | 'task.deadline.update' | 'task.priority.update' | 'task.delete' | 'calendar.event.create' | 'calendar.event.update' | 'calendar.event.delete' | 'calendar.attendance.update' | 'minutes.create' | 'submission.status.update' | 'news.create' | 'news.update' | 'news.delete' | 'script.create' | 'script.update' | 'script.delete'
   task_id: string | null
   resource_id: string
   payload: Record<string, unknown>
