@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "news.create"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.delete" | "news.create"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -188,13 +188,15 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "task.delete" &&
       operationType !== "task.create" &&
       operationType !== "calendar.event.create" &&
+      operationType !== "calendar.event.delete" &&
       operationType !== "news.create") {
     return jsonError("Unsupported operation type", 400)
   }
 
   const requiredPermission = operationType === "calendar.event.create"
     ? "schedule.create"
-    : operationType === "news.create" ? "news.create"
+    : operationType === "calendar.event.delete" ? "schedule.delete"
+      : operationType === "news.create" ? "news.create"
       : operationType === "task.create" ? "tasks.create"
       : operationType === "task.delete" ? "tasks.delete"
         : operationType === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
@@ -407,6 +409,25 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     }, { status: 201 })
   }
 
+  if (operationType === "calendar.event.delete") {
+    if (typeof body.event_id !== "string" || !body.event_id.trim()) return jsonError("event_id is required", 400)
+    const eventId = body.event_id.trim()
+    const event = await env.DB.prepare("SELECT id, title, updated_at FROM calendar_events WHERE id = ?")
+      .bind(eventId).first<{ id: string; title: string; updated_at: string }>()
+    if (!event) return jsonError("Calendar event not found", 404)
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    const expected = { title: event.title, updated_at: event.updated_at }
+    const eventDetails = { event_title: event.title, action: "delete", expected_updated_at: event.updated_at, expires_at: expiresAt }
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(id, userId, sourceMessageId, operationType, eventId, JSON.stringify({}), JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)")
+        .bind(crypto.randomUUID(), id, userId, JSON.stringify(eventDetails)),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: eventId, source_message_id: sourceMessageId, payload: {}, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
   if (typeof body.task_id !== "string" || !body.task_id.trim()) return jsonError("task_id is required", 400)
   const taskId = body.task_id.trim()
   if (!(await canAccessTask(env, userId, taskId))) return jsonError("Task not found or not accessible", 404)
@@ -514,8 +535,10 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
   }
   const requiredPermission = operation.operation_type === "calendar.event.create"
     ? "schedule.create"
-    : operation.operation_type === "news.create" ? "news.create"
-      : operation.operation_type === "task.create" ? "tasks.create"
+    : operation.operation_type === "calendar.event.delete" ? "schedule.delete"
+      : operation.operation_type === "news.create" ? "news.create"
+       : operation.operation_type === "calendar.event.delete" ? "schedule.delete"
+          : operation.operation_type === "task.create" ? "tasks.create"
       : operation.operation_type === "task.delete" ? "tasks.delete"
         : operation.operation_type === "task.delete" ? "tasks.delete"
             : operation.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
@@ -538,6 +561,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     return jsonError("Operation expired; create a new proposal", 410)
   }
   if (operation.operation_type !== "calendar.event.create" &&
+      operation.operation_type !== "calendar.event.delete" &&
       operation.operation_type !== "task.create" &&
       operation.operation_type !== "news.create" &&
       !(await canAccessTask(env, userId, operation.resource_id))) {
@@ -575,7 +599,9 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     expected = {}
   }
 
-  const proposerPermission = operation.operation_type === "task.assignees.update"
+  const proposerPermission = operation.operation_type === "calendar.event.delete"
+    ? "schedule.delete"
+    : operation.operation_type === "task.assignees.update"
     ? "tasks.assign"
     : operation.operation_type === "task.delete"
       ? "tasks.delete"
@@ -778,6 +804,37 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     } catch (notificationError) {
       console.error("Failed to create AI calendar notifications:", notificationError)
     }
+  } else if (operation.operation_type === "calendar.event.delete") {
+    const expectedTitle = expected.title
+    const expectedUpdatedAt = expected.updated_at
+    if (typeof expectedTitle !== "string" || typeof expectedUpdatedAt !== "string" || Object.keys(payload).length !== 0) {
+      return failOperation(env, userId, operation.id, "Stored calendar deletion payload is invalid")
+    }
+    const currentEvent = await env.DB.prepare("SELECT id, title, updated_at FROM calendar_events WHERE id = ?")
+      .bind(operation.resource_id).first<{ id: string; title: string; updated_at: string }>()
+    if (!currentEvent || currentEvent.title !== expectedTitle || currentEvent.updated_at !== expectedUpdatedAt) {
+      return failOperation(env, userId, operation.id, "Calendar event changed after proposal; review the latest event and create a new proposal", 409)
+    }
+    result = { event_id: operation.resource_id, title: currentEvent.title, deleted: true }
+    const finalizedAt = new Date().toISOString()
+    const eventDeleteCommit = await env.DB.batch([
+      env.DB.prepare("DELETE FROM calendar_events WHERE id = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')")
+        .bind(operation.resource_id, expectedUpdatedAt, operation.id),
+      env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND NOT EXISTS (SELECT 1 FROM calendar_events WHERE id = ?)")
+        .bind(finalizedAt, JSON.stringify(result), operation.id, operation.resource_id),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')")
+        .bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (eventDeleteCommit[0]?.meta.changes !== 1 || eventDeleteCommit[1]?.meta.changes !== 1 || eventDeleteCommit[2]?.meta.changes !== 1) {
+      return failOperation(env, userId, operation.id, "Calendar event could not be deleted; refresh and create a new proposal", 409)
+    }
+    try {
+      const recipientUserIds = await getUsersWithPermission(env, "schedule.view")
+      await createNotificationsForUsers(env, { recipientUserIds, eventKey: "calendar.deleted", category: "calendar", title: "予定が削除されました", body: currentEvent.title, targetUrl: "/calendar", requiredPermission: "schedule.view", actorUserId: userId, entityType: "calendar_event", entityId: operation.resource_id, dedupeKey: "calendar.deleted:" + operation.resource_id })
+    } catch (notificationError) {
+      console.error("Failed to create AI calendar deletion notifications:", notificationError)
+    }
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
   } else if (operation.operation_type === "task.delete") {
     const expectedTitle = expected.title
     const expectedUpdatedAt = expected.updated_at
@@ -1051,11 +1108,12 @@ export async function handleAiOperations(
         const requiredPermission = item.operation_type === "calendar.event.create"
           ? "schedule.create"
           : item.operation_type === "news.create" ? "news.create"
+            : item.operation_type === "calendar.event.delete" ? "schedule.delete"
             : item.operation_type === "task.create" ? "tasks.create"
               : item.operation_type === "task.delete" ? "tasks.delete"
               : item.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
         if (!important || !(await hasPermission(env, userId, requiredPermission))) continue
-        if (item.operation_type !== "calendar.event.create" && item.operation_type !== "task.create" &&
+        if (item.operation_type !== "calendar.event.create" && item.operation_type !== "calendar.event.delete" && item.operation_type !== "task.create" &&
             item.operation_type !== "news.create" && !(await canAccessTask(env, userId, item.resource_id))) continue
       }
       visibleOperations.push({ ...item, can_approve: item.user_id === userId ? !important : important })
@@ -1117,7 +1175,7 @@ export async function handleAiOperations(
             : operation.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
       if (!(await isImportantOperation(env, operation)) ||
           !(await hasPermission(env, userId, requiredPermission)) ||
-          (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "task.create" && operation.operation_type !== "news.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
+          (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "calendar.event.delete" && operation.operation_type !== "task.create" && operation.operation_type !== "news.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
         return jsonError("Operation not found", 404)
       }
     }
