@@ -86,7 +86,22 @@ describe("AI minutes-task consistency analysis", () => {
     expect(issues).toEqual([
       expect.objectContaining({ task_id: "task-1", issue: "deadline_mismatch", decision_due_at: "2027-08-10", task_due_at: "2027-08-12" }),
       expect.objectContaining({ task_id: "task-2", issue: "unassigned" }),
+      expect.objectContaining({ task_id: "task-2", issue: "deadline_unset" }),
       expect.objectContaining({ task_id: null, issue: "task_not_found" }),
+    ]);
+  });
+
+  it("creates a review-only consistency recommendation", () => {
+    const recommendations = buildOperationalRecommendations([
+      { key: "minutes_task_consistency", count: 4, description: "決定事項とタスクの整合性確認候補" },
+    ]);
+    expect(recommendations).toEqual([
+      expect.objectContaining({
+        id: "minutes_task_consistency",
+        priority: "medium",
+        source_types: ["minutes", "tasks"],
+        action: expect.stringContaining("自動作成・変更は行いません"),
+      }),
     ]);
   });
 
