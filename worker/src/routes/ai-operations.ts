@@ -25,6 +25,15 @@ interface OperationRow {
   failure_reason: string | null
 }
 
+function parseOperationPayload(value: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(value)
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}
+  } catch {
+    return {}
+  }
+}
+
 function submissionOperationPermission(action: unknown): string | null {
   if (action === "ready_to_submit" || action === "cancel") return "submissions.edit"
   if (action === "start_review" || action === "request_changes" || action === "complete") return "submissions.review"
@@ -1511,7 +1520,7 @@ export async function handleAiOperations(
       if (item.user_id !== userId) {
         const requiredPermission = item.operation_type === "calendar.event.create"
           ? "schedule.create"
-            : item.operation_type === "submission.status.update" ? submissionOperationPermission(JSON.parse(item.payload_json).action) ?? "submissions.edit"
+            : item.operation_type === "submission.status.update" ? submissionOperationPermission(parseOperationPayload(item.payload_json).action) ?? "submissions.edit"
             : item.operation_type === "minutes.create" ? "minutes.create"
             : item.operation_type === "news.create" ? "news.create"
              : item.operation_type === "calendar.attendance.update" ? "schedule.attendance"
@@ -1586,7 +1595,7 @@ export async function handleAiOperations(
           : operation.operation_type === "calendar.event.delete"
             ? "schedule.delete"
            : operation.operation_type === "submission.status.update"
-            ? submissionOperationPermission(JSON.parse(operation.payload_json).action) ?? "submissions.edit"
+            ? submissionOperationPermission(parseOperationPayload(operation.payload_json).action) ?? "submissions.edit"
             : operation.operation_type === "minutes.create"
               ? "minutes.create"
           : operation.operation_type === "news.create"
