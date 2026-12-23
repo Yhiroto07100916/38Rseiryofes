@@ -224,8 +224,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "submission.status.update" &&
       operationType !== "news.create" &&
       operationType !== "news.update" &&
-      operationType !== "news.delete" &&
-      operationType !== "accounting.receipt.create") {
+      operationType !== "news.delete") {
     return jsonError("Unsupported operation type", 400)
   }
 
