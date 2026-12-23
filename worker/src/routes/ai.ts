@@ -1575,7 +1575,7 @@ export async function getAuthorizedContext(
   })
   for (const recommendation of recommendations) {
     const recommendationKey = recommendation.id.split(":", 1)[0]
-    if (recommendation.source_types.includes("tasks")) {
+    if (recommendation.source_types.includes("tasks") && recommendation.id !== "calendar_task_text_matches") {
       const matchedTasks = taskItems.filter(task => {
         if (!isOpenTask(task)) return false
         const dueTime = task.due_at ? Date.parse(task.due_at) : Number.NaN
