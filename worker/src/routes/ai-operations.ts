@@ -506,18 +506,21 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
   if (operationType === "task.roles.update") {
     const targetRoleIds = normalizeIds(body.assignee_role_ids)
     if (!targetRoleIds || targetRoleIds.length > 10) return jsonError("assignee_role_ids must contain up to 10 role IDs", 400)
-    const currentRoleRows = await env.DB.prepare("SELECT role_id FROM task_roles WHERE task_id = ? ORDER BY role_id")
-      .bind(taskId).all<{ role_id: string }>()
-    const currentRoleIds = currentRoleRows.results.map(row => row.role_id).sort()
+    const currentRoleRows = await env.DB.prepare("SELECT r.id, r.name FROM task_roles tr INNER JOIN roles r ON r.id = tr.role_id WHERE tr.task_id = ? ORDER BY r.name")
+      .bind(taskId).all<{ id: string; name: string }>()
+    const currentRoleIds = currentRoleRows.results.map(row => row.id).sort()
+    const currentRoleNames = currentRoleRows.results.map(row => row.name)
     if (JSON.stringify(currentRoleIds) === JSON.stringify(targetRoleIds)) return jsonError("Task already has the requested roles", 409)
+    let targetRoleNames: string[] = []
     if (targetRoleIds.length) {
       const placeholders = targetRoleIds.map(() => "?").join(", ")
-      const roles = await env.DB.prepare(`SELECT id FROM roles WHERE id IN (${placeholders})`).bind(...targetRoleIds).all<{ id: string }>()
+      const roles = await env.DB.prepare(`SELECT id, name FROM roles WHERE id IN (${placeholders})`).bind(...targetRoleIds).all<{ id: string; name: string }>()
       if (roles.results.length !== targetRoleIds.length) return jsonError("One or more roles not found", 404)
+      targetRoleNames = targetRoleIds.map(id => roles.results.find(role => role.id === id)?.name ?? id)
     }
-    payload = { assignee_role_ids: targetRoleIds }
-    expected = { assignee_role_ids: currentRoleIds }
-    eventDetails = { task_title: task.title, from_assignee_role_ids: currentRoleIds, to_assignee_role_ids: targetRoleIds }
+    payload = { assignee_role_ids: targetRoleIds, assignee_role_names: targetRoleNames }
+    expected = { assignee_role_ids: currentRoleIds, assignee_role_names: currentRoleNames }
+    eventDetails = { task_title: task.title, from_assignee_role_ids: currentRoleIds, from_assignee_role_names: currentRoleNames, to_assignee_role_ids: targetRoleIds, to_assignee_role_names: targetRoleNames }
   } else if (operationType === "task.delete") {
     payload = {}
     expected = { title: task.title, status: task.status, priority: task.priority, due_at: task.due_at, updated_at: task.updated_at }
