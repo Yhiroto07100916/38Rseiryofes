@@ -987,7 +987,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
         ? "schedule.delete"
       : operation.operation_type === "accounting.receipt.create" ? "accounting.create"
       : operation.operation_type === "accounting.reimbursement.update" ? "accounting.approve"
-      : operation.operation_type === "accounting.receipt.update" ? "accounting.edit"
+      : operation.operation_type === "accounting.receipt.update" || operation.operation_type === "accounting.receipt.delete" ? "accounting.edit"
       : operation.operation_type.startsWith("script.") ? "script.edit"
       : operation.operation_type === "news.update" ? "news.edit"
         : operation.operation_type === "news.delete" ? "news.delete"
