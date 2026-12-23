@@ -280,6 +280,71 @@ export function findMinutesTaskTextMatches(
   return results
 }
 
+export function analyzeMinutesTaskConsistency(
+  minutes: Array<{ id: string; title: string; decisions: string | null }>,
+  tasks: Array<{
+    id: string; title: string; description?: string | null; scope: string; status: string;
+    due_at?: string | null; assignees?: Array<{ id: string }>; assigned_roles?: Array<{ id: string }>;
+  }>,
+): Array<{
+  minute_id: string; minute_title: string; decision_excerpt: string; task_id: string | null;
+  task_title: string | null; task_scope: string | null; issue: "task_not_found" | "unassigned" | "deadline_unset" | "deadline_mismatch";
+  decision_due_at: string | null; task_due_at: string | null;
+}> {
+  const normalize = (value: string | null | undefined) => String(value ?? "").toLocaleLowerCase().replace(/[\\s　]+/g, " ").trim()
+  const commonLength = (left: string, right: string): number => {
+    let previous = new Array<number>(right.length + 1).fill(0)
+    let longest = 0
+    for (let i = 1; i <= left.length; i += 1) {
+      const current = new Array<number>(right.length + 1).fill(0)
+      for (let j = 1; j <= right.length; j += 1) {
+        if (left[i - 1] === right[j - 1]) {
+          current[j] = previous[j - 1] + 1
+          longest = Math.max(longest, current[j])
+        }
+      }
+      previous = current
+    }
+    return longest
+  }
+  const results: Array<{
+    minute_id: string; minute_title: string; decision_excerpt: string; task_id: string | null;
+    task_title: string | null; task_scope: string | null; issue: "task_not_found" | "unassigned" | "deadline_unset" | "deadline_mismatch";
+    decision_due_at: string | null; task_due_at: string | null;
+  }> = []
+  const actionable = /(までに|担当|準備|作成|提出|確認|実施|用意|対応|設置|搬入|発注|購入|完成|修正|検討|決める|行う|進める)/
+  for (const minute of minutes) {
+    const decisions = String(minute.decisions ?? "").split(/[。！？!?\\n;；]+/).map(value => value.trim()).filter(value => normalize(value).length >= 5 && actionable.test(value))
+    for (const decision of decisions) {
+      const normalizedDecision = normalize(decision)
+      const dateMatch = decision.match(/(20\\d{2})[年./-](\\d{1,2})[月./-](\\d{1,2})日?/)
+      const decisionDueAt = dateMatch
+        ? `${dateMatch[1]}-${dateMatch[2].padStart(2, "0")}-${dateMatch[3].padStart(2, "0")}`
+        : null
+      const matchedTasks = tasks.filter(task => {
+        const fields = [normalize(task.title), normalize(task.description)].filter(value => value.length >= 5)
+        return fields.some(value => commonLength(normalizedDecision, value) >= 5)
+      })
+      if (matchedTasks.length === 0) {
+        results.push({ minute_id: minute.id, minute_title: minute.title, decision_excerpt: decision.slice(0, 180), task_id: null, task_title: null, task_scope: null, issue: "task_not_found", decision_due_at: decisionDueAt, task_due_at: null })
+      } else {
+        for (const task of matchedTasks) {
+          if (task.status === "done") continue
+          const hasAssignee = Boolean(task.assignees?.length || task.assigned_roles?.length)
+          const taskDueAt = task.due_at?.slice(0, 10) ?? null
+          let issue: "unassigned" | "deadline_unset" | "deadline_mismatch" | null = null
+          if (!hasAssignee) issue = "unassigned"
+          else if (decisionDueAt && !taskDueAt) issue = "deadline_unset"
+          else if (decisionDueAt && taskDueAt && decisionDueAt !== taskDueAt) issue = "deadline_mismatch"
+          if (issue) results.push({ minute_id: minute.id, minute_title: minute.title, decision_excerpt: decision.slice(0, 180), task_id: task.id, task_title: task.title, task_scope: task.scope, issue, decision_due_at: decisionDueAt, task_due_at: taskDueAt })
+        }
+      }
+      if (results.length >= 20) return results.slice(0, 20)
+    }
+  }
+  return results
+}
+
 export function buildOperationalRecommendations(
   signals: Array<{ key: string; count: number; description: string }>,
 ): AiRecommendation[] {
@@ -397,11 +462,11 @@ export function buildOperationalRecommendations(
           source_types: ["accounting"],
         })
         break
-      case "minutes_task_text_matches":
+      case "minutes_task_consistency":
         recommendations.push({
           id: signal.key, priority: "medium",
-          title: "議事録の決定事項とタスクの対応を確認する",
-          reason: "議事録の決定事項と未完了タスクに共通する語句が見つかりました。対応タスクが存在する可能性があるため、内容を確認してください。",
+          title: "議事録の決定事項とタスクの整合性を確認する",
+          reason: "作業を伴う決定事項について、対応タスクの未検出、担当未設定、期限未設定、または明記された日付との不一致が疑われます。候補を確認してください。",
           evidence: signal.description + `：${signal.count}組の候補`,
           action: "議事録の決定事項とタスクの内容・担当・期限を確認してください。タスクが必要なのに存在しない場合は、担当者と期限を決めて登録してください。自動作成・変更は行いません。",
           source_types: ["minutes", "tasks"],
@@ -929,7 +994,7 @@ export async function getAuthorizedContext(
   }> = []
 
   let calendarTaskTextMatches: Array<{ event_id: string; event_title: string; task_id: string; task_title: string; task_scope: string }> = []
-  let minutesTaskTextMatches: Array<{ minute_id: string; minute_title: string; decision_excerpt: string; task_id: string; task_title: string; task_scope: string }> = []
+  let minutesTaskConsistencyIssues: Array<{ minute_id: string; minute_title: string; decision_excerpt: string; task_id: string | null; task_title: string | null; task_scope: string | null; issue: "task_not_found" | "unassigned" | "deadline_unset" | "deadline_mismatch"; decision_due_at: string | null; task_due_at: string | null }> = []
 
   const currentUser = await env.DB.prepare(
     "SELECT id, name, nickname FROM users WHERE id = ?",
@@ -1379,15 +1444,15 @@ export async function getAuthorizedContext(
 
   if (canViewMinutes && canViewTasks) {
     const minutesContext = context.minutes as { items?: Array<{ id: string; title: string; decisions: string }> } | undefined
-    const taskContext = context.tasks as { items?: Array<{ id: string; title: string; description?: string | null; scope: string; status: string }> } | undefined
-    minutesTaskTextMatches = findMinutesTaskTextMatches(minutesContext?.items ?? [], taskContext?.items ?? [])
-    if (minutesTaskTextMatches.length > 0) {
+    const taskContext = context.tasks as { items?: Array<{ id: string; title: string; description?: string | null; scope: string; status: string; due_at?: string | null; assignees?: Array<{ id: string }>; assigned_roles?: Array<{ id: string }> }> } | undefined
+    minutesTaskConsistencyIssues = analyzeMinutesTaskConsistency(minutesContext?.items ?? [], taskContext?.items ?? [])
+    if (minutesTaskConsistencyIssues.length > 0) {
       crossDomainSignals.push({
-        key: "minutes_task_text_matches",
+        key: "minutes_task_consistency",
         domain: "minutes",
         severity: "notice",
-        count: minutesTaskTextMatches.length,
-        description: "議事録の決定事項と未完了タスクのタイトル・説明に同じ語句があり、対応関係の確認が必要な組み合わせ",
+        count: minutesTaskConsistencyIssues.length,
+        description: "議事録の作業を伴う決定事項について、対応タスク未検出・担当未設定・期限未設定・明記された日付との不一致が疑われる候補",
       })
     }
   }
@@ -1643,16 +1708,22 @@ export async function getAuthorizedContext(
   })
   for (const recommendation of recommendations) {
     const recommendationKey = recommendation.id.split(":", 1)[0]
-    if (recommendation.id === "minutes_task_text_matches") {
-      recommendation.evidence_records = minutesTaskTextMatches.slice(0, 3).map(match => ({
-        id: match.task_id,
-        title: match.task_title,
-        href: `${match.task_scope === "class_representative" ? "/tasks/class-representative" : "/tasks/class"}/${encodeURIComponent(match.task_id)}`,
-        detail: `議事録「${match.minute_title}」の決定事項「${match.decision_excerpt}」と照合候補`,
+    if (recommendation.id === "minutes_task_consistency") {
+      recommendation.evidence_records = minutesTaskConsistencyIssues.slice(0, 3).map(issue => ({
+        id: issue.task_id ?? issue.minute_id,
+        title: issue.task_title ?? issue.minute_title,
+        href: issue.task_id
+          ? `${issue.task_scope === "class_representative" ? "/tasks/class-representative" : "/tasks/class"}/${encodeURIComponent(issue.task_id)}`
+          : "/minutes",
+        detail: [
+          `議事録「${issue.minute_title}」：${issue.decision_excerpt}`,
+          issue.issue === "task_not_found" ? "対応タスク未検出候補"
+            : issue.issue === "unassigned" ? "タスクの担当未設定"
+              : issue.issue === "deadline_unset" ? `決定事項の日付：${issue.decision_due_at}／タスク期限未設定`
+                : `決定事項の日付：${issue.decision_due_at}／タスク期限：${issue.task_due_at}`,
+        ].join(" · "),
       }))
-      recommendation.evidence_note = minutesTaskTextMatches.length > 3
-        ? "候補は最大3組の抜粋です。5文字以上の部分一致による候補抽出であり、実際の対応関係は確認が必要です。"
-        : "5文字以上の部分一致による候補抽出です。実際の対応関係は利用者が確認してください。"
+      recommendation.evidence_note = "5文字以上の部分一致と決定事項内の日付表記による確認候補です。決定事項が必ずタスクを必要とするとは限らず、担当・期限の要否も含めて利用者が確認してください。自動変更は行いません。"
     } else if (recommendation.source_types.includes("tasks") && recommendation.id !== "calendar_task_text_matches") {
       const matchedTasks = taskItems.filter(task => {
         if (!isOpenTask(task)) return false
