@@ -71,6 +71,22 @@ describe("AI role-specific evidence matching", () => {
 });
 
 describe("AI operational recommendations", () => {
+  it("retains role-specific due-soon guidance within the recommendation limit", () => {
+    const recommendations = buildOperationalRecommendations([
+      { key: "overdue_tasks", count: 1, description: "期限超過タスク" },
+      { key: "role_overdue_tasks", count: 1, description: "ロール「舞台班」に割り当てられた期限超過の未完了タスク" },
+      { key: "overdue_submissions", count: 1, description: "期限超過提出物" },
+      { key: "budget_overrun", count: 1, description: "予算超過" },
+      { key: "tasks_due_soon", count: 1, description: "近日締切タスク" },
+      { key: "unassigned_tasks", count: 1, description: "担当未設定タスク" },
+      { key: "budget_item_overrun", count: 1, description: "予算項目超過" },
+      { key: "pending_reimbursements", count: 1, description: "未精算申請" },
+      { key: "role_tasks_due_soon", count: 1, description: "ロール「舞台班」に割り当てられた7日以内期限の未完了タスク" },
+    ]);
+    expect(recommendations).toHaveLength(9);
+    expect(recommendations.some(item => item.id.startsWith("role_tasks_due_soon:"))).toBe(true);
+  });
+
   it("keeps class-wide risks visible when many roles have the same risk", () => {
     const roleSignals = Array.from({ length: 10 }, (_, index) => ({
       key: "role_overdue_tasks",
