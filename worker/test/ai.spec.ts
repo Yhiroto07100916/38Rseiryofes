@@ -48,6 +48,36 @@ describe("AI search source merging", () => {
 });
 
 describe("AI operational recommendations", () => {
+  it("keeps class-wide risks visible when many roles have the same risk", () => {
+    const roleSignals = Array.from({ length: 10 }, (_, index) => ({
+      key: "role_overdue_tasks",
+      count: index + 1,
+      description: `ロール「担当班${index + 1}」に割り当てられた期限超過の未完了タスク`,
+    }));
+    const recommendations = buildOperationalRecommendations([
+      ...roleSignals,
+      { key: "overdue_tasks", count: 12, description: "期限超過タスク" },
+      { key: "overdue_submissions", count: 3, description: "期限超過提出物" },
+      { key: "budget_overrun", count: 1, description: "予算超過" },
+      { key: "pending_reimbursements", count: 4, description: "未精算申請" },
+    ]);
+
+    expect(recommendations).toHaveLength(6);
+    expect(recommendations.map(item => item.id)).toEqual(expect.arrayContaining([
+      "overdue_tasks",
+      "overdue_submissions",
+      "budget_overrun",
+      "pending_reimbursements",
+    ]));
+    expect(recommendations.filter(item => item.id.startsWith("role_overdue_tasks:"))).toHaveLength(2);
+    expect(recommendations.slice(0, 4).map(item => item.id)).toEqual([
+      "overdue_tasks",
+      "overdue_submissions",
+      "budget_overrun",
+      "role_overdue_tasks:ロール「担当班1」に割り当てられた期限超過の未完了タスク",
+    ]);
+  });
+
   it("keeps role-specific recommendations distinct when multiple roles share a signal key", () => {
     const recommendations = buildOperationalRecommendations([
       { key: "role_overdue_tasks", count: 2, description: "ロール「衣装」に割り当てられた期限超過の未完了タスク" },
