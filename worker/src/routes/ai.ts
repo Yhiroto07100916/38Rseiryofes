@@ -83,6 +83,7 @@ type AiOperationProposal =
       task_id: string
       task_title: string
       current_assignee_role_ids: string[]
+      current_assignee_role_names: string[]
       target_assignee_role_ids: string[]
       target_assignee_role_names: string[]
       reason: string
@@ -881,8 +882,8 @@ export function extractOperationProposal(
       if (currentRoleIds.length === 1 && currentRoleIds[0] === targetRole.id) return { answer: cleanAnswer, proposal: null }
       return { answer: cleanAnswer, proposal: {
         type: "task.roles.update", task_id: task.id, task_title: task.title,
-        current_assignee_role_ids: currentRoleIds, target_assignee_role_ids: [targetRole.id],
-        target_assignee_role_names: [targetRole.name], reason,
+        current_assignee_role_ids: currentRoleIds, current_assignee_role_names: (task.assigned_roles ?? []).map(role => role.name),
+        target_assignee_role_ids: [targetRole.id], target_assignee_role_names: [targetRole.name], reason,
       } }
     }
     if (parsed.type === "task.delete") {
