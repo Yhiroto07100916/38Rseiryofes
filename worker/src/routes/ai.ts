@@ -2390,7 +2390,11 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const operationProposal =
       proposal?.type === "calendar.event.create"
         ? isExplicitCalendarCreateIntent(message) ? proposal : null
-        : proposal?.type === "news.create"
+        : proposal?.type === "calendar.event.delete"
+          ? explicitCalendarDeleteId === proposal.event_id ? proposal : null
+          : proposal?.type === "task.delete"
+            ? explicitTaskDeleteId === proposal.task_id ? proposal : null
+            : proposal?.type === "news.create"
           ? isExplicitNewsCreateIntent(message) ? proposal : null
           : proposal?.type === "task.create"
           ? isExplicitTaskCreateIntent(message) ? proposal : null
