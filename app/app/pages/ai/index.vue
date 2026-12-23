@@ -445,13 +445,20 @@
                   <v-card-text class="py-3">
                     <div class="d-flex align-center ga-2 mb-2">
                       <v-icon icon="mdi-file-edit-outline" color="primary" />
-                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'news.update' ? 'お知らせ変更の提案' : message.operation_proposal.type === 'news.delete' ? 'お知らせ削除の提案' : message.operation_proposal.type === 'submission.status.update' ? '提出物状態変更の提案' : message.operation_proposal.type === 'minutes.create' ? '議事録作成の提案' : message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : message.operation_proposal.type === 'calendar.attendance.update' ? '自分の出欠変更の提案' : message.operation_proposal.type === 'calendar.event.update' ? 'カレンダー予定変更の提案' : message.operation_proposal.type === 'calendar.event.delete' ? 'カレンダー予定削除の提案' : message.operation_proposal.type === 'news.create' ? 'お知らせ作成の提案' : message.operation_proposal.type === 'task.create' ? 'タスク作成の提案' : message.operation_proposal.type === 'task.delete' ? 'タスク削除の提案' : message.operation_proposal.type === 'task.roles.update' ? '担当ロール変更の提案' : message.operation_proposal.type === 'task.priority.update' ? 'タスク優先度変更の提案' : 'タスク変更の提案' }}</span>
+                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'script.create' ? '台本作成の提案' : message.operation_proposal.type === 'script.update' ? '台本変更の提案' : message.operation_proposal.type === 'script.delete' ? '台本削除の提案' : message.operation_proposal.type === 'news.update' ? 'お知らせ変更の提案' : message.operation_proposal.type === 'news.delete' ? 'お知らせ削除の提案' : message.operation_proposal.type === 'submission.status.update' ? '提出物状態変更の提案' : message.operation_proposal.type === 'minutes.create' ? '議事録作成の提案' : message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : message.operation_proposal.type === 'calendar.attendance.update' ? '自分の出欠変更の提案' : message.operation_proposal.type === 'calendar.event.update' ? 'カレンダー予定変更の提案' : message.operation_proposal.type === 'calendar.event.delete' ? 'カレンダー予定削除の提案' : message.operation_proposal.type === 'news.create' ? 'お知らせ作成の提案' : message.operation_proposal.type === 'task.create' ? 'タスク作成の提案' : message.operation_proposal.type === 'task.delete' ? 'タスク削除の提案' : message.operation_proposal.type === 'task.roles.update' ? '担当ロール変更の提案' : message.operation_proposal.type === 'task.priority.update' ? 'タスク優先度変更の提案' : 'タスク変更の提案' }}</span>
                       <v-spacer />
                       <v-chip size="x-small" color="info" variant="tonal">承認必須</v-chip>
                     </div>
-                    <div class="text-body-2 font-weight-medium">{{ message.operation_proposal.type === 'news.update' || message.operation_proposal.type === 'news.delete' ? message.operation_proposal.news_title : message.operation_proposal.type === 'submission.status.update' ? message.operation_proposal.submission_title : message.operation_proposal.type === 'minutes.create' || message.operation_proposal.type === 'calendar.event.create' || message.operation_proposal.type === 'news.create' || message.operation_proposal.type === 'task.create' ? message.operation_proposal.title : message.operation_proposal.type === 'calendar.event.update' || message.operation_proposal.type === 'calendar.event.delete' || message.operation_proposal.type === 'calendar.attendance.update' ? message.operation_proposal.event_title : message.operation_proposal.task_title }}</div>
+                    <div class="text-body-2 font-weight-medium">{{ message.operation_proposal.type === 'script.update' || message.operation_proposal.type === 'script.delete' ? message.operation_proposal.script_title : message.operation_proposal.type === 'script.create' ? message.operation_proposal.title : message.operation_proposal.type === 'news.update' || message.operation_proposal.type === 'news.delete' ? message.operation_proposal.news_title : message.operation_proposal.type === 'submission.status.update' ? message.operation_proposal.submission_title : message.operation_proposal.type === 'minutes.create' || message.operation_proposal.type === 'calendar.event.create' || message.operation_proposal.type === 'news.create' || message.operation_proposal.type === 'task.create' ? message.operation_proposal.title : message.operation_proposal.type === 'calendar.event.update' || message.operation_proposal.type === 'calendar.event.delete' || message.operation_proposal.type === 'calendar.attendance.update' ? message.operation_proposal.event_title : message.operation_proposal.task_title }}</div>
                     <div class="text-body-2 mt-1">
                       {{ proposalSummary(message.operation_proposal) }}
+                    </div>
+                    <div v-if="message.operation_proposal.type === 'script.create' && message.operation_proposal.description" class="text-caption text-medium-emphasis mt-1">
+                      内容：{{ message.operation_proposal.description }}
+                    </div>
+                    <div v-if="message.operation_proposal.type === 'script.update'" class="text-caption text-medium-emphasis mt-1">
+                      <div>変更後タイトル：{{ message.operation_proposal.target_title }}</div>
+                      <div>説明：{{ message.operation_proposal.target_description || 'なし' }}</div>
                     </div>
                     <div v-if="message.operation_proposal.type === 'news.create'" class="text-caption text-medium-emphasis mt-1">
                       <div>投稿者：{{ message.operation_proposal.author || '自分のプロフィール名' }}</div>
@@ -856,6 +863,26 @@ type SpeechRecognitionWindow = Window & { SpeechRecognition?: SpeechRecognitionC
 
 type AiOperationProposal =
   | {
+      type: 'script.create'
+      title: string
+      description: string | null
+      reason: string
+    }
+  | {
+      type: 'script.update'
+      script_id: string
+      script_title: string
+      target_title: string
+      target_description: string | null
+      reason: string
+    }
+  | {
+      type: 'script.delete'
+      script_id: string
+      script_title: string
+      reason: string
+    }
+  | {
       type: 'news.update'
       news_id: string
       news_title: string
@@ -1234,6 +1261,8 @@ function taskTitle(taskId: string) {
 }
 
 function operationTitle(operation: AiOperation) {
+  if (operation.type === 'script.create' || operation.type === 'script.update') return typeof operation.payload.title === 'string' ? operation.payload.title : '台本'
+  if (operation.type === 'script.delete') return typeof operation.expected_state.title === 'string' ? operation.expected_state.title : '台本'
   if (operation.type === 'news.update') return typeof operation.payload.title === 'string' ? operation.payload.title : 'お知らせ'
   if (operation.type === 'news.delete') return typeof operation.expected_state.title === 'string' ? operation.expected_state.title : 'お知らせ'
   if (operation.type === 'submission.status.update') return typeof operation.expected_state.title === 'string' ? operation.expected_state.title : '提出物'
@@ -1273,6 +1302,9 @@ function deadlineLabel(value: unknown) {
 }
 
 function proposalSummary(proposal: AiOperationProposal) {
+  if (proposal.type === 'script.create') return '台本を新規作成します。'
+  if (proposal.type === 'script.update') return '台本のタイトル・説明を変更します。'
+  if (proposal.type === 'script.delete') return 'この台本を削除します。関連する章・シーン・配役なども削除される可能性があります。'
   if (proposal.type === 'news.update') {
     const changes: string[] = []
     if (proposal.current_title !== proposal.target_title) changes.push('タイトル')
@@ -1566,7 +1598,16 @@ async function createOperationFromMessage(message: AiMessage) {
       method: 'POST',
       body: {
         type: proposal.type,
-        ...(proposal.type === 'news.update' ? {
+        ...(proposal.type === 'script.create' ? {
+          title: proposal.title,
+          description: proposal.description,
+        } : proposal.type === 'script.update' ? {
+          script_id: proposal.script_id,
+          title: proposal.target_title,
+          description: proposal.target_description,
+        } : proposal.type === 'script.delete' ? {
+          script_id: proposal.script_id,
+        } : proposal.type === 'news.update' ? {
           news_id: proposal.news_id,
           title: proposal.target_title,
           detail: proposal.target_detail,
