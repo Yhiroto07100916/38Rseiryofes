@@ -473,13 +473,13 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
   if (operationType === "calendar.event.delete") {
     if (typeof body.event_id !== "string" || !body.event_id.trim()) return jsonError("event_id is required", 400)
     const eventId = body.event_id.trim()
-    const event = await env.DB.prepare("SELECT id, title, updated_at FROM calendar_events WHERE id = ?")
-      .bind(eventId).first<{ id: string; title: string; updated_at: string }>()
+    const event = await env.DB.prepare("SELECT id, title, description, starts_at, ends_at, is_all_day, location, updated_at FROM calendar_events WHERE id = ?")
+      .bind(eventId).first<{ id: string; title: string; description: string | null; starts_at: string; ends_at: string | null; is_all_day: number; location: string | null; updated_at: string }>()
     if (!event) return jsonError("Calendar event not found", 404)
     const id = crypto.randomUUID()
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
-    const expected = { title: event.title, updated_at: event.updated_at }
-    const eventDetails = { event_title: event.title, action: "delete", expected_updated_at: event.updated_at, expires_at: expiresAt }
+    const expected = { title: event.title, description: event.description, starts_at: event.starts_at, ends_at: event.ends_at, is_all_day: event.is_all_day, location: event.location, updated_at: event.updated_at }
+    const eventDetails = { event_title: event.title, action: "delete", expected_state: expected, expires_at: expiresAt }
     await env.DB.batch([
       env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(id, userId, sourceMessageId, operationType, eventId, JSON.stringify({}), JSON.stringify(expected), expiresAt),
@@ -944,24 +944,31 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     return Response.json({ operation: { id: operation.id, status: "executed", result } })
   } else if (operation.operation_type === "calendar.event.delete") {
     const expectedTitle = expected.title
-    const expectedStatus = expected.status
-    const expectedPriority = expected.priority
-    const expectedDueAt = expected.due_at
+    const expectedDescription = expected.description
+    const expectedStartsAt = expected.starts_at
+    const expectedEndsAt = expected.ends_at
+    const expectedIsAllDay = expected.is_all_day
+    const expectedLocation = expected.location
     const expectedUpdatedAt = expected.updated_at
-    if (typeof expectedTitle !== "string" || typeof expectedStatus !== "string" || typeof expectedPriority !== "string" ||
-        !(expectedDueAt === null || typeof expectedDueAt === "string") || typeof expectedUpdatedAt !== "string" || Object.keys(payload).length !== 0) {
+    if (typeof expectedTitle !== "string" || !(expectedDescription === null || typeof expectedDescription === "string") ||
+        typeof expectedStartsAt !== "string" || !(expectedEndsAt === null || typeof expectedEndsAt === "string") ||
+        typeof expectedIsAllDay !== "number" || !(expectedLocation === null || typeof expectedLocation === "string") ||
+        typeof expectedUpdatedAt !== "string" || Object.keys(payload).length !== 0) {
       return failOperation(env, userId, operation.id, "Stored calendar deletion payload is invalid")
     }
-    const currentEvent = await env.DB.prepare("SELECT id, title, updated_at FROM calendar_events WHERE id = ?")
-      .bind(operation.resource_id).first<{ id: string; title: string; updated_at: string }>()
-    if (!currentEvent || currentEvent.title !== expectedTitle || currentEvent.updated_at !== expectedUpdatedAt) {
+    const currentEvent = await env.DB.prepare("SELECT id, title, description, starts_at, ends_at, is_all_day, location, updated_at FROM calendar_events WHERE id = ?")
+      .bind(operation.resource_id).first<{ id: string; title: string; description: string | null; starts_at: string; ends_at: string | null; is_all_day: number; location: string | null; updated_at: string }>()
+    if (!currentEvent || currentEvent.title !== expectedTitle || currentEvent.description !== expectedDescription ||
+        currentEvent.starts_at !== expectedStartsAt || currentEvent.ends_at !== expectedEndsAt ||
+        currentEvent.is_all_day !== expectedIsAllDay || currentEvent.location !== expectedLocation ||
+        currentEvent.updated_at !== expectedUpdatedAt) {
       return failOperation(env, userId, operation.id, "Calendar event changed after proposal; review the latest event and create a new proposal", 409)
     }
     result = { event_id: operation.resource_id, title: currentEvent.title, deleted: true }
     const finalizedAt = new Date().toISOString()
     const eventDeleteCommit = await env.DB.batch([
-      env.DB.prepare("DELETE FROM calendar_events WHERE id = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')")
-        .bind(operation.resource_id, expectedUpdatedAt, operation.id),
+      env.DB.prepare("DELETE FROM calendar_events WHERE id = ? AND title = ? AND description IS ? AND starts_at = ? AND ends_at IS ? AND is_all_day = ? AND location IS ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')")
+        .bind(operation.resource_id, expectedTitle, expectedDescription, expectedStartsAt, expectedEndsAt, expectedIsAllDay, expectedLocation, expectedUpdatedAt, operation.id),
       env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND NOT EXISTS (SELECT 1 FROM calendar_events WHERE id = ?)")
         .bind(finalizedAt, JSON.stringify(result), operation.id, operation.resource_id),
       env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')")
@@ -979,8 +986,12 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     return Response.json({ operation: { id: operation.id, status: "executed", result } })
   } else if (operation.operation_type === "task.delete") {
     const expectedTitle = expected.title
+    const expectedStatus = expected.status
+    const expectedPriority = expected.priority
+    const expectedDueAt = expected.due_at
     const expectedUpdatedAt = expected.updated_at
-    if (typeof expectedTitle !== "string" || typeof expectedUpdatedAt !== "string" || Object.keys(payload).length !== 0) {
+    if (typeof expectedTitle !== "string" || typeof expectedStatus !== "string" || typeof expectedPriority !== "string" ||
+        !(expectedDueAt === null || typeof expectedDueAt === "string") || typeof expectedUpdatedAt !== "string" || Object.keys(payload).length !== 0) {
       return failOperation(env, userId, operation.id, "Stored task deletion payload is invalid")
     }
     const currentTask = await env.DB.prepare(
