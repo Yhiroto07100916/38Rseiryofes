@@ -66,6 +66,10 @@
           density="comfortable"
           :disabled="memoryBusy || memories.length >= 30"
         />
+        <div v-if="memorySourceMessageId" class="d-flex align-center flex-wrap ga-2 mb-2">
+          <v-chip size="small" color="info" variant="tonal" prepend-icon="mdi-link">会話メッセージを出典として保存</v-chip>
+          <v-btn size="x-small" variant="text" @click="memorySourceMessageId = null">出典を解除</v-btn>
+        </div>
         <div class="d-flex flex-wrap align-center ga-2">
           <v-select
             v-model="memoryCategory"
@@ -410,6 +414,17 @@
                     {{ message.content }}
                   </div>
                 </v-card>
+                <v-btn
+                  v-if="message.role === 'assistant' && activeConversationId"
+                  size="x-small"
+                  variant="text"
+                  color="primary"
+                  prepend-icon="mdi-brain"
+                  class="mt-1"
+                  @click="prepareMemoryFromMessage(message)"
+                >
+                  この回答を記憶に保存
+                </v-btn>
                 <v-card
                   v-if="message.role === 'assistant' && message.operation_proposal"
                   variant="outlined"
@@ -979,6 +994,7 @@ const memoryReferenceCount = ref(0)
 const memoriesLoading = ref(false)
 const memoryBusy = ref(false)
 const memoryDraft = ref('')
+const memorySourceMessageId = ref<string | null>(null)
 const memoryCategory = ref<AiMemory['category']>('other')
 const memoryError = ref('')
 const editingMemory = ref<AiMemory | null>(null)
@@ -1481,6 +1497,13 @@ async function loadMemories() {
   }
 }
 
+function prepareMemoryFromMessage(message: AiMessage) {
+  memoryDraft.value = message.content.slice(0, 500)
+  memoryCategory.value = 'project_context'
+  memorySourceMessageId.value = message.id
+  memoryError.value = ''
+}
+
 async function saveMemory() {
   const content = memoryDraft.value.trim()
   if (!content || memoryBusy.value || memories.value.length >= 30) return
@@ -1493,9 +1516,11 @@ async function saveMemory() {
         content,
         category: memoryCategory.value,
         source_conversation_id: activeConversationId.value,
+        source_message_id: memorySourceMessageId.value,
       },
     })
     memoryDraft.value = ''
+    memorySourceMessageId.value = null
     await loadMemories()
   } catch (error: unknown) {
     memoryError.value = error instanceof Error ? error.message : '記憶を保存できませんでした。'
