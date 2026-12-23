@@ -48,6 +48,21 @@ describe("AI search source merging", () => {
 });
 
 describe("AI calendar-task text matching", () => {
+  it("creates a review-only recommendation for text-overlap candidates", () => {
+    const recommendations = buildOperationalRecommendations([
+      { key: "calendar_task_text_matches", count: 2, description: "予定と未完了タスクのタイトル・説明に同じ語句があり、予定に未リンクの組み合わせ" },
+    ]);
+    expect(recommendations).toEqual([
+      expect.objectContaining({
+        id: "calendar_task_text_matches",
+        priority: "medium",
+        source_types: ["calendar", "tasks"],
+        action: expect.stringContaining("自動で紐付けや変更は行いません"),
+      }),
+    ]);
+  });
+
+
   it("suggests exact phrase overlaps only for unlinked events and open tasks", () => {
     const matches = findCalendarTaskTextMatches(
       [
