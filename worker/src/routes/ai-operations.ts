@@ -1136,9 +1136,15 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
         statements.push(env.DB.prepare("INSERT INTO task_roles (task_id, role_id) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved') AND EXISTS (SELECT 1 FROM tasks WHERE id = ?)").bind(operation.resource_id, roleId, operation.id, operation.resource_id))
       }
       const roleCommit = await env.DB.batch(statements)
-      if (roleCommit.some((statement, index) => statement.meta.changes !== (index === 0 || index > 0 ? 1 : 1))) {
+      if (roleCommit[0]?.meta.changes !== currentRoleIds.length || roleCommit.slice(1).some(statement => statement.meta.changes !== 1)) {
         return failOperation(env, userId, operation.id, "Task roles could not be updated; refresh and create a new proposal", 409)
       }
+    }
+    const verifiedRoleRows = await env.DB.prepare("SELECT role_id FROM task_roles WHERE task_id = ? ORDER BY role_id")
+      .bind(operation.resource_id).all<{ role_id: string }>()
+    const verifiedRoleIds = verifiedRoleRows.results.map(row => row.role_id).sort()
+    if (JSON.stringify(verifiedRoleIds) !== JSON.stringify(targetRoleIds)) {
+      return failOperation(env, userId, operation.id, "Task roles changed during execution; refresh and review the task", 409)
     }
     const completion = await env.DB.batch([
       env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND (SELECT COUNT(*) FROM task_roles WHERE task_id = ?) = ?")
