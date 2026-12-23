@@ -503,8 +503,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
 
   if (operationType === "task.delete") {
     payload = {}
-    expected = { title: task.title, updated_at: task.updated_at }
-    eventDetails = { task_title: task.title, action: "delete", expected_updated_at: task.updated_at }
+    expected = { title: task.title, status: task.status, priority: task.priority, due_at: task.due_at, updated_at: task.updated_at }
+    eventDetails = { task_title: task.title, action: "delete", expected_status: task.status, expected_priority: task.priority, expected_due_at: task.due_at, expected_updated_at: task.updated_at }
   } else if (operationType === "task.priority.update") {
     if (body.priority !== "low" && body.priority !== "medium" &&
         body.priority !== "high" && body.priority !== "urgent") {
@@ -944,8 +944,12 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     return Response.json({ operation: { id: operation.id, status: "executed", result } })
   } else if (operation.operation_type === "calendar.event.delete") {
     const expectedTitle = expected.title
+    const expectedStatus = expected.status
+    const expectedPriority = expected.priority
+    const expectedDueAt = expected.due_at
     const expectedUpdatedAt = expected.updated_at
-    if (typeof expectedTitle !== "string" || typeof expectedUpdatedAt !== "string" || Object.keys(payload).length !== 0) {
+    if (typeof expectedTitle !== "string" || typeof expectedStatus !== "string" || typeof expectedPriority !== "string" ||
+        !(expectedDueAt === null || typeof expectedDueAt === "string") || typeof expectedUpdatedAt !== "string" || Object.keys(payload).length !== 0) {
       return failOperation(env, userId, operation.id, "Stored calendar deletion payload is invalid")
     }
     const currentEvent = await env.DB.prepare("SELECT id, title, updated_at FROM calendar_events WHERE id = ?")
@@ -980,17 +984,17 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       return failOperation(env, userId, operation.id, "Stored task deletion payload is invalid")
     }
     const currentTask = await env.DB.prepare(
-      "SELECT id, title, updated_at FROM tasks WHERE id = ?",
-    ).bind(operation.resource_id).first<{ id: string; title: string; updated_at: string }>()
-    if (!currentTask || currentTask.title !== expectedTitle || currentTask.updated_at !== expectedUpdatedAt) {
+      "SELECT id, title, status, priority, due_at, updated_at FROM tasks WHERE id = ?",
+    ).bind(operation.resource_id).first<{ id: string; title: string; status: string; priority: string; due_at: string | null; updated_at: string }>()
+    if (!currentTask || currentTask.title !== expectedTitle || currentTask.status !== expectedStatus || currentTask.priority !== expectedPriority || currentTask.due_at !== expectedDueAt || currentTask.updated_at !== expectedUpdatedAt) {
       return failOperation(env, userId, operation.id, "Task changed after proposal; review the latest task state and create a new proposal", 409)
     }
     result = { task_id: operation.resource_id, title: currentTask.title, deleted: true }
     const finalizedAt = new Date().toISOString()
     const deletionCommit = await env.DB.batch([
       env.DB.prepare(
-        "DELETE FROM tasks WHERE id = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')",
-      ).bind(operation.resource_id, expectedUpdatedAt, operation.id),
+        "DELETE FROM tasks WHERE id = ? AND title = ? AND status = ? AND priority = ? AND due_at IS ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')",
+      ).bind(operation.resource_id, expectedTitle, expectedStatus, expectedPriority, expectedDueAt, expectedUpdatedAt, operation.id),
       env.DB.prepare(
         "UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = ?)",
       ).bind(finalizedAt, JSON.stringify(result), operation.id, operation.resource_id),
