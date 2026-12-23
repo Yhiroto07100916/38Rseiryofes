@@ -1176,9 +1176,14 @@ function proposalSummary(proposal: AiOperationProposal) {
     return `自分の出欠：${labels[proposal.current_status ?? ''] ?? '未回答'} → ${labels[proposal.target_status]}`
   }
   if (proposal.type === 'calendar.event.update') {
-    const before = new Date(proposal.current_starts_at).toLocaleString('ja-JP')
-    const after = new Date(proposal.target_starts_at).toLocaleString('ja-JP')
-    return `予定を変更：${before} → ${after}${proposal.current_title !== proposal.target_title ? ' · タイトルも変更' : ''}`
+    const changes: string[] = []
+    if (proposal.current_title !== proposal.target_title) changes.push('タイトル')
+    if (proposal.current_starts_at !== proposal.target_starts_at) changes.push('開始日時')
+    if (proposal.current_ends_at !== proposal.target_ends_at) changes.push('終了日時')
+    if (proposal.current_is_all_day !== proposal.target_is_all_day) changes.push('終日設定')
+    if (proposal.current_location !== proposal.target_location) changes.push('場所')
+    if (proposal.current_description !== proposal.target_description) changes.push('説明')
+    return '変更項目：' + changes.join('・')
   }
   if (proposal.type === 'calendar.event.delete') return 'この予定を削除します。削除後は元に戻せません。'
   if (proposal.type === 'task.delete') return 'このタスクを削除します。削除後は元に戻せません。'
@@ -1211,9 +1216,16 @@ function operationSummary(operation: AiOperation) {
     return `自分の出欠：${labels[String(operation.expected_state.status ?? '')] ?? '未回答'} → ${labels[String(operation.payload.status ?? '')] ?? '未設定'}`
   }
   if (operation.type === 'calendar.event.update') {
-    const before = typeof operation.expected_state.starts_at === 'string' ? new Date(operation.expected_state.starts_at).toLocaleString('ja-JP') : ''
-    const after = typeof operation.payload.starts_at === 'string' ? new Date(operation.payload.starts_at).toLocaleString('ja-JP') : ''
-    return `予定を変更：${before} → ${after}`
+    const before = operation.expected_state
+    const after = operation.payload
+    const changes: string[] = []
+    if (before.title !== after.title) changes.push('タイトル')
+    if (before.starts_at !== after.starts_at) changes.push('開始日時')
+    if (before.ends_at !== after.ends_at) changes.push('終了日時')
+    if (before.is_all_day !== after.is_all_day) changes.push('終日設定')
+    if (before.location !== after.location) changes.push('場所')
+    if (before.description !== after.description) changes.push('説明')
+    return '変更項目：' + changes.join('・')
   }
   if (operation.type === 'calendar.event.delete') return 'この予定を削除します。削除後は元に戻せません。'
   if (operation.type === 'task.delete') return 'このタスクを削除します。削除後は元に戻せません。'
@@ -1271,6 +1283,18 @@ function operationEventColor(type: AiOperationEvent['event_type']) {
 
 function operationEventDetail(event: AiOperationEvent) {
   const details = event.details
+  if (typeof details.event_title === 'string') {
+    if (details.action === 'delete') return details.event_title + ' · 予定を削除'
+    if (typeof details.from_status === 'string' || typeof details.to_status === 'string') {
+      return details.event_title + ' · 出欠：' + String(details.from_status ?? '未回答') + ' → ' + String(details.to_status ?? '')
+    }
+    if (typeof details.before === 'object' && details.before !== null && typeof details.after === 'object' && details.after !== null) {
+      const before = details.before as Record<string, unknown>
+      const after = details.after as Record<string, unknown>
+      return details.event_title + ' · ' + String(before.starts_at ?? '') + ' → ' + String(after.starts_at ?? '')
+    }
+  }
+  if (typeof details.task_title === 'string' && details.action === 'delete') return details.task_title + ' · タスクを削除'
   if (event.event_type === 'proposed' || event.event_type === 'executed') {
     if (typeof details.title === 'string' && typeof details.starts_at === 'string') {
       const start = new Date(details.starts_at).toLocaleString('ja-JP')
