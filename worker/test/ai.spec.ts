@@ -3,7 +3,7 @@ declare const __D1_MIGRATIONS__: string;
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { runModelWithReadTools } from "../src/routes/ai";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { buildOperationalRecommendations, mergeAiSearchResultsIntoSources, extractOperationProposal, getAuthorizedContext, searchAuthorizedRecords, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent, isExplicitNewsCreateIntent, getExplicitTaskPriorityTarget } from "../src/routes/ai";
+import { buildOperationalRecommendations, matchesRoleSpecificTaskEvidence, mergeAiSearchResultsIntoSources, extractOperationProposal, getAuthorizedContext, searchAuthorizedRecords, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent, isExplicitNewsCreateIntent, getExplicitTaskPriorityTarget } from "../src/routes/ai";
 
 
 describe("AI search source merging", () => {
@@ -44,6 +44,29 @@ describe("AI search source merging", () => {
     expect(merged[0].items).toHaveLength(10);
     expect(merged[0].items_truncated).toBe(true);
     expect(new Set(merged[0].items?.map(item => item.id)).size).toBe(10);
+  });
+});
+
+describe("AI role-specific evidence matching", () => {
+  const nowTime = Date.parse("2026-12-23T00:00:00.000Z");
+  const sevenDaysTime = nowTime + 7 * 24 * 60 * 60 * 1000;
+
+  it("includes only tasks assigned to the role named by the recommendation", () => {
+    const task = {
+      status: "in_progress",
+      due_at: "2026-12-22T12:00:00.000Z",
+      assigned_roles: [{ id: "role-a", name: "舞台班" }, { id: "role-b", name: "照明班" }],
+    };
+    expect(matchesRoleSpecificTaskEvidence(task, "role_overdue_tasks:ロール「舞台班」に割り当てられた期限超過の未完了タスク", nowTime, sevenDaysTime)).toBe(true);
+    expect(matchesRoleSpecificTaskEvidence(task, "role_overdue_tasks:ロール「音響班」に割り当てられた期限超過の未完了タスク", nowTime, sevenDaysTime)).toBe(false);
+  });
+
+  it("matches due-soon tasks only for the exact role and excludes completed or invalid-date tasks", () => {
+    const base = { status: "todo", due_at: "2026-12-26T12:00:00.000Z", assigned_roles: [{ id: "role-a", name: "舞台班" }] };
+    const recommendationId = "role_tasks_due_soon:ロール「舞台班」に割り当てられた7日以内期限の未完了タスク";
+    expect(matchesRoleSpecificTaskEvidence(base, recommendationId, nowTime, sevenDaysTime)).toBe(true);
+    expect(matchesRoleSpecificTaskEvidence({ ...base, status: "done" }, recommendationId, nowTime, sevenDaysTime)).toBe(false);
+    expect(matchesRoleSpecificTaskEvidence({ ...base, due_at: "invalid" }, recommendationId, nowTime, sevenDaysTime)).toBe(false);
   });
 });
 
