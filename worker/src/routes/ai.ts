@@ -11,7 +11,7 @@ const VALID_TASK_PRIORITIES = ["low", "medium", "high", "urgent"] as const
 
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = typeof VALID_TASK_PRIORITIES[number]
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.reimbursement.update" | "script.create" | "script.update" | "script.delete" | "script.block.update"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update" | "script.create" | "script.update" | "script.delete" | "script.block.update"
 
 export interface AiRoleMemberCandidateRow {
   task_id: string
@@ -46,6 +46,14 @@ export async function getRoleMemberCandidates(
 }
 
 type AiOperationProposal =
+  | {
+      type: "accounting.receipt.delete"
+      receipt_id: string
+      store_name: string
+      purchased_at: string
+      total_amount: number
+      reason: string
+    }
   | {
       type: "accounting.receipt.update"
       receipt_id: string
@@ -845,6 +853,10 @@ export function getExplicitReimbursementStatus(message: string): "paid" | "cance
   return null
 }
 
+export function isExplicitReceiptDeleteIntent(message: string): boolean {
+  return /レシート|領収書|購入記録/.test(message) && /削除して|消して|取り消して/.test(message) && !/方法|やり方|どうすれば|教えて/.test(message)
+}
+
 export function isExplicitReceiptCreateIntent(message: string): boolean {
   return /レシート|領収書|購入記録|会計/.test(message) && /登録して|追加して|記録して|作成して/.test(message) && !/方法|やり方|どうすれば|教えて/.test(message)
 }
@@ -985,6 +997,7 @@ export function extractOperationProposal(
   canApproveAccounting = false,
   explicitReimbursementId: string | null = null,
   explicitReimbursementStatus: "paid" | "cancelled" | null = null,
+  explicitReceiptDeleteId: string | null = null,
 ): { answer: string; proposal: AiOperationProposal | null } {
   const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
   const match = answer.match(marker)
@@ -1065,6 +1078,12 @@ export function extractOperationProposal(
           reason,
         },
       }
+    }
+    if (parsed.type === "accounting.receipt.delete") {
+      if (!canEditAccounting || typeof parsed.receipt_id !== "string" || parsed.receipt_id !== explicitReceiptDeleteId) return { answer: cleanAnswer, proposal: null }
+      const receipt = allowedReceipts.find(item => item.id === parsed.receipt_id)
+      if (!receipt) return { answer: cleanAnswer, proposal: null }
+      return { answer: cleanAnswer, proposal: { type: "accounting.receipt.delete", receipt_id: receipt.id, store_name: receipt.store_name, purchased_at: receipt.purchased_at, total_amount: receipt.total_amount, reason } }
     }
     if (parsed.type === "accounting.receipt.update") {
       if (!canEditAccounting || typeof parsed.receipt_id !== "string" || parsed.receipt_id !== explicitReceiptUpdateId || typeof parsed.purchased_at !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(parsed.purchased_at) || !Number.isFinite(Date.parse(parsed.purchased_at)) || new Date(Date.parse(parsed.purchased_at)).toISOString().slice(0, 10) !== parsed.purchased_at || typeof parsed.store_name !== "string" || !parsed.store_name.trim() || parsed.store_name.trim().length > 200 || !(parsed.description === null || typeof parsed.description === "string") || (typeof parsed.description === "string" && parsed.description.length > 2000) || !Array.isArray(parsed.items) || parsed.items.length < 1 || parsed.items.length > 50) return { answer: cleanAnswer, proposal: null }
@@ -2844,7 +2863,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       ? (await env.DB.prepare("SELECT id, title, meeting_at, location, attendees, absentees, agenda, discussion, decisions, next_meeting_at FROM minutes ORDER BY meeting_at DESC LIMIT 10").all<{ id: string; title: string; meeting_at: string; location: string | null; attendees: string; absentees: string; agenda: string; discussion: string; decisions: string; next_meeting_at: string | null }>()).results
       : []
     const allowedReceipts = canEditAccounting
-      ? (await env.DB.prepare("SELECT id, purchased_at, store_name, description FROM receipts WHERE payment_method = 'budget' AND paid_by_user_id IS NULL ORDER BY purchased_at DESC LIMIT 20").all<{ id: string; purchased_at: string; store_name: string; description: string | null }>()).results
+      ? (await env.DB.prepare("SELECT id, purchased_at, store_name, description, total_amount FROM receipts WHERE payment_method = 'budget' AND paid_by_user_id IS NULL ORDER BY purchased_at DESC LIMIT 20").all<{ id: string; purchased_at: string; store_name: string; description: string | null; total_amount: number }>()).results
       : []
     const receiptIds = allowedReceipts.map(item => item.id)
     const receiptItemRows = receiptIds.length
@@ -2997,9 +3016,10 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitNewsDeleteId = isExplicitNewsDeleteIntent(message) && namedNewsDeleteMatches.length === 1 ? namedNewsDeleteMatches[0].id : null
     const namedReceiptMatches = allowedReceiptsWithItems.filter(item => item.store_name.trim().length >= 2 && message.includes(item.store_name.trim()))
     const explicitReceiptUpdateId = isExplicitReceiptUpdateIntent(message) && namedReceiptMatches.length === 1 ? namedReceiptMatches[0].id : null
+    const explicitReceiptDeleteId = isExplicitReceiptDeleteIntent(message) && namedReceiptMatches.length === 1 ? namedReceiptMatches[0].id : null
     const explicitReimbursementStatus = getExplicitReimbursementStatus(message)
     const namedReimbursementMatches = allowedReimbursements.filter(item => item.store_name.trim().length >= 2 && message.includes(item.store_name.trim()))
-    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId, canCreateMinutes, allowedSubmissions, canEditSubmissions, canReviewSubmissions, explicitSubmissionId, explicitSubmissionAction, allowedNews, canEditNews, canDeleteNews, explicitNewsUpdateId, explicitNewsDeleteId, allowedScripts, canEditScripts, explicitScriptUpdateId, explicitScriptDeleteId, explicitScriptCreate, allowedScriptBlocks, explicitScriptBlockId, allowedMinutes, canEditMinutes, canDeleteMinutes, explicitMinutesUpdateId, explicitMinutesDeleteId, allowedBudgetItems, canCreateAccounting, isExplicitReceiptCreateIntent(message), canEditAccounting, allowedReceiptsWithItems, explicitReceiptUpdateId, allowedReimbursements, canApproveAccounting, namedReimbursementMatches.length === 1 ? namedReimbursementMatches[0].id : null, explicitReimbursementStatus)
+    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId, canCreateMinutes, allowedSubmissions, canEditSubmissions, canReviewSubmissions, explicitSubmissionId, explicitSubmissionAction, allowedNews, canEditNews, canDeleteNews, explicitNewsUpdateId, explicitNewsDeleteId, allowedScripts, canEditScripts, explicitScriptUpdateId, explicitScriptDeleteId, explicitScriptCreate, allowedScriptBlocks, explicitScriptBlockId, allowedMinutes, canEditMinutes, canDeleteMinutes, explicitMinutesUpdateId, explicitMinutesDeleteId, allowedBudgetItems, canCreateAccounting, isExplicitReceiptCreateIntent(message), canEditAccounting, allowedReceiptsWithItems, explicitReceiptUpdateId, allowedReimbursements, canApproveAccounting, namedReimbursementMatches.length === 1 ? namedReimbursementMatches[0].id : null, explicitReimbursementStatus, explicitReceiptDeleteId)
     const explicitTargetStatus = getExplicitTaskStatusTarget(message)
     const explicitTaskId = getExplicitTaskTargetId(message, allowedProposalTasks)
     const explicitDeadline = getExplicitTaskDeadlineTarget(message)
@@ -3007,7 +3027,9 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitAssigneeId = getExplicitTaskAssigneeTarget(message, allowedUsers)
     const proposal = extracted.proposal
     const operationProposal =
-      proposal?.type === "script.block.update"
+      proposal?.type === "accounting.receipt.delete"
+        ? explicitReceiptDeleteId === proposal.receipt_id ? proposal : null
+        : proposal?.type === "script.block.update"
         ? explicitScriptBlockId === proposal.block_id ? proposal : null
         : proposal?.type === "accounting.receipt.update"
           ? explicitReceiptUpdateId === proposal.receipt_id ? proposal : null
