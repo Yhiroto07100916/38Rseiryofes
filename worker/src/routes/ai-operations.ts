@@ -1190,12 +1190,13 @@ export async function handleAiOperations(
         const requiredPermission = item.operation_type === "calendar.event.create"
           ? "schedule.create"
           : item.operation_type === "news.create" ? "news.create"
+            : item.operation_type === "calendar.event.update" ? "schedule.edit"
             : item.operation_type === "calendar.event.delete" ? "schedule.delete"
             : item.operation_type === "task.create" ? "tasks.create"
               : item.operation_type === "task.delete" ? "tasks.delete"
               : item.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
         if (!important || !(await hasPermission(env, userId, requiredPermission))) continue
-        if (item.operation_type !== "calendar.event.create" && item.operation_type !== "calendar.event.delete" && item.operation_type !== "task.create" &&
+        if (item.operation_type !== "calendar.event.create" && item.operation_type !== "calendar.event.update" && item.operation_type !== "calendar.event.delete" && item.operation_type !== "task.create" &&
             item.operation_type !== "news.create" && !(await canAccessTask(env, userId, item.resource_id))) continue
       }
       visibleOperations.push({ ...item, can_approve: item.user_id === userId ? !important : important })
@@ -1252,8 +1253,10 @@ export async function handleAiOperations(
     if (operation.user_id !== userId) {
       const requiredPermission = operation.operation_type === "calendar.event.create"
         ? "schedule.create"
-        : operation.operation_type === "calendar.event.delete"
-          ? "schedule.delete"
+        : operation.operation_type === "calendar.event.update"
+          ? "schedule.edit"
+          : operation.operation_type === "calendar.event.delete"
+            ? "schedule.delete"
           : operation.operation_type === "news.create"
             ? "news.create"
             : operation.operation_type === "task.create"
@@ -1265,7 +1268,7 @@ export async function handleAiOperations(
                   : "tasks.edit"
       if (!(await isImportantOperation(env, operation)) ||
           !(await hasPermission(env, userId, requiredPermission)) ||
-          (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "calendar.event.delete" && operation.operation_type !== "task.create" && operation.operation_type !== "news.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
+          (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "calendar.event.update" && operation.operation_type !== "calendar.event.delete" && operation.operation_type !== "task.create" && operation.operation_type !== "news.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
         return jsonError("Operation not found", 404)
       }
     }
