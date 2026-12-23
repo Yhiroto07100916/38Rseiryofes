@@ -2464,7 +2464,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     }
     const memoryConflict = extractMemoryConflictProposal(rawAnswer, savedMemories.results)
     const calendarContextForProposal = authorized.context.calendar as { events?: Array<{ id: string; title: string; description: string | null; starts_at: string; ends_at: string | null; is_all_day: number; location: string | null; current_user_attendance?: string | null }> } | undefined
-    const allowedCalendarEvents = canDeleteCalendar || canEditCalendar ? (calendarContextForProposal?.events ?? []) : []
+    const allowedCalendarEvents = canDeleteCalendar || canEditCalendar || canUpdateCalendarAttendance ? (calendarContextForProposal?.events ?? []) : []
     const namedTaskDeleteMatches = allowedProposalTasks.filter(task => task.title.trim().length >= 2 && message.includes(task.title.trim()))
     const explicitTaskDeleteId = isExplicitTaskDeleteIntent(message) && namedTaskDeleteMatches.length === 1 ? namedTaskDeleteMatches[0].id : null
     const namedCalendarDeleteMatches = allowedCalendarEvents.filter(event => event.title.trim().length >= 2 && message.includes(event.title.trim()))
