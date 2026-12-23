@@ -3,7 +3,7 @@ declare const __D1_MIGRATIONS__: string;
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { runModelWithReadTools } from "../src/routes/ai";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { buildOperationalRecommendations, findCalendarTaskTextMatches, findMinutesTaskTextMatches, matchesRoleSpecificTaskEvidence, mergeAiSearchResultsIntoSources, extractOperationProposal, getAuthorizedContext, searchAuthorizedRecords, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent, isExplicitNewsCreateIntent, getExplicitTaskPriorityTarget } from "../src/routes/ai";
+import { analyzeMinutesTaskConsistency, buildOperationalRecommendations, findCalendarTaskTextMatches, findMinutesTaskTextMatches, matchesRoleSpecificTaskEvidence, mergeAiSearchResultsIntoSources, extractOperationProposal, getAuthorizedContext, searchAuthorizedRecords, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent, isExplicitNewsCreateIntent, getExplicitTaskPriorityTarget } from "../src/routes/ai";
 
 
 describe("AI search source merging", () => {
@@ -70,6 +70,30 @@ describe("AI minutes-task text matching", () => {
     expect(findMinutesTaskTextMatches(
       [{ id: "minute", title: "会議", decisions: null }],
       [{ id: "task", title: "舞台装置の準備", scope: "class", status: "todo" }],
+    )).toEqual([]);
+  });
+});
+
+describe("AI minutes-task consistency analysis", () => {
+  it("flags missing tasks, unassigned tasks, missing deadlines, and explicit date conflicts", () => {
+    const issues = analyzeMinutesTaskConsistency(
+      [{ id: "minute-1", title: "制作会議", decisions: "2027年8月10日までに舞台装置の搬入準備を完了する。照明設備の設置を担当する。衣装の採寸を進める。" }],
+      [
+        { id: "task-1", title: "舞台装置の搬入準備", scope: "class", status: "todo", due_at: "2027-08-12", assignees: [{ id: "u1" }] },
+        { id: "task-2", title: "照明設備の設置", scope: "class", status: "todo", due_at: null, assignees: [], assigned_roles: [] },
+      ],
+    );
+    expect(issues).toEqual([
+      expect.objectContaining({ task_id: "task-1", issue: "deadline_mismatch", decision_due_at: "2027-08-10", task_due_at: "2027-08-12" }),
+      expect.objectContaining({ task_id: "task-2", issue: "unassigned" }),
+      expect.objectContaining({ task_id: null, issue: "task_not_found" }),
+    ]);
+  });
+
+  it("does not flag a matching task with an assignee and matching explicit deadline", () => {
+    expect(analyzeMinutesTaskConsistency(
+      [{ id: "minute-1", title: "会議", decisions: "2027/08/10までに舞台装置の搬入準備を行う。" }],
+      [{ id: "task-1", title: "舞台装置の搬入準備", scope: "class", status: "todo", due_at: "2027-08-10", assignees: [{ id: "u1" }] }],
     )).toEqual([]);
   });
 });
