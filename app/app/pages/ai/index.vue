@@ -1207,7 +1207,8 @@ function deadlineLabel(value: unknown) {
 function proposalSummary(proposal: AiOperationProposal) {
   if (proposal.type === 'submission.status.update') {
     const labels: Record<string, string> = { ready_to_submit: '提出待ち', start_review: '確認開始', request_changes: '修正依頼', complete: '完了', cancel: '取消' }
-    return `提出物の状態：${proposal.current_status} → ${labels[proposal.action]}${proposal.note ? ' · ' + proposal.note : ''}`
+    const statuses: Record<string, string> = { preparing: '準備中', ready_to_submit: '提出待ち', submitted: '提出済み', under_review: '確認中', changes_requested: '修正依頼', resubmitted: '再提出', completed: '完了', cancelled: '取消' }
+    return `提出物の状態：${statuses[proposal.current_status] ?? proposal.current_status} → ${labels[proposal.action]}${proposal.note ? ' · ' + proposal.note : ''}`
   }
   if (proposal.type === 'minutes.create') return '議事録を新規作成します。会議日時：' + new Date(proposal.meeting_at).toLocaleString('ja-JP')
   if (proposal.type === 'task.roles.update') {
@@ -1347,8 +1348,10 @@ function operationEventDetail(event: AiOperationEvent) {
     }
   }
   if (typeof details.submission_title === 'string' && typeof details.action === 'string') {
-    return details.submission_title + ' · ' + String(details.from_status ?? '') + ' → ' + String(details.action)
+    const actions: Record<string, string> = { ready_to_submit: '提出待ち', start_review: '確認開始', request_changes: '修正依頼', complete: '完了', cancel: '取消' }
+    return details.submission_title + ' · ' + String(details.from_status ?? '') + ' → ' + (actions[details.action] ?? details.action)
   }
+  if (typeof details.title === 'string' && typeof details.meeting_at === 'string') return details.title + ' · ' + details.meeting_at
   if (typeof details.task_title === 'string' && details.action === 'delete') return details.task_title + ' · タスクを削除'
   if (typeof details.task_title === 'string' && Array.isArray(details.to_assignee_role_names)) {
     const from = Array.isArray(details.from_assignee_role_names) ? details.from_assignee_role_names.join('・') : '未設定'
