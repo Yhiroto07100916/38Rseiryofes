@@ -1442,6 +1442,13 @@ function proposalSummary(proposal: AiOperationProposal) {
 }
 
 function operationSummary(operation: AiOperation) {
+  if (operation.type === 'script.create') return '台本を新規作成'
+  if (operation.type === 'script.update') return '台本のタイトル・説明を更新'
+  if (operation.type === 'script.delete') return '台本を削除'
+  if (operation.type === 'minutes.update') return '議事録を更新'
+  if (operation.type === 'minutes.delete') return '議事録を削除'
+  if (operation.type === 'accounting.receipt.create') return '購入記録を新規作成 · ' + String(operation.payload.purchased_at ?? '')
+  if (operation.type === 'accounting.reimbursement.update') return '立替精算を' + (operation.payload.status === 'paid' ? '支払済み' : '取消') + 'に変更'
   if (operation.type === 'news.update') return 'お知らせを更新'
   if (operation.type === 'news.delete') return 'お知らせを削除'
   if (operation.type === 'submission.status.update') {
