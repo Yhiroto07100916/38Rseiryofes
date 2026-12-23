@@ -536,13 +536,17 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
   }
   const requiredPermission = operation.operation_type === "calendar.event.create"
     ? "schedule.create"
-    : operation.operation_type === "calendar.event.delete" ? "schedule.delete"
-      : operation.operation_type === "news.create" ? "news.create"
-       : operation.operation_type === "calendar.event.delete" ? "schedule.delete"
-          : operation.operation_type === "task.create" ? "tasks.create"
-      : operation.operation_type === "task.delete" ? "tasks.delete"
-        : operation.operation_type === "task.delete" ? "tasks.delete"
-            : operation.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
+    : operation.operation_type === "calendar.event.delete"
+      ? "schedule.delete"
+      : operation.operation_type === "news.create"
+        ? "news.create"
+        : operation.operation_type === "task.create"
+          ? "tasks.create"
+          : operation.operation_type === "task.delete"
+            ? "tasks.delete"
+            : operation.operation_type === "task.assignees.update"
+              ? "tasks.assign"
+              : "tasks.edit"
   if (!(await hasPermission(env, userId, requiredPermission))) {
     return jsonError(`Forbidden: ${requiredPermission} permission required`, 403)
   }
