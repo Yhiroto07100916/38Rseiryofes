@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.delete" | "news.create"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "news.create"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -189,6 +189,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "task.delete" &&
       operationType !== "task.create" &&
       operationType !== "calendar.event.create" &&
+      operationType !== "calendar.event.update" &&
       operationType !== "calendar.event.delete" &&
       operationType !== "news.create") {
     return jsonError("Unsupported operation type", 400)
@@ -196,7 +197,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
 
   const requiredPermission = operationType === "calendar.event.create"
     ? "schedule.create"
-    : operationType === "calendar.event.delete" ? "schedule.delete"
+    : operationType === "calendar.event.update" ? "schedule.edit"
+      : operationType === "calendar.event.delete" ? "schedule.delete"
       : operationType === "news.create" ? "news.create"
       : operationType === "task.create" ? "tasks.create"
       : operationType === "task.delete" ? "tasks.delete"
@@ -410,6 +412,40 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     }, { status: 201 })
   }
 
+  if (operationType === "calendar.event.update") {
+    if (typeof body.event_id !== "string" || !body.event_id.trim()) return jsonError("event_id is required", 400)
+    const eventId = body.event_id.trim()
+    const event = await env.DB.prepare("SELECT id, title, description, starts_at, ends_at, is_all_day, location, updated_at FROM calendar_events WHERE id = ?")
+      .bind(eventId).first<{ id: string; title: string; description: string | null; starts_at: string; ends_at: string | null; is_all_day: number; location: string | null; updated_at: string }>()
+    if (!event) return jsonError("Calendar event not found", 404)
+    const title = body.title === undefined ? event.title : typeof body.title === "string" ? body.title.trim() : ""
+    const startsAt = body.starts_at === undefined ? event.starts_at : body.starts_at
+    const endsAt = body.ends_at === undefined ? event.ends_at : body.ends_at
+    const isAllDay = body.is_all_day === undefined ? event.is_all_day === 1 : body.is_all_day
+    const description = body.description === undefined ? event.description : body.description
+    const location = body.location === undefined ? event.location : body.location
+    if (!title || title.length > 200) return jsonError("title must contain 1 to 200 characters", 400)
+    if (typeof startsAt !== "string" || !Number.isFinite(Date.parse(startsAt)) || startsAt.length > 40) return jsonError("starts_at must be a valid date", 400)
+    if (!(endsAt === null || (typeof endsAt === "string" && Number.isFinite(Date.parse(endsAt)) && endsAt.length <= 40))) return jsonError("ends_at must be a valid date or null", 400)
+    if (typeof endsAt === "string" && Date.parse(endsAt) < Date.parse(startsAt)) return jsonError("ends_at must not precede starts_at", 400)
+    if (typeof isAllDay !== "boolean") return jsonError("is_all_day must be a boolean", 400)
+    if (!(description === null || (typeof description === "string" && description.length <= 2000))) return jsonError("description must be at most 2000 characters", 400)
+    if (!(location === null || (typeof location === "string" && location.length <= 200))) return jsonError("location must be at most 200 characters", 400)
+    const payload = { title, description, starts_at: startsAt, ends_at: endsAt, is_all_day: isAllDay, location }
+    const expected = { title: event.title, description: event.description, starts_at: event.starts_at, ends_at: event.ends_at, is_all_day: event.is_all_day, location: event.location, updated_at: event.updated_at }
+    const currentPayload = { title: event.title, description: event.description, starts_at: event.starts_at, ends_at: event.ends_at, is_all_day: event.is_all_day === 1, location: event.location }
+    if (JSON.stringify(payload) === JSON.stringify(currentPayload)) return jsonError("Calendar event already has the requested values", 409)
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(id, userId, sourceMessageId, operationType, eventId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)")
+        .bind(crypto.randomUUID(), id, userId, JSON.stringify({ event_title: event.title, before: expected, after: payload, expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: eventId, source_message_id: sourceMessageId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
   if (operationType === "calendar.event.delete") {
     if (typeof body.event_id !== "string" || !body.event_id.trim()) return jsonError("event_id is required", 400)
     const eventId = body.event_id.trim()
@@ -536,8 +572,10 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
   }
   const requiredPermission = operation.operation_type === "calendar.event.create"
     ? "schedule.create"
-    : operation.operation_type === "calendar.event.delete"
-      ? "schedule.delete"
+    : operation.operation_type === "calendar.event.update"
+      ? "schedule.edit"
+      : operation.operation_type === "calendar.event.delete"
+        ? "schedule.delete"
       : operation.operation_type === "news.create"
         ? "news.create"
         : operation.operation_type === "task.create"
@@ -566,6 +604,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     return jsonError("Operation expired; create a new proposal", 410)
   }
   if (operation.operation_type !== "calendar.event.create" &&
+      operation.operation_type !== "calendar.event.update" &&
       operation.operation_type !== "calendar.event.delete" &&
       operation.operation_type !== "task.create" &&
       operation.operation_type !== "news.create" &&
@@ -604,8 +643,10 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     expected = {}
   }
 
-  const proposerPermission = operation.operation_type === "calendar.event.delete"
-    ? "schedule.delete"
+  const proposerPermission = operation.operation_type === "calendar.event.update"
+    ? "schedule.edit"
+    : operation.operation_type === "calendar.event.delete"
+      ? "schedule.delete"
     : operation.operation_type === "task.assignees.update"
     ? "tasks.assign"
     : operation.operation_type === "task.delete"
@@ -809,6 +850,42 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     } catch (notificationError) {
       console.error("Failed to create AI calendar notifications:", notificationError)
     }
+  } else if (operation.operation_type === "calendar.event.update") {
+    const validExpected = typeof expected.title === "string" && typeof expected.starts_at === "string" && typeof expected.updated_at === "string"
+    const validPayload = typeof payload.title === "string" && typeof payload.starts_at === "string" &&
+      typeof payload.is_all_day === "boolean" &&
+      (payload.ends_at === null || typeof payload.ends_at === "string") &&
+      (payload.description === null || typeof payload.description === "string") &&
+      (payload.location === null || typeof payload.location === "string")
+    if (!validExpected || !validPayload || !Number.isFinite(Date.parse(payload.starts_at as string)) ||
+        (typeof payload.ends_at === "string" && (!Number.isFinite(Date.parse(payload.ends_at)) || Date.parse(payload.ends_at) < Date.parse(payload.starts_at as string)))) {
+      return failOperation(env, userId, operation.id, "Stored calendar update payload is invalid")
+    }
+    const currentEvent = await env.DB.prepare("SELECT title, description, starts_at, ends_at, is_all_day, location, updated_at FROM calendar_events WHERE id = ?")
+      .bind(operation.resource_id).first<{ title: string; description: string | null; starts_at: string; ends_at: string | null; is_all_day: number; location: string | null; updated_at: string }>()
+    if (!currentEvent || currentEvent.title !== expected.title || currentEvent.description !== expected.description || currentEvent.starts_at !== expected.starts_at || currentEvent.ends_at !== expected.ends_at || currentEvent.is_all_day !== expected.is_all_day || currentEvent.location !== expected.location || currentEvent.updated_at !== expected.updated_at) {
+      return failOperation(env, userId, operation.id, "Calendar event changed after proposal; review the latest event and create a new proposal", 409)
+    }
+    const finalizedAt = new Date().toISOString()
+    result = { event_id: operation.resource_id, title: payload.title, starts_at: payload.starts_at, ends_at: payload.ends_at, updated: true }
+    const updateCommit = await env.DB.batch([
+      env.DB.prepare("UPDATE calendar_events SET title = ?, description = ?, starts_at = ?, ends_at = ?, is_all_day = ?, location = ?, updated_at = ? WHERE id = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')")
+        .bind(payload.title, payload.description, payload.starts_at, payload.ends_at, payload.is_all_day ? 1 : 0, payload.location, finalizedAt, operation.resource_id, expected.updated_at, operation.id),
+      env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM calendar_events WHERE id = ? AND updated_at = ?)")
+        .bind(finalizedAt, JSON.stringify(result), operation.id, operation.resource_id, finalizedAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')")
+        .bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (updateCommit[0]?.meta.changes !== 1 || updateCommit[1]?.meta.changes !== 1 || updateCommit[2]?.meta.changes !== 1) {
+      return failOperation(env, userId, operation.id, "Calendar event could not be updated; refresh and create a new proposal", 409)
+    }
+    try {
+      const recipientUserIds = await getUsersWithPermission(env, "schedule.view")
+      await createNotificationsForUsers(env, { recipientUserIds, eventKey: "calendar.updated", category: "calendar", title: "予定が更新されました", body: String(payload.title), targetUrl: "/calendar/" + operation.resource_id, requiredPermission: "schedule.view", actorUserId: userId, entityType: "calendar_event", entityId: operation.resource_id, dedupeKey: "calendar.updated:" + operation.resource_id + ":" + finalizedAt })
+    } catch (notificationError) {
+      console.error("Failed to create AI calendar update notifications:", notificationError)
+    }
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
   } else if (operation.operation_type === "calendar.event.delete") {
     const expectedTitle = expected.title
     const expectedUpdatedAt = expected.updated_at
