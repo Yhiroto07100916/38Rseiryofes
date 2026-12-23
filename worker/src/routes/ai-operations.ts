@@ -841,14 +841,10 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       : operation.operation_type === "news.update" ? "news.edit"
         : operation.operation_type === "news.delete" ? "news.delete"
         : operation.operation_type === "submission.status.update"
-          ? submissionOperationPermission(payload.action) ?? "submissions.edit"
-        : operation.operation_type === "minutes.update"
-          ? "minutes.edit"
-          : operation.operation_type === "minutes.delete"
-            ? "minutes.delete"
-             : operation.operation_type === "minutes.update" ? "minutes.edit"
-            : operation.operation_type === "minutes.delete" ? "minutes.delete"
-            : operation.operation_type === "minutes.create"
+          ? submissionOperationPermission(parseOperationPayload(operation.payload_json).action) ?? "submissions.edit"
+        : operation.operation_type === "minutes.update" ? "minutes.edit"
+        : operation.operation_type === "minutes.delete" ? "minutes.delete"
+        : operation.operation_type === "minutes.create"
               ? "minutes.create"
         : operation.operation_type === "news.create"
           ? "news.create"
@@ -882,7 +878,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       operation.operation_type !== "calendar.event.delete" &&
       operation.operation_type !== "calendar.attendance.update" &&
       !operation.operation_type.startsWith("script.") &&
-      operation.operation_type !== "minutes.create" &&
+      !operation.operation_type.startsWith("minutes.") && &&
       operation.operation_type !== "submission.status.update" &&
       operation.operation_type !== "news.update" &&
       operation.operation_type !== "news.delete" &&
