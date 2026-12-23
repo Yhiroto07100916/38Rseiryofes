@@ -1358,6 +1358,7 @@ function taskTitle(taskId: string) {
 
 function operationTitle(operation: AiOperation) {
   if (operation.type === 'accounting.receipt.create' || operation.type === 'accounting.receipt.update') return typeof operation.payload.store_name === 'string' ? operation.payload.store_name : '購入記録'
+  if (operation.type === 'accounting.receipt.delete') return typeof operation.expected_state.store_name === 'string' ? operation.expected_state.store_name : '購入記録'
   if (operation.type === 'accounting.reimbursement.update') return typeof operation.expected_state.store_name === 'string' ? operation.expected_state.store_name : '立替精算'
   if (operation.type === 'minutes.update') return typeof operation.payload.title === 'string' ? operation.payload.title : '議事録'
   if (operation.type === 'minutes.delete') return typeof operation.expected_state.title === 'string' ? operation.expected_state.title : '議事録'
@@ -1490,6 +1491,7 @@ function operationSummary(operation: AiOperation) {
   if (operation.type === 'script.delete') return '台本を削除'
   if (operation.type === 'minutes.update') return '議事録を更新'
   if (operation.type === 'minutes.delete') return '議事録を削除'
+  if (operation.type === 'accounting.receipt.delete') return '購入記録を削除'
   if (operation.type === 'accounting.receipt.update') return '購入記録の内容・明細を更新'
   if (operation.type === 'accounting.receipt.create') return '購入記録を新規作成 · ' + String(operation.payload.purchased_at ?? '')
   if (operation.type === 'accounting.reimbursement.update') return '立替精算を' + (operation.payload.status === 'paid' ? '支払済み' : '取消') + 'に変更'
