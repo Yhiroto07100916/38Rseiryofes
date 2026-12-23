@@ -445,11 +445,11 @@
                   <v-card-text class="py-3">
                     <div class="d-flex align-center ga-2 mb-2">
                       <v-icon icon="mdi-file-edit-outline" color="primary" />
-                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'script.create' ? '台本作成の提案' : message.operation_proposal.type === 'script.update' ? '台本変更の提案' : message.operation_proposal.type === 'script.delete' ? '台本削除の提案' : message.operation_proposal.type === 'news.update' ? 'お知らせ変更の提案' : message.operation_proposal.type === 'news.delete' ? 'お知らせ削除の提案' : message.operation_proposal.type === 'submission.status.update' ? '提出物状態変更の提案' : message.operation_proposal.type === 'minutes.create' ? '議事録作成の提案' : message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : message.operation_proposal.type === 'calendar.attendance.update' ? '自分の出欠変更の提案' : message.operation_proposal.type === 'calendar.event.update' ? 'カレンダー予定変更の提案' : message.operation_proposal.type === 'calendar.event.delete' ? 'カレンダー予定削除の提案' : message.operation_proposal.type === 'news.create' ? 'お知らせ作成の提案' : message.operation_proposal.type === 'task.create' ? 'タスク作成の提案' : message.operation_proposal.type === 'task.delete' ? 'タスク削除の提案' : message.operation_proposal.type === 'task.roles.update' ? '担当ロール変更の提案' : message.operation_proposal.type === 'task.priority.update' ? 'タスク優先度変更の提案' : 'タスク変更の提案' }}</span>
+                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'minutes.update' ? '議事録変更の提案' : message.operation_proposal.type === 'minutes.delete' ? '議事録削除の提案' : message.operation_proposal.type === 'script.create' ? '台本作成の提案' : message.operation_proposal.type === 'script.update' ? '台本変更の提案' : message.operation_proposal.type === 'script.delete' ? '台本削除の提案' : message.operation_proposal.type === 'news.update' ? 'お知らせ変更の提案' : message.operation_proposal.type === 'news.delete' ? 'お知らせ削除の提案' : message.operation_proposal.type === 'submission.status.update' ? '提出物状態変更の提案' : message.operation_proposal.type === 'minutes.create' ? '議事録作成の提案' : message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : message.operation_proposal.type === 'calendar.attendance.update' ? '自分の出欠変更の提案' : message.operation_proposal.type === 'calendar.event.update' ? 'カレンダー予定変更の提案' : message.operation_proposal.type === 'calendar.event.delete' ? 'カレンダー予定削除の提案' : message.operation_proposal.type === 'news.create' ? 'お知らせ作成の提案' : message.operation_proposal.type === 'task.create' ? 'タスク作成の提案' : message.operation_proposal.type === 'task.delete' ? 'タスク削除の提案' : message.operation_proposal.type === 'task.roles.update' ? '担当ロール変更の提案' : message.operation_proposal.type === 'task.priority.update' ? 'タスク優先度変更の提案' : 'タスク変更の提案' }}</span>
                       <v-spacer />
                       <v-chip size="x-small" color="info" variant="tonal">承認必須</v-chip>
                     </div>
-                    <div class="text-body-2 font-weight-medium">{{ message.operation_proposal.type === 'script.update' || message.operation_proposal.type === 'script.delete' ? message.operation_proposal.script_title : message.operation_proposal.type === 'script.create' ? message.operation_proposal.title : message.operation_proposal.type === 'news.update' || message.operation_proposal.type === 'news.delete' ? message.operation_proposal.news_title : message.operation_proposal.type === 'submission.status.update' ? message.operation_proposal.submission_title : message.operation_proposal.type === 'minutes.create' || message.operation_proposal.type === 'calendar.event.create' || message.operation_proposal.type === 'news.create' || message.operation_proposal.type === 'task.create' ? message.operation_proposal.title : message.operation_proposal.type === 'calendar.event.update' || message.operation_proposal.type === 'calendar.event.delete' || message.operation_proposal.type === 'calendar.attendance.update' ? message.operation_proposal.event_title : message.operation_proposal.task_title }}</div>
+                    <div class="text-body-2 font-weight-medium">{{ message.operation_proposal.type === 'minutes.update' || message.operation_proposal.type === 'minutes.delete' ? message.operation_proposal.minute_title : message.operation_proposal.type === 'script.update' || message.operation_proposal.type === 'script.delete' ? message.operation_proposal.script_title : message.operation_proposal.type === 'script.create' ? message.operation_proposal.title : message.operation_proposal.type === 'news.update' || message.operation_proposal.type === 'news.delete' ? message.operation_proposal.news_title : message.operation_proposal.type === 'submission.status.update' ? message.operation_proposal.submission_title : message.operation_proposal.type === 'minutes.create' || message.operation_proposal.type === 'calendar.event.create' || message.operation_proposal.type === 'news.create' || message.operation_proposal.type === 'task.create' ? message.operation_proposal.title : message.operation_proposal.type === 'calendar.event.update' || message.operation_proposal.type === 'calendar.event.delete' || message.operation_proposal.type === 'calendar.attendance.update' ? message.operation_proposal.event_title : message.operation_proposal.task_title }}</div>
                     <div class="text-body-2 mt-1">
                       {{ proposalSummary(message.operation_proposal) }}
                     </div>
@@ -883,6 +883,36 @@ type AiOperationProposal =
       reason: string
     }
   | {
+      type: 'minutes.update'
+      minute_id: string
+      minute_title: string
+      current_title: string
+      target_title: string
+      current_meeting_at: string
+      target_meeting_at: string
+      current_location: string | null
+      target_location: string | null
+      current_attendees: string
+      target_attendees: string
+      current_absentees: string
+      target_absentees: string
+      current_agenda: string
+      target_agenda: string
+      current_discussion: string
+      target_discussion: string
+      current_decisions: string
+      target_decisions: string
+      current_next_meeting_at: string | null
+      target_next_meeting_at: string | null
+      reason: string
+    }
+  | {
+      type: 'minutes.delete'
+      minute_id: string
+      minute_title: string
+      reason: string
+    }
+  | {
       type: 'news.update'
       news_id: string
       news_title: string
@@ -1119,7 +1149,7 @@ interface AiAssigneeOption {
 
 interface AiOperation {
   id: string
-  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.roles.update' | 'task.deadline.update' | 'task.priority.update' | 'task.delete' | 'calendar.event.create' | 'calendar.event.update' | 'calendar.event.delete' | 'calendar.attendance.update' | 'minutes.create' | 'submission.status.update' | 'news.create' | 'news.update' | 'news.delete' | 'script.create' | 'script.update' | 'script.delete'
+  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.roles.update' | 'task.deadline.update' | 'task.priority.update' | 'task.delete' | 'calendar.event.create' | 'calendar.event.update' | 'calendar.event.delete' | 'calendar.attendance.update' | 'minutes.create' | 'minutes.update' | 'minutes.delete' | 'submission.status.update' | 'news.create' | 'news.update' | 'news.delete' | 'script.create' | 'script.update' | 'script.delete'
   task_id: string | null
   resource_id: string
   payload: Record<string, unknown>
@@ -1261,6 +1291,8 @@ function taskTitle(taskId: string) {
 }
 
 function operationTitle(operation: AiOperation) {
+  if (operation.type === 'minutes.update') return typeof operation.payload.title === 'string' ? operation.payload.title : '議事録'
+  if (operation.type === 'minutes.delete') return typeof operation.expected_state.title === 'string' ? operation.expected_state.title : '議事録'
   if (operation.type === 'script.create' || operation.type === 'script.update') return typeof operation.payload.title === 'string' ? operation.payload.title : '台本'
   if (operation.type === 'script.delete') return typeof operation.expected_state.title === 'string' ? operation.expected_state.title : '台本'
   if (operation.type === 'news.update') return typeof operation.payload.title === 'string' ? operation.payload.title : 'お知らせ'
@@ -1302,6 +1334,8 @@ function deadlineLabel(value: unknown) {
 }
 
 function proposalSummary(proposal: AiOperationProposal) {
+  if (proposal.type === 'minutes.update') return '議事録の内容を変更します。'
+  if (proposal.type === 'minutes.delete') return 'この議事録を削除します。削除後は元に戻せません。'
   if (proposal.type === 'script.create') return '台本を新規作成します。'
   if (proposal.type === 'script.update') return '台本のタイトル・説明を変更します。'
   if (proposal.type === 'script.delete') return 'この台本を削除します。関連する章・シーン・配役なども削除される可能性があります。'
@@ -1598,7 +1632,20 @@ async function createOperationFromMessage(message: AiMessage) {
       method: 'POST',
       body: {
         type: proposal.type,
-        ...(proposal.type === 'script.create' ? {
+        ...(proposal.type === 'minutes.update' ? {
+          minute_id: proposal.minute_id,
+          title: proposal.target_title,
+          meeting_at: proposal.target_meeting_at,
+          location: proposal.target_location,
+          attendees: proposal.target_attendees,
+          absentees: proposal.target_absentees,
+          agenda: proposal.target_agenda,
+          discussion: proposal.target_discussion,
+          decisions: proposal.target_decisions,
+          next_meeting_at: proposal.target_next_meeting_at,
+        } : proposal.type === 'minutes.delete' ? {
+          minute_id: proposal.minute_id,
+        } : proposal.type === 'script.create' ? {
           title: proposal.title,
           description: proposal.description,
         } : proposal.type === 'script.update' ? {
