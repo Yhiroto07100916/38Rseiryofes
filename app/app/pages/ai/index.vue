@@ -1215,7 +1215,7 @@ interface AiAssigneeOption {
 
 interface AiOperation {
   id: string
-  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.roles.update' | 'task.deadline.update' | 'task.priority.update' | 'task.delete' | 'calendar.event.create' | 'calendar.event.update' | 'calendar.event.delete' | 'calendar.attendance.update' | 'minutes.create' | 'minutes.update' | 'minutes.delete' | 'submission.status.update' | 'news.create' | 'news.update' | 'news.delete' | 'script.create' | 'script.update' | 'script.delete' | 'script.block.update' | 'accounting.receipt.create' | 'accounting.receipt.update' | 'accounting.reimbursement.update'
+  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.roles.update' | 'task.deadline.update' | 'task.priority.update' | 'task.delete' | 'calendar.event.create' | 'calendar.event.update' | 'calendar.event.delete' | 'calendar.attendance.update' | 'minutes.create' | 'minutes.update' | 'minutes.delete' | 'submission.status.update' | 'news.create' | 'news.update' | 'news.delete' | 'script.create' | 'script.update' | 'script.delete' | 'script.block.update' | 'accounting.receipt.create' | 'accounting.receipt.update' | 'accounting.receipt.delete' | 'accounting.reimbursement.update'
   task_id: string | null
   resource_id: string
   payload: Record<string, unknown>
