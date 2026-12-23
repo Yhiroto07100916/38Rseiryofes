@@ -1346,6 +1346,9 @@ function operationEventDetail(event: AiOperationEvent) {
       return details.event_title + ' · ' + String(before.starts_at ?? '') + ' → ' + String(after.starts_at ?? '')
     }
   }
+  if (typeof details.submission_title === 'string' && typeof details.action === 'string') {
+    return details.submission_title + ' · ' + String(details.from_status ?? '') + ' → ' + String(details.action)
+  }
   if (typeof details.task_title === 'string' && details.action === 'delete') return details.task_title + ' · タスクを削除'
   if (typeof details.task_title === 'string' && Array.isArray(details.to_assignee_role_names)) {
     const from = Array.isArray(details.from_assignee_role_names) ? details.from_assignee_role_names.join('・') : '未設定'
