@@ -2811,6 +2811,9 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const allowedScripts = canEditScripts
       ? (await env.DB.prepare("SELECT id, title, description FROM scripts ORDER BY updated_at DESC LIMIT 10").all<{ id: string; title: string; description: string | null }>()).results
       : []
+    const allowedScriptBlocks = canEditScripts
+      ? (await env.DB.prepare("SELECT s.id AS script_id, s.title AS script_title, sc.id AS scene_id, sc.title AS scene_title, b.id AS block_id, b.type, b.character_id, b.content FROM script_blocks b INNER JOIN script_scenes sc ON sc.id = b.scene_id INNER JOIN script_acts a ON a.id = sc.act_id INNER JOIN scripts s ON s.id = a.script_id ORDER BY b.updated_at DESC LIMIT 100").all<{ script_id: string; script_title: string; scene_id: string; scene_title: string; block_id: string; type: string; character_id: string | null; content: string }>()).results
+      : []
 
     const systemMessage = [
       "あなたは38R星陵祭準備サイトのAI運営パートナーです。日本語で、具体的かつ簡潔に回答してください。",
@@ -2928,6 +2931,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const namedScriptDeleteMatches = allowedScripts.filter(item => item.title.trim().length >= 2 && message.includes(item.title.trim()))
     const explicitScriptDeleteId = isExplicitScriptDeleteIntent(message) && namedScriptDeleteMatches.length === 1 ? namedScriptDeleteMatches[0].id : null
     const explicitScriptCreate = isExplicitScriptCreateIntent(message)
+    const namedScriptBlockMatches = allowedScriptBlocks.filter(item => item.content.trim().length >= 5 && message.includes(item.content.trim()))
+    const explicitScriptBlockId = isExplicitScriptBlockUpdateIntent(message) && namedScriptBlockMatches.length === 1 ? namedScriptBlockMatches[0].block_id : null
     const allowedNews = canEditNews || canDeleteNews
       ? (await env.DB.prepare("SELECT id, title, detail, author, is_important FROM news ORDER BY created_at DESC LIMIT 10").all<{ id: string; title: string; detail: string; author: string; is_important: number }>()).results
       : []
