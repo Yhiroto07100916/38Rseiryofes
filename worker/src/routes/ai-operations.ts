@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "accounting.receipt.create"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "accounting.receipt.create" | "accounting.reimbursement.update"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -203,6 +203,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     purchased_at?: unknown
     store_name?: unknown
     items?: unknown
+    reimbursement_id?: unknown
     action?: unknown
     note?: unknown
     source_message_id?: unknown
@@ -235,7 +236,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "script.create" &&
       operationType !== "script.update" &&
       operationType !== "script.delete" &&
-      operationType !== "accounting.receipt.create") {
+      operationType !== "accounting.receipt.create" &&
+      operationType !== "accounting.reimbursement.update") {
     return jsonError("Unsupported operation type", 400)
   }
 
@@ -251,6 +253,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       : operationType === "news.update" ? "news.edit"
       : operationType === "news.delete" ? "news.delete"
        : operationType === "accounting.receipt.create" ? "accounting.create"
+      : operationType === "accounting.reimbursement.update" ? "accounting.approve"
       : operationType.startsWith("script.") ? "script.edit"
       : operationType === "news.create" ? "news.create"
       : operationType === "task.create" ? "tasks.create"
@@ -538,6 +541,23 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
         .bind(crypto.randomUUID(), id, userId, JSON.stringify(eventDetails)),
     ])
     return Response.json({ operation: { id, type: operationType, resource_id: eventId, source_message_id: sourceMessageId, payload: {}, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
+  if (operationType === "accounting.reimbursement.update") {
+    if (typeof body.reimbursement_id !== "string" || !body.reimbursement_id.trim() || (body.status !== "paid" && body.status !== "cancelled") || (body.note !== undefined && body.note !== null && (typeof body.note !== "string" || body.note.length > 2000))) return jsonError("Invalid reimbursement fields", 400)
+    const reimbursementId = body.reimbursement_id.trim()
+    const current = await env.DB.prepare("SELECT rr.id, rr.user_id, rr.status, rr.amount, rr.note, rr.updated_at, r.store_name, r.purchased_at FROM receipt_reimbursements rr INNER JOIN receipts r ON r.id = rr.receipt_id WHERE rr.id = ?").bind(reimbursementId).first<{ id: string; user_id: string; status: string; amount: number; note: string | null; updated_at: string; store_name: string; purchased_at: string }>()
+    if (!current) return jsonError("Reimbursement not found", 404)
+    if (current.status !== "pending") return jsonError("Only pending reimbursements can be updated", 409)
+    const payload = { status: body.status, note: typeof body.note === "string" ? body.note.trim() || null : null }
+    const expected = { status: current.status, note: current.note, updated_at: current.updated_at, user_id: current.user_id, amount: current.amount }
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, sourceMessageId, operationType, reimbursementId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ store_name: current.store_name, purchased_at: current.purchased_at, amount: current.amount, from_status: current.status, to_status: payload.status, expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: reimbursementId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
   }
 
   if (operationType === "accounting.receipt.create") {
@@ -884,6 +904,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       : operation.operation_type === "calendar.event.delete"
         ? "schedule.delete"
       : operation.operation_type === "accounting.receipt.create" ? "accounting.create"
+      : operation.operation_type === "accounting.reimbursement.update" ? "accounting.approve"
       : operation.operation_type.startsWith("script.") ? "script.edit"
       : operation.operation_type === "news.update" ? "news.edit"
         : operation.operation_type === "news.delete" ? "news.delete"
@@ -926,7 +947,8 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       operation.operation_type !== "calendar.attendance.update" &&
       !operation.operation_type.startsWith("script.") &&
       !operation.operation_type.startsWith("minutes.") &&
-      operation.operation_type !== "accounting.receipt.create" && &&
+      operation.operation_type !== "accounting.receipt.create" &&
+      operation.operation_type !== "accounting.reimbursement.update" && &&
       operation.operation_type !== "submission.status.update" &&
       operation.operation_type !== "news.update" &&
       operation.operation_type !== "news.delete" &&
@@ -967,7 +989,9 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     expected = {}
   }
 
-  const proposerPermission = operation.operation_type === "accounting.receipt.create"
+  const proposerPermission = operation.operation_type === "accounting.reimbursement.update"
+    ? "accounting.approve"
+    : operation.operation_type === "accounting.receipt.create"
     ? "accounting.create"
     : operation.operation_type.startsWith("script.")
     ? "script.edit"
@@ -1001,7 +1025,26 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
   }
 
   let result: Record<string, unknown>
-  if (operation.operation_type === "accounting.receipt.create") {
+  if (operation.operation_type === "accounting.reimbursement.update") {
+    const status = payload.status
+    const note = payload.note
+    if ((status !== "paid" && status !== "cancelled") || !(note === null || (typeof note === "string" && note.length <= 2000)) || typeof expected.status !== "string" || typeof expected.updated_at !== "string" || typeof expected.user_id !== "string" || typeof expected.amount !== "number") return failOperation(env, userId, operation.id, "Stored reimbursement operation is invalid")
+    const current = await env.DB.prepare("SELECT id, user_id, status, amount, note, updated_at FROM receipt_reimbursements WHERE id = ?").bind(operation.resource_id).first<{ id: string; user_id: string; status: string; amount: number; note: string | null; updated_at: string }>()
+    if (!current || current.status !== expected.status || current.note !== expected.note || current.updated_at !== expected.updated_at || current.user_id !== expected.user_id || current.amount !== expected.amount || current.status !== "pending") return failOperation(env, userId, operation.id, "Reimbursement changed after proposal; review the latest status and create a new proposal", 409)
+    const at = new Date().toISOString()
+    const paidAt = status === "paid" ? at : null
+    const paidBy = status === "paid" ? userId : null
+    result = { reimbursement_id: operation.resource_id, status, amount: current.amount }
+    const commit = await env.DB.batch([
+      env.DB.prepare("UPDATE receipt_reimbursements SET status = ?, paid_at = ?, paid_by = ?, note = ?, updated_at = ? WHERE id = ? AND status = 'pending' AND updated_at = ? AND user_id = ? AND amount = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(status, paidAt, paidBy, note, at, operation.resource_id, expected.updated_at, expected.user_id, expected.amount, operation.id),
+      env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM receipt_reimbursements WHERE id = ? AND status = ?)").bind(at, JSON.stringify(result), operation.id, operation.resource_id, status),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Reimbursement could not be updated", 409)
+    try {
+      await createNotificationsForUsers(env, { recipientUserIds: [current.user_id], eventKey: status === "paid" ? "accounting.reimbursement_paid" : "accounting.reimbursement_cancelled", category: "accounting", title: status === "paid" ? "返金申請が支払済みになりました" : "返金申請が取り消されました", body: "返金申請の状態：" + (status === "paid" ? "支払済み" : "取消"), targetUrl: "/accounting?tab=reimbursements&open=" + encodeURIComponent(operation.resource_id), actorUserId: userId, entityType: "reimbursement", entityId: operation.resource_id, dedupeKey: "accounting.reimbursement_" + status + ":" + operation.resource_id + ":" + operation.id })
+    } catch (notificationError) { console.error("Failed to create AI reimbursement notification:", notificationError) }
+  } else if (operation.operation_type === "accounting.receipt.create") {
     const purchasedAt = payload.purchased_at
     const storeName = payload.store_name
     const description = payload.description
