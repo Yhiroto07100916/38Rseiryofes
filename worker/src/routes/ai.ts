@@ -11,7 +11,7 @@ const VALID_TASK_PRIORITIES = ["low", "medium", "high", "urgent"] as const
 
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = typeof VALID_TASK_PRIORITIES[number]
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "accounting.receipt.create" | "script.create" | "script.update" | "script.delete"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "accounting.receipt.create" | "accounting.reimbursement.update" | "script.create" | "script.update" | "script.delete"
 
 export interface AiRoleMemberCandidateRow {
   task_id: string
@@ -46,6 +46,16 @@ export async function getRoleMemberCandidates(
 }
 
 type AiOperationProposal =
+  | {
+      type: "accounting.reimbursement.update"
+      reimbursement_id: string
+      store_name: string
+      amount: number
+      current_status: string
+      target_status: "paid" | "cancelled"
+      note: string | null
+      reason: string
+    }
   | {
       type: "accounting.receipt.create"
       purchased_at: string
@@ -803,6 +813,13 @@ export function isExplicitNewsCreateIntent(message: string): boolean {
   return hasNewsNoun && hasCreateVerb && !asksForInformation
 }
 
+export function getExplicitReimbursementStatus(message: string): "paid" | "cancelled" | null {
+  if (!/返金|立替|精算/.test(message)) return null
+  if (/支払済みにして|支払った|支払完了|振り込んだ/.test(message)) return "paid"
+  if (/取消して|キャンセルして|取り消して/.test(message)) return "cancelled"
+  return null
+}
+
 export function isExplicitReceiptCreateIntent(message: string): boolean {
   return /レシート|領収書|購入記録|会計/.test(message) && /登録して|追加して|記録して|作成して/.test(message) && !/方法|やり方|どうすれば|教えて/.test(message)
 }
@@ -930,6 +947,10 @@ export function extractOperationProposal(
   allowedBudgetItems: Array<{ id: string; name: string }> = [],
   canCreateAccounting = false,
   explicitReceiptCreate = false,
+  allowedReimbursements: Array<{ id: string; store_name: string; amount: number; status: string; note: string | null }> = [],
+  canApproveAccounting = false,
+  explicitReimbursementId: string | null = null,
+  explicitReimbursementStatus: "paid" | "cancelled" | null = null,
 ): { answer: string; proposal: AiOperationProposal | null } {
   const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
   const match = answer.match(marker)
@@ -960,6 +981,7 @@ export function extractOperationProposal(
       items?: unknown
       purchased_at?: unknown
       store_name?: unknown
+      reimbursement_id?: unknown
       action?: unknown
       note?: unknown
       title?: unknown
@@ -1006,6 +1028,14 @@ export function extractOperationProposal(
           reason,
         },
       }
+    }
+    if (parsed.type === "accounting.reimbursement.update") {
+      if (!canApproveAccounting || typeof parsed.reimbursement_id !== "string" || parsed.reimbursement_id !== explicitReimbursementId || parsed.status !== explicitReimbursementStatus || !explicitReimbursementStatus) return { answer: cleanAnswer, proposal: null }
+      const reimbursement = allowedReimbursements.find(item => item.id === parsed.reimbursement_id)
+      if (!reimbursement || reimbursement.status !== "pending") return { answer: cleanAnswer, proposal: null }
+      const note = parsed.note === null || parsed.note === undefined ? null : typeof parsed.note === "string" ? parsed.note.trim() || null : undefined
+      if (note === undefined || (typeof note === "string" && note.length > 2000)) return { answer: cleanAnswer, proposal: null }
+      return { answer: cleanAnswer, proposal: { type: "accounting.reimbursement.update", reimbursement_id: reimbursement.id, store_name: reimbursement.store_name, amount: reimbursement.amount, current_status: reimbursement.status, target_status: explicitReimbursementStatus, note, reason } }
     }
     if (parsed.type === "accounting.receipt.create") {
       if (!canCreateAccounting || !explicitReceiptCreate || typeof parsed.purchased_at !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(parsed.purchased_at) || !Number.isFinite(Date.parse(parsed.purchased_at)) || new Date(Date.parse(parsed.purchased_at)).toISOString().slice(0, 10) !== parsed.purchased_at || typeof parsed.store_name !== "string" || !parsed.store_name.trim() || parsed.store_name.trim().length > 200 || !Array.isArray(parsed.items) || parsed.items.length < 1 || parsed.items.length > 50) return { answer: cleanAnswer, proposal: null }
@@ -2765,6 +2795,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "利用者が予定の新規作成を明示し、タイトルと具体的な開始日時が確定している場合だけ、type=calendar.event.create の <operation_proposal> JSONを返せます。予定作成を依頼されても日時やタイトルが曖昧なら、先に質問してください。終了日時が不明なら ends_at=null、終日予定なら is_all_day=true、それ以外は false にしてください。location・description・category_id は不明なら null とし、category_id を推測してはいけません。JSON項目は type,title,starts_at,ends_at,is_all_day,location,description,category_id,reason です。calendar.event.create は schedule.create 権限がある場合だけ提案してください。",
       "既存議事録の編集は、利用者が対象議事録名と変更内容を明示した場合だけ type=minutes.update の <operation_proposal> JSONを返せます。minutes.edit 権限が必要です。JSON項目は type,minute_id,title,meeting_at,location,attendees,absentees,agenda,discussion,decisions,next_meeting_at,reason です。",
       "既存議事録の削除は、利用者が対象議事録名と削除依頼を明示した場合だけ type=minutes.delete の <operation_proposal> JSONを返せます。minutes.delete 権限が必要です。JSON項目は type,minute_id,reason です。",
+      "立替返金の状態変更は、利用者が対象の購入記録を明示し、支払済みまたは取消への変更を明確に依頼した場合だけ type=accounting.reimbursement.update の <operation_proposal> JSONを返せます。accounting.approve 権限が必要です。JSON項目は type,reimbursement_id,status,note,reason です。statusはpaidまたはcancelledのみです。対象は提示された未精算の立替申請に限り、金額や対象を推測しないでください。",
       "レシート・領収書の購入記録作成は、利用者が登録を明確に依頼し、購入日・店舗名・商品名・単価・数量を提示した場合だけ type=accounting.receipt.create の <operation_proposal> JSONを返せます。accounting.create 権限が必要です。JSON項目は type,purchased_at(YYYY-MM-DD),store_name,description,items,reason です。itemsは配列で、各項目は budget_item_id,name,unit_price,quantity,discount_rate,tax_rate,price_type を持ちます。budget_item_idは提示された現在の予算項目IDだけを使い、紐付け先が不明ならnullにしてください。支払方法は予算払いのみとし、立替・返金申請は作成しません。金額や日付を推測せず、不明な必須情報があれば質問してください。",
       "台本の新規作成は、利用者が台本作成を明確に依頼し、タイトルを提示した場合だけ type=script.create の <operation_proposal> JSONを返せます。script.edit 権限が必要です。JSON項目は type,title,description,reason です。登場人物・シーン・台詞など、依頼されていない内容を勝手に補完しないでください。",
       "既存台本の編集は、利用者が対象台本名と変更内容を明示した場合だけ type=script.update の <operation_proposal> JSONを返せます。script.edit 権限が必要です。JSON項目は type,script_id,title,description,reason です。",
