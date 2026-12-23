@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "task.priority.update" | "calendar.event.create" | "news.create"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "news.create"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -185,6 +185,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "task.assignees.update" &&
       operationType !== "task.deadline.update" &&
       operationType !== "task.priority.update" &&
+      operationType !== "task.delete" &&
       operationType !== "task.create" &&
       operationType !== "calendar.event.create" &&
       operationType !== "news.create") {
@@ -195,6 +196,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     ? "schedule.create"
     : operationType === "news.create" ? "news.create"
       : operationType === "task.create" ? "tasks.create"
+      : operationType === "task.delete" ? "tasks.delete"
         : operationType === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
   if (!(await hasPermission(env, userId, requiredPermission))) {
     return jsonError(`Forbidden: ${requiredPermission} permission required`, 403)
@@ -409,15 +411,19 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
   const taskId = body.task_id.trim()
   if (!(await canAccessTask(env, userId, taskId))) return jsonError("Task not found or not accessible", 404)
   const task = await env.DB.prepare(
-    "SELECT id, title, status, priority, due_at FROM tasks WHERE id = ?",
-  ).bind(taskId).first<{ id: string; title: string; status: TaskStatus; priority: TaskPriority; due_at: string | null }>()
+    "SELECT id, title, status, priority, due_at, updated_at FROM tasks WHERE id = ?",
+  ).bind(taskId).first<{ id: string; title: string; status: TaskStatus; priority: TaskPriority; due_at: string | null; updated_at: string }>()
   if (!task) return jsonError("Task not found", 404)
 
   let payload: Record<string, unknown>
   let expected: Record<string, unknown>
   let eventDetails: Record<string, unknown>
 
-  if (operationType === "task.priority.update") {
+  if (operationType === "task.delete") {
+    payload = {}
+    expected = { title: task.title, updated_at: task.updated_at }
+    eventDetails = { task_title: task.title, action: "delete", expected_updated_at: task.updated_at }
+  } else if (operationType === "task.priority.update") {
     if (body.priority !== "low" && body.priority !== "medium" &&
         body.priority !== "high" && body.priority !== "urgent") {
       return jsonError("Invalid task priority", 400)
@@ -510,6 +516,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     ? "schedule.create"
     : operation.operation_type === "news.create" ? "news.create"
       : operation.operation_type === "task.create" ? "tasks.create"
+      : operation.operation_type === "task.delete" ? "tasks.delete"
         : operation.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
   if (!(await hasPermission(env, userId, requiredPermission))) {
     return jsonError(`Forbidden: ${requiredPermission} permission required`, 403)
@@ -569,9 +576,11 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
 
   const proposerPermission = operation.operation_type === "task.assignees.update"
     ? "tasks.assign"
-    : operation.operation_type === "task.status.update" || operation.operation_type === "task.deadline.update"
-      ? "tasks.edit"
-      : null
+    : operation.operation_type === "task.delete"
+      ? "tasks.delete"
+      : operation.operation_type === "task.status.update" || operation.operation_type === "task.deadline.update" || operation.operation_type === "task.priority.update"
+        ? "tasks.edit"
+        : null
   if (proposerPermission && !(await hasPermission(env, operation.user_id, proposerPermission))) {
     return failOperation(env, userId, operation.id, `Proposer no longer has ${proposerPermission} permission`, 403)
   }
@@ -768,6 +777,35 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     } catch (notificationError) {
       console.error("Failed to create AI calendar notifications:", notificationError)
     }
+  } else if (operation.operation_type === "task.delete") {
+    const expectedTitle = expected.title
+    const expectedUpdatedAt = expected.updated_at
+    if (typeof expectedTitle !== "string" || typeof expectedUpdatedAt !== "string" || Object.keys(payload).length !== 0) {
+      return failOperation(env, userId, operation.id, "Stored task deletion payload is invalid")
+    }
+    const currentTask = await env.DB.prepare(
+      "SELECT id, title, updated_at FROM tasks WHERE id = ?",
+    ).bind(operation.resource_id).first<{ id: string; title: string; updated_at: string }>()
+    if (!currentTask || currentTask.title !== expectedTitle || currentTask.updated_at !== expectedUpdatedAt) {
+      return failOperation(env, userId, operation.id, "Task changed after proposal; review the latest task state and create a new proposal", 409)
+    }
+    result = { task_id: operation.resource_id, title: currentTask.title, deleted: true }
+    const finalizedAt = new Date().toISOString()
+    const deletionCommit = await env.DB.batch([
+      env.DB.prepare(
+        "DELETE FROM tasks WHERE id = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')",
+      ).bind(operation.resource_id, expectedUpdatedAt, operation.id),
+      env.DB.prepare(
+        "UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND NOT EXISTS (SELECT 1 FROM tasks WHERE id = ?)",
+      ).bind(finalizedAt, JSON.stringify(result), operation.id, operation.resource_id),
+      env.DB.prepare(
+        "INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')",
+      ).bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (deletionCommit[0]?.meta.changes !== 1 || deletionCommit[1]?.meta.changes !== 1 || deletionCommit[2]?.meta.changes !== 1) {
+      return failOperation(env, userId, operation.id, "Task could not be deleted; refresh and create a new proposal", 409)
+    }
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
   } else if (operation.operation_type === "task.status.update") {
     const targetStatus = payload.status
     const expectedStatus = expected.status
