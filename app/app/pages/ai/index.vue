@@ -753,6 +753,7 @@
             <div class="text-caption text-medium-emphasis mt-2">
               Enterで改行・⌘EnterまたはCtrl+Enterで送信
               <span v-if="voiceInputChecked && !voiceInputSupported"> · このブラウザは音声入力に対応していません</span>
+              <span v-else-if="voiceInputSupported"> · 音声認識はブラウザ・OSの機能を使用します</span>
             </div>
           </div>
         </v-card>
@@ -2058,6 +2059,7 @@ onUnmounted(() => {
 async function sendMessage() {
   const message = draft.value.trim()
   if (!message || loading.value) return
+  stopVoiceInput()
 
   const temporaryId = `pending-${Date.now()}`
   messages.value.push({
