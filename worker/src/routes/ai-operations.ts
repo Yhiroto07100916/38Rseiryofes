@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "accounting.receipt.create" | "accounting.reimbursement.update"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.reimbursement.update"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -205,6 +205,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     purchased_at?: unknown
     store_name?: unknown
     items?: unknown
+    receipt_id?: unknown
     reimbursement_id?: unknown
     action?: unknown
     note?: unknown
@@ -240,7 +241,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "script.delete" &&
       operationType !== "script.block.update" &&
       operationType !== "accounting.receipt.create" &&
-      operationType !== "accounting.reimbursement.update") {
+      operationType !== "accounting.reimbursement.update" &&
+      operationType !== "accounting.receipt.update") {
     return jsonError("Unsupported operation type", 400)
   }
 
@@ -257,6 +259,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       : operationType === "news.delete" ? "news.delete"
        : operationType === "accounting.receipt.create" ? "accounting.create"
       : operationType === "accounting.reimbursement.update" ? "accounting.approve"
+      : operationType === "accounting.receipt.update" ? "accounting.edit"
       : operationType.startsWith("script.") ? "script.edit"
       : operationType === "news.create" ? "news.create"
       : operationType === "task.create" ? "tasks.create"
@@ -544,6 +547,46 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
         .bind(crypto.randomUUID(), id, userId, JSON.stringify(eventDetails)),
     ])
     return Response.json({ operation: { id, type: operationType, resource_id: eventId, source_message_id: sourceMessageId, payload: {}, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
+  if (operationType === "accounting.receipt.update") {
+    if (typeof body.receipt_id !== "string" || !body.receipt_id.trim() || typeof body.purchased_at !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(body.purchased_at) || !Number.isFinite(Date.parse(body.purchased_at)) || new Date(Date.parse(body.purchased_at)).toISOString().slice(0, 10) !== body.purchased_at || typeof body.store_name !== "string" || !body.store_name.trim() || body.store_name.trim().length > 200 || !(body.description === null || typeof body.description === "string") || (typeof body.description === "string" && body.description.length > 2000) || !Array.isArray(body.items) || body.items.length < 1 || body.items.length > 50) return jsonError("Invalid receipt update fields", 400)
+    const receiptId = body.receipt_id.trim()
+    const current = await env.DB.prepare("SELECT id, purchased_at, store_name, total_amount, payment_method, paid_by_user_id, description, updated_at FROM receipts WHERE id = ?").bind(receiptId).first<{ id: string; purchased_at: string; store_name: string; total_amount: number; payment_method: string; paid_by_user_id: string | null; description: string | null; updated_at: string }>()
+    if (!current) return jsonError("Receipt not found", 404)
+    if (current.payment_method !== "budget" || current.paid_by_user_id !== null) return jsonError("Only budget-paid receipts can be updated by AI", 409)
+    const rawItems: Array<{ budget_item_id: string | null; name: string; unit_price: number; quantity: number; discount_rate: number; tax_rate: number; price_type: "tax_included" | "tax_excluded" | "unknown"; amount: number }> = []
+    for (const raw of body.items) {
+      if (!raw || typeof raw !== "object") return jsonError("Invalid receipt item", 400)
+      const item = raw as Record<string, unknown>
+      const name = typeof item.name === "string" ? item.name.trim() : ""
+      const unitPrice = Number(item.unit_price)
+      const quantity = Number(item.quantity)
+      const discountRate = item.discount_rate === undefined ? 0 : Number(item.discount_rate)
+      const taxRate = item.tax_rate === undefined ? 0 : Number(item.tax_rate)
+      const priceType = item.price_type === "tax_included" || item.price_type === "tax_excluded" ? item.price_type : "unknown"
+      const budgetItemId = item.budget_item_id === null || item.budget_item_id === undefined || item.budget_item_id === "" ? null : typeof item.budget_item_id === "string" ? item.budget_item_id.trim() : null
+      if (!name || name.length > 200 || !Number.isInteger(unitPrice) || unitPrice < 0 || !Number.isInteger(quantity) || quantity < 1 || !Number.isInteger(discountRate) || discountRate < 0 || discountRate > 100 || !Number.isInteger(taxRate) || taxRate < 0 || taxRate > 100 || (item.budget_item_id !== undefined && item.budget_item_id !== null && item.budget_item_id !== "" && !budgetItemId)) return jsonError("Invalid receipt item fields", 400)
+      const discounted = unitPrice * quantity * (1 - discountRate / 100)
+      rawItems.push({ budget_item_id: budgetItemId, name, unit_price: unitPrice, quantity, discount_rate: discountRate, tax_rate: taxRate, price_type: priceType, amount: Math.round(priceType === "tax_excluded" ? discounted * (1 + taxRate / 100) : discounted) })
+    }
+    const budget = await env.DB.prepare("SELECT id FROM budgets ORDER BY updated_at DESC, id DESC LIMIT 1").first<{ id: string }>()
+    const budgetId = budget?.id ?? null
+    for (const item of rawItems) if (item.budget_item_id) {
+      if (!budgetId) return jsonError("Current budget is not configured", 409)
+      const exists = await env.DB.prepare("SELECT id FROM budget_items WHERE id = ? AND budget_id = ?").bind(item.budget_item_id, budgetId).first<{ id: string }>()
+      if (!exists) return jsonError("Budget item is not in the current budget", 400)
+    }
+    const currentItems = await env.DB.prepare("SELECT id, budget_item_id, name, unit_price, quantity, discount_rate, tax_rate, price_type, amount FROM receipt_items WHERE receipt_id = ? ORDER BY created_at ASC, id ASC").bind(receiptId).all<{ id: string; budget_item_id: string | null; name: string; unit_price: number; quantity: number; discount_rate: number; tax_rate: number; price_type: string; amount: number }>()
+    const expected = { purchased_at: current.purchased_at, store_name: current.store_name, total_amount: current.total_amount, payment_method: current.payment_method, paid_by_user_id: current.paid_by_user_id, description: current.description, updated_at: current.updated_at, items: currentItems.results }
+    const payload = { purchased_at: body.purchased_at, store_name: body.store_name.trim(), description: typeof body.description === "string" ? body.description.trim() || null : null, items: rawItems, current_budget_id: budgetId }
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, sourceMessageId, operationType, receiptId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ receipt_id: receiptId, store_name: current.store_name, updated_store_name: payload.store_name, expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: receiptId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
   }
 
   if (operationType === "accounting.reimbursement.update") {
@@ -924,6 +967,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
         ? "schedule.delete"
       : operation.operation_type === "accounting.receipt.create" ? "accounting.create"
       : operation.operation_type === "accounting.reimbursement.update" ? "accounting.approve"
+      : operation.operation_type === "accounting.receipt.update" ? "accounting.edit"
       : operation.operation_type.startsWith("script.") ? "script.edit"
       : operation.operation_type === "news.update" ? "news.edit"
         : operation.operation_type === "news.delete" ? "news.delete"
@@ -967,7 +1011,8 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       !operation.operation_type.startsWith("script.") &&
       !operation.operation_type.startsWith("minutes.") &&
       operation.operation_type !== "accounting.receipt.create" &&
-      operation.operation_type !== "accounting.reimbursement.update" && &&
+      operation.operation_type !== "accounting.reimbursement.update" &&
+      operation.operation_type !== "accounting.receipt.update" && &&
       operation.operation_type !== "submission.status.update" &&
       operation.operation_type !== "news.update" &&
       operation.operation_type !== "news.delete" &&
@@ -1008,7 +1053,9 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     expected = {}
   }
 
-  const proposerPermission = operation.operation_type === "accounting.reimbursement.update"
+  const proposerPermission = operation.operation_type === "accounting.receipt.update"
+    ? "accounting.edit"
+    : operation.operation_type === "accounting.reimbursement.update"
     ? "accounting.approve"
     : operation.operation_type === "accounting.receipt.create"
     ? "accounting.create"
