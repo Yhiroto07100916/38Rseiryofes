@@ -1606,9 +1606,9 @@ export async function getAuthorizedContext(
         href: `${match.task_scope === "class_representative" ? "/tasks/class-representative" : "/tasks/class"}/${encodeURIComponent(match.task_id)}`,
         detail: `関連語句を含む予定：${match.event_title}（予定詳細で関連付けを確認）`,
       }))
-      if (calendarTaskTextMatches.length > 3) {
-        recommendation.evidence_note = "候補は最大3組の抜粋です。タイトル・説明の完全な部分一致による候補抽出であり、実際の関連性は確認が必要です。"
-      }
+      recommendation.evidence_note = calendarTaskTextMatches.length > 3
+        ? "候補は最大3組の抜粋です。タイトル・説明の部分一致による候補抽出であり、実際の関連性は確認が必要です。"
+        : "タイトル・説明の部分一致による候補抽出です。実際の関連性は利用者が確認してください。"
     } else if (recommendation.source_types.includes("submissions")) {
       const matchedSubmissions = submissionItems.filter(item => {
         if (item.status === "completed" || item.status === "cancelled" || !item.due_at) return false
