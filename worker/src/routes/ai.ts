@@ -217,6 +217,27 @@ interface AiRecommendation {
   evidence_note?: string
 }
 
+export function findCalendarTaskTextMatches(
+  events: Array<{ id: string; title: string; description?: string | null; linked_task_count: number }>,
+  tasks: Array<{ id: string; title: string; description?: string | null; scope: string; status: string }>,
+): Array<{ event_id: string; event_title: string; task_id: string; task_title: string; task_scope: string }> {
+  const normalize = (value: string | null | undefined) => String(value ?? "").toLocaleLowerCase().replace(/[\\s　]+/g, " ").trim()
+  const matchesPhrase = (left: string, right: string) => left.length >= 4 && right.length >= 4 && (left.includes(right) || right.includes(left))
+  const results: Array<{ event_id: string; event_title: string; task_id: string; task_title: string; task_scope: string }> = []
+  for (const event of events) {
+    if (event.linked_task_count > 0) continue
+    const eventText = [normalize(event.title), normalize(event.description)].filter(Boolean)
+    for (const task of tasks) {
+      if (task.status === "done") continue
+      const taskText = [normalize(task.title), normalize(task.description)].filter(Boolean)
+      if (!eventText.some(left => taskText.some(right => matchesPhrase(left, right)))) continue
+      results.push({ event_id: event.id, event_title: event.title, task_id: task.id, task_title: task.title, task_scope: task.scope })
+      if (results.length >= 20) return results
+    }
+  }
+  return results
+}
+
 export function buildOperationalRecommendations(
   signals: Array<{ key: string; count: number; description: string }>,
 ): AiRecommendation[] {
@@ -332,6 +353,16 @@ export function buildOperationalRecommendations(
           evidence: signal.description,
           action: "申請内容と証憑を会計画面で確認し、承認権限を持つ担当者が対応状況を判断する。",
           source_types: ["accounting"],
+        })
+        break
+      case "calendar_task_text_matches":
+        recommendations.push({
+          id: signal.key, priority: "medium",
+          title: "予定と関連しそうな未完了タスクを照合する",
+          reason: "予定とタスクのタイトル・説明に同じ語句が含まれています。未リンクの準備タスクである可能性があるため、内容を確認してください。",
+          evidence: signal.description + `：${signal.count}組の候補`,
+          action: "予定とタスクの内容・担当・期限を確認し、関連が正しければ予定にタスクを紐付ける。自動で紐付けや変更は行いません。",
+          source_types: ["calendar", "tasks"],
         })
         break
       case "upcoming_events":
@@ -845,6 +876,8 @@ export async function getAuthorizedContext(
     description: string
   }> = []
 
+  let calendarTaskTextMatches: Array<{ event_id: string; event_title: string; task_id: string; task_title: string; task_scope: string }> = []
+
   const currentUser = await env.DB.prepare(
     "SELECT id, name, nickname FROM users WHERE id = ?",
   ).bind(userId).first<{
@@ -1196,6 +1229,27 @@ export async function getAuthorizedContext(
         description: "今後7日間に開始する予定",
       })
     }
+    if (taskRelationships && canViewTasks) {
+      const taskContext = context.tasks as { items?: Array<{ id: string; title: string; description?: string | null; scope: string; status: string }> } | undefined
+      calendarTaskTextMatches = findCalendarTaskTextMatches(
+        taskRelationships.results.slice(0, 30).map(item => ({
+          id: item.event_id,
+          title: item.event_title,
+          linked_task_count: Number(item.linked_task_count),
+          description: events.results.find(event => event.id === item.event_id)?.description ?? null,
+        })),
+        taskContext?.items ?? [],
+      )
+      if (calendarTaskTextMatches.length > 0) {
+        crossDomainSignals.push({
+          key: "calendar_task_text_matches",
+          domain: "calendar",
+          severity: "notice",
+          count: calendarTaskTextMatches.length,
+          description: "予定と未完了タスクのタイトル・説明に同じ語句があり、予定に未リンクの組み合わせ",
+        })
+      }
+    }
     context.calendar = {
       range: { from: nowIso, to: futureIso },
       operational_analysis: {
@@ -1544,6 +1598,16 @@ export async function getAuthorizedContext(
       recommendation.evidence_records = matchedTasks.slice(0, 3).map(taskEvidence)
       if (taskItemsTruncated || matchedTasks.length > 3) {
         recommendation.evidence_note = "対象レコードは最大3件の抜粋です。タスクの参照サンプルにも上限があるため、全件表示ではありません。"
+      }
+    } else if (recommendation.id === "calendar_task_text_matches") {
+      recommendation.evidence_records = calendarTaskTextMatches.slice(0, 3).map(match => ({
+        id: match.task_id,
+        title: match.task_title,
+        href: `${match.task_scope === "class_representative" ? "/tasks/class-representative" : "/tasks/class"}/${encodeURIComponent(match.task_id)}`,
+        detail: `関連語句を含む予定：${match.event_title}（予定詳細で関連付けを確認）`,
+      }))
+      if (calendarTaskTextMatches.length > 3) {
+        recommendation.evidence_note = "候補は最大3組の抜粋です。タイトル・説明の完全な部分一致による候補抽出であり、実際の関連性は確認が必要です。"
       }
     } else if (recommendation.source_types.includes("submissions")) {
       const matchedSubmissions = submissionItems.filter(item => {
