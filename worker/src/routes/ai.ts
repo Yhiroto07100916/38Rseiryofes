@@ -690,7 +690,7 @@ export function isExplicitNewsCreateIntent(message: string): boolean {
 
 export function isExplicitCalendarAttendanceIntent(message: string): boolean {
   const hasAttendanceIntent = /出欠|参加|出席|欠席|不参加/.test(message)
-  const hasCommitVerb = /にして|で登録|と回答|と返事|参加する|欠席する|出席する/.test(message)
+  const hasCommitVerb = /にして|で登録|と回答|と返事|参加する|欠席する|出席する|変更して|設定して/.test(message)
   const asksForInformation = /方法|やり方|仕組み|どうすれば|どうやって|教えて|可能|できる/.test(message)
   return hasAttendanceIntent && hasCommitVerb && !asksForInformation
 }
