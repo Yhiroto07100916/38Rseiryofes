@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "news.create"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "news.create"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -163,6 +163,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     status?: unknown
     due_at?: unknown
     assignee_user_ids?: unknown
+    assignee_role_ids?: unknown
     title?: unknown
     description?: unknown
     starts_at?: unknown
@@ -184,6 +185,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
   const operationType = body.type
   if (operationType !== "task.status.update" &&
       operationType !== "task.assignees.update" &&
+      operationType !== "task.roles.update" &&
       operationType !== "task.deadline.update" &&
       operationType !== "task.priority.update" &&
       operationType !== "task.delete" &&
@@ -204,7 +206,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       : operationType === "news.create" ? "news.create"
       : operationType === "task.create" ? "tasks.create"
       : operationType === "task.delete" ? "tasks.delete"
-        : operationType === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
+        : operationType === "task.assignees.update" || operationType === "task.roles.update" ? "tasks.assign" : "tasks.edit"
   if (!(await hasPermission(env, userId, requiredPermission))) {
     return jsonError(`Forbidden: ${requiredPermission} permission required`, 403)
   }
@@ -501,7 +503,22 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
   let expected: Record<string, unknown>
   let eventDetails: Record<string, unknown>
 
-  if (operationType === "task.delete") {
+  if (operationType === "task.roles.update") {
+    const targetRoleIds = normalizeIds(body.assignee_role_ids)
+    if (!targetRoleIds || targetRoleIds.length > 10) return jsonError("assignee_role_ids must contain up to 10 role IDs", 400)
+    const currentRoleRows = await env.DB.prepare("SELECT role_id FROM task_roles WHERE task_id = ? ORDER BY role_id")
+      .bind(taskId).all<{ role_id: string }>()
+    const currentRoleIds = currentRoleRows.results.map(row => row.role_id).sort()
+    if (JSON.stringify(currentRoleIds) === JSON.stringify(targetRoleIds)) return jsonError("Task already has the requested roles", 409)
+    if (targetRoleIds.length) {
+      const placeholders = targetRoleIds.map(() => "?").join(", ")
+      const roles = await env.DB.prepare(`SELECT id FROM roles WHERE id IN (${placeholders})`).bind(...targetRoleIds).all<{ id: string }>()
+      if (roles.results.length !== targetRoleIds.length) return jsonError("One or more roles not found", 404)
+    }
+    payload = { assignee_role_ids: targetRoleIds }
+    expected = { assignee_role_ids: currentRoleIds }
+    eventDetails = { task_title: task.title, from_assignee_role_ids: currentRoleIds, to_assignee_role_ids: targetRoleIds }
+  } else if (operationType === "task.delete") {
     payload = {}
     expected = { title: task.title, status: task.status, priority: task.priority, due_at: task.due_at, updated_at: task.updated_at }
     eventDetails = { task_title: task.title, action: "delete", expected_status: task.status, expected_priority: task.priority, expected_due_at: task.due_at, expected_updated_at: task.updated_at }
@@ -608,7 +625,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
           ? "tasks.create"
           : operation.operation_type === "task.delete"
             ? "tasks.delete"
-            : operation.operation_type === "task.assignees.update"
+            : operation.operation_type === "task.assignees.update" || operation.operation_type === "task.roles.update"
               ? "tasks.assign"
               : "tasks.edit"
   if (!(await hasPermission(env, userId, requiredPermission))) {
@@ -676,8 +693,8 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     ? "schedule.edit"
     : operation.operation_type === "calendar.event.delete"
       ? "schedule.delete"
-    : operation.operation_type === "task.assignees.update"
-    ? "tasks.assign"
+    : operation.operation_type === "task.assignees.update" || operation.operation_type === "task.roles.update"
+      ? "tasks.assign"
     : operation.operation_type === "task.delete"
       ? "tasks.delete"
       : operation.operation_type === "task.status.update" || operation.operation_type === "task.deadline.update" || operation.operation_type === "task.priority.update"
@@ -1097,6 +1114,40 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       }
     }
     result = { task_id: operation.resource_id, from_due_at: expectedDeadline, to_due_at: targetDeadline }
+  } else if (operation.operation_type === "task.roles.update") {
+    const normalizeRoleIds = (value: unknown): string[] | null => {
+      if (!Array.isArray(value) || value.length > 10 || !value.every(item => typeof item === "string" && item.length > 0)) return null
+      return [...new Set(value as string[])].sort()
+    }
+    const targetRoleIds = normalizeRoleIds(payload.assignee_role_ids)
+    const expectedRoleIds = normalizeRoleIds(expected.assignee_role_ids)
+    if (!targetRoleIds || !expectedRoleIds) return failOperation(env, userId, operation.id, "Stored role assignment payload is invalid")
+    const currentRows = await env.DB.prepare("SELECT role_id FROM task_roles WHERE task_id = ? ORDER BY role_id")
+      .bind(operation.resource_id).all<{ role_id: string }>()
+    const currentRoleIds = currentRows.results.map(row => row.role_id).sort()
+    if (JSON.stringify(currentRoleIds) !== JSON.stringify(expectedRoleIds) && JSON.stringify(currentRoleIds) !== JSON.stringify(targetRoleIds)) {
+      return failOperation(env, userId, operation.id, "Task role assignments changed after proposal; review the latest task and create a new proposal", 409)
+    }
+    const finalizedAt = new Date().toISOString()
+    result = { task_id: operation.resource_id, from_assignee_role_ids: expectedRoleIds, to_assignee_role_ids: targetRoleIds }
+    if (JSON.stringify(currentRoleIds) !== JSON.stringify(targetRoleIds)) {
+      const statements = [env.DB.prepare("DELETE FROM task_roles WHERE task_id = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(operation.resource_id, operation.id)]
+      for (const roleId of targetRoleIds) {
+        statements.push(env.DB.prepare("INSERT INTO task_roles (task_id, role_id) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved') AND EXISTS (SELECT 1 FROM tasks WHERE id = ?)").bind(operation.resource_id, roleId, operation.id, operation.resource_id))
+      }
+      const roleCommit = await env.DB.batch(statements)
+      if (roleCommit.some((statement, index) => statement.meta.changes !== (index === 0 || index > 0 ? 1 : 1))) {
+        return failOperation(env, userId, operation.id, "Task roles could not be updated; refresh and create a new proposal", 409)
+      }
+    }
+    const completion = await env.DB.batch([
+      env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND (SELECT COUNT(*) FROM task_roles WHERE task_id = ?) = ?")
+        .bind(finalizedAt, JSON.stringify(result), operation.id, operation.resource_id, targetRoleIds.length),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')")
+        .bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (completion[0]?.meta.changes !== 1 || completion[1]?.meta.changes !== 1) return failOperation(env, userId, operation.id, "Task role assignment could not be completed", 409)
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
   } else if (operation.operation_type === "task.assignees.update") {
     const targetUserIds = normalizeIds(payload.assignee_user_ids)
     const expectedUserIds = normalizeIds(expected.assignee_user_ids)
@@ -1265,6 +1316,7 @@ export async function handleAiOperations(
             : item.operation_type === "calendar.event.update" ? "schedule.edit"
             : item.operation_type === "calendar.event.delete" ? "schedule.delete"
             : item.operation_type === "task.create" ? "tasks.create"
+               : item.operation_type === "task.roles.update" ? "tasks.assign"
               : item.operation_type === "task.delete" ? "tasks.delete"
               : item.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
         if (!important || !(await hasPermission(env, userId, requiredPermission))) continue
@@ -1335,7 +1387,9 @@ export async function handleAiOperations(
             ? "news.create"
             : operation.operation_type === "task.create"
               ? "tasks.create"
-              : operation.operation_type === "task.delete"
+               : operation.operation_type === "task.roles.update"
+                  ? "tasks.assign"
+                  : operation.operation_type === "task.delete"
                 ? "tasks.delete"
                 : operation.operation_type === "task.assignees.update"
                   ? "tasks.assign"
