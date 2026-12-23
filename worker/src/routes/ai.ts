@@ -347,8 +347,30 @@ export function buildOperationalRecommendations(
     }
   }
 
+  // A large number of role-specific signals must not hide class-wide risks.
+  // Keep at most two recommendations per role signal type, then rank class-wide
+  // recommendations ahead of role-specific follow-ups at the same priority.
+  const roleSignalCounts = new Map<string, number>()
+  const balancedRecommendations = recommendations.filter(recommendation => {
+    const roleSignal = recommendation.id.startsWith("role_overdue_tasks:")
+      ? "role_overdue_tasks"
+      : recommendation.id.startsWith("role_tasks_due_soon:")
+        ? "role_tasks_due_soon"
+        : null
+    if (!roleSignal) return true
+    const count = roleSignalCounts.get(roleSignal) ?? 0
+    if (count >= 2) return false
+    roleSignalCounts.set(roleSignal, count + 1)
+    return true
+  })
   const order: Record<AiRecommendationPriority, number> = { high: 0, medium: 1, low: 2 }
-  return recommendations.sort((a, b) => order[a.priority] - order[b.priority]).slice(0, 8)
+  return balancedRecommendations.sort((a, b) => {
+    const priorityDifference = order[a.priority] - order[b.priority]
+    if (priorityDifference !== 0) return priorityDifference
+    const aIsRoleSpecific = a.id.startsWith("role_overdue_tasks:") || a.id.startsWith("role_tasks_due_soon:")
+    const bIsRoleSpecific = b.id.startsWith("role_overdue_tasks:") || b.id.startsWith("role_tasks_due_soon:")
+    return Number(aIsRoleSpecific) - Number(bIsRoleSpecific)
+  }).slice(0, 8)
 }
 
 function createId(): string {
