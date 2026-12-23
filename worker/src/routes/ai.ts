@@ -373,6 +373,27 @@ export function buildOperationalRecommendations(
   }).slice(0, 8)
 }
 
+export function matchesRoleSpecificTaskEvidence(
+  task: {
+    status: string
+    due_at: string | null
+    assigned_roles?: Array<{ id: string; name: string }>
+  },
+  recommendationId: string,
+  nowTime: number,
+  sevenDaysTime: number,
+): boolean {
+  if (task.status === "done") return false
+  const match = recommendationId.match(/^role_(overdue_tasks|tasks_due_soon):ロール「(.+)」に割り当てられた/)
+  if (!match || !task.assigned_roles?.some(role => role.name === match[2])) return false
+  if (!task.due_at) return false
+  const dueTime = Date.parse(task.due_at)
+  if (!Number.isFinite(dueTime)) return false
+  return match[1] === "overdue_tasks"
+    ? dueTime < nowTime
+    : dueTime >= nowTime && dueTime < sevenDaysTime
+}
+
 function createId(): string {
   return crypto.randomUUID()
 }
@@ -1508,9 +1529,8 @@ export async function getAuthorizedContext(
           case "overdue_tasks":
             return Number.isFinite(dueTime) && dueTime < nowTime
           case "role_overdue_tasks":
-            return Boolean(task.assigned_roles?.length) && Number.isFinite(dueTime) && dueTime < nowTime
           case "role_tasks_due_soon":
-            return Boolean(task.assigned_roles?.length) && Number.isFinite(dueTime) && dueTime >= nowTime && dueTime < sevenDaysTime
+            return matchesRoleSpecificTaskEvidence(task, recommendation.id, nowTime, sevenDaysTime)
           case "tasks_due_soon":
             return Number.isFinite(dueTime) && dueTime >= nowTime && dueTime < sevenDaysTime
           case "unassigned_tasks":
