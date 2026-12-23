@@ -434,11 +434,11 @@
                   <v-card-text class="py-3">
                     <div class="d-flex align-center ga-2 mb-2">
                       <v-icon icon="mdi-file-edit-outline" color="primary" />
-                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : message.operation_proposal.type === 'news.create' ? 'お知らせ作成の提案' : message.operation_proposal.type === 'task.create' ? 'タスク作成の提案' : message.operation_proposal.type === 'task.delete' ? 'タスク削除の提案' : message.operation_proposal.type === 'task.priority.update' ? 'タスク優先度変更の提案' : 'タスク変更の提案' }}</span>
+                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : message.operation_proposal.type === 'calendar.event.delete' ? 'カレンダー予定削除の提案' : message.operation_proposal.type === 'news.create' ? 'お知らせ作成の提案' : message.operation_proposal.type === 'task.create' ? 'タスク作成の提案' : message.operation_proposal.type === 'task.delete' ? 'タスク削除の提案' : message.operation_proposal.type === 'task.priority.update' ? 'タスク優先度変更の提案' : 'タスク変更の提案' }}</span>
                       <v-spacer />
                       <v-chip size="x-small" color="info" variant="tonal">承認必須</v-chip>
                     </div>
-                    <div class="text-body-2 font-weight-medium">{{ message.operation_proposal.type === 'calendar.event.create' || message.operation_proposal.type === 'news.create' || message.operation_proposal.type === 'task.create' ? message.operation_proposal.title : message.operation_proposal.task_title }}</div>
+                    <div class="text-body-2 font-weight-medium">{{ message.operation_proposal.type === 'calendar.event.create' || message.operation_proposal.type === 'news.create' || message.operation_proposal.type === 'task.create' ? message.operation_proposal.title : message.operation_proposal.type === 'calendar.event.delete' ? message.operation_proposal.event_title : message.operation_proposal.task_title }}</div>
                     <div class="text-body-2 mt-1">
                       {{ proposalSummary(message.operation_proposal) }}
                     </div>
@@ -738,7 +738,7 @@
 
     <v-dialog v-model="approveOperationDialog" max-width="440" :persistent="operationBusy">
       <v-card rounded="xl">
-        <v-card-title class="text-h6">{{ selectedOperation?.type === 'calendar.event.create' ? '予定を作成しますか？' : selectedOperation?.type === 'news.create' ? 'お知らせを作成しますか？' : selectedOperation?.type === 'task.create' ? 'タスクを作成しますか？' : selectedOperation?.type === 'task.delete' ? 'タスクを削除しますか？' : selectedOperation?.type === 'task.priority.update' ? 'タスクの優先度を変更しますか？' : 'タスクの変更を実行しますか？' }}</v-card-title>
+        <v-card-title class="text-h6">{{ selectedOperation?.type === 'calendar.event.create' ? '予定を作成しますか？' : selectedOperation?.type === 'calendar.event.delete' ? '予定を削除しますか？' : selectedOperation?.type === 'news.create' ? 'お知らせを作成しますか？' : selectedOperation?.type === 'task.create' ? 'タスクを作成しますか？' : selectedOperation?.type === 'task.delete' ? 'タスクを削除しますか？' : selectedOperation?.type === 'task.priority.update' ? 'タスクの優先度を変更しますか？' : 'タスクの変更を実行しますか？' }}</v-card-title>
         <v-card-text>
           <div class="font-weight-medium mb-2">{{ selectedOperation ? operationTitle(selectedOperation) : '' }}</div>
           {{ selectedOperation ? operationSummary(selectedOperation) : '' }}
@@ -755,7 +755,7 @@
             <div v-if="selectedOperation.payload.location">場所：{{ selectedOperation.payload.location }}</div>
             <div v-if="selectedOperation.payload.description">内容：{{ selectedOperation.payload.description }}</div>
           </div>
-          {{ selectedOperation?.type === 'calendar.event.create' ? 'この操作はカレンダーに新しい予定を作成します。' : selectedOperation?.type === 'news.create' ? 'この操作はお知らせを新規作成し、閲覧権限のある利用者へ通知します。' : selectedOperation?.type === 'task.create' ? 'この操作は新しいタスクを作成します。' : selectedOperation?.type === 'task.delete' ? 'この操作はタスクと関連情報を削除します。削除後は元に戻せません。' : selectedOperation?.type === 'task.priority.update' ? 'この操作はタスクの優先度を変更します。' : 'この操作は実際のタスクに反映されます。' }}
+          {{ selectedOperation?.type === 'calendar.event.create' ? 'この操作はカレンダーに新しい予定を作成します。' : selectedOperation?.type === 'calendar.event.delete' ? 'この操作は既存の予定を削除します。削除後は元に戻せません。' : selectedOperation?.type === 'news.create' ? 'この操作はお知らせを新規作成し、閲覧権限のある利用者へ通知します。' : selectedOperation?.type === 'task.create' ? 'この操作は新しいタスクを作成します。' : selectedOperation?.type === 'task.delete' ? 'この操作はタスクと関連情報を削除します。削除後は元に戻せません。' : selectedOperation?.type === 'task.priority.update' ? 'この操作はタスクの優先度を変更します。' : 'この操作は実際のタスクに反映されます。' }}
         </v-card-text>
         <v-card-actions class="px-5 pb-4">
           <v-spacer />
@@ -815,6 +815,12 @@ import { jstDateKey } from '~/utils/jst'
 import { computed, nextTick, onMounted, ref } from 'vue'
 
 type AiOperationProposal =
+  | {
+      type: 'calendar.event.delete'
+      event_id: string
+      event_title: string
+      reason: string
+    }
   | {
       type: 'task.delete'
       task_id: string
@@ -968,7 +974,7 @@ interface AiAssigneeOption {
 
 interface AiOperation {
   id: string
-  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.deadline.update' | 'task.priority.update' | 'task.delete' | 'calendar.event.create' | 'news.create'
+  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.deadline.update' | 'task.priority.update' | 'task.delete' | 'calendar.event.create' | 'calendar.event.delete' | 'news.create'
   task_id: string | null
   resource_id: string
   payload: Record<string, unknown>
@@ -1104,6 +1110,7 @@ function taskTitle(taskId: string) {
 }
 
 function operationTitle(operation: AiOperation) {
+  if (operation.type === 'calendar.event.delete') return typeof operation.expected_state.title === 'string' ? operation.expected_state.title : '予定'
   if (operation.type === 'calendar.event.create') {
     return typeof operation.payload.title === 'string' ? operation.payload.title : '新しい予定'
   }
@@ -1136,6 +1143,7 @@ function deadlineLabel(value: unknown) {
 }
 
 function proposalSummary(proposal: AiOperationProposal) {
+  if (proposal.type === 'calendar.event.delete') return 'この予定を削除します。削除後は元に戻せません。'
   if (proposal.type === 'task.delete') return 'このタスクを削除します。削除後は元に戻せません。'
   if (proposal.type === 'news.create') {
     return `${proposal.is_important ? '重要' : '通常'} · 投稿者：${proposal.author || '自分のプロフィール名'}`
@@ -1161,6 +1169,7 @@ function proposalSummary(proposal: AiOperationProposal) {
 }
 
 function operationSummary(operation: AiOperation) {
+  if (operation.type === 'calendar.event.delete') return 'この予定を削除します。削除後は元に戻せません。'
   if (operation.type === 'task.delete') return 'このタスクを削除します。削除後は元に戻せません。'
   if (operation.type === 'news.create') {
     return `${operation.payload.is_important === 1 ? '重要' : '通常'} · 投稿者：${String(operation.payload.author ?? '')}`
@@ -1342,7 +1351,9 @@ async function createOperationFromMessage(message: AiMessage) {
       method: 'POST',
       body: {
         type: proposal.type,
-        ...(proposal.type === 'calendar.event.create' ? {
+        ...(proposal.type === 'calendar.event.delete' ? {
+          event_id: proposal.event_id,
+        } : proposal.type === 'calendar.event.create' ? {
           title: proposal.title,
           starts_at: proposal.starts_at,
           ends_at: proposal.ends_at,
