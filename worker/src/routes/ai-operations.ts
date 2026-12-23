@@ -1480,6 +1480,8 @@ export async function handleAiOperations(
             ? "schedule.edit"
           : operation.operation_type === "calendar.event.delete"
             ? "schedule.delete"
+          : operation.operation_type === "minutes.create"
+            ? "minutes.create"
           : operation.operation_type === "news.create"
             ? "news.create"
             : operation.operation_type === "task.create"
