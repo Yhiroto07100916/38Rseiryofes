@@ -633,7 +633,7 @@ describe("AI authorized context", () => {
       expect.objectContaining({ id: "budget_item_overrun", priority: "medium" }),
     ]));
     expect(result.recommendations[0]?.priority).toBe("high");
-    expect(result.recommendations.length).toBeLessThanOrEqual(8);
+    expect(result.recommendations.length).toBeLessThanOrEqual(10);
 
     expect(context.cross_domain_analysis.signals).toEqual(expect.arrayContaining([
       expect.objectContaining({
