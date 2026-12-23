@@ -157,6 +157,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
   let body: {
     type?: unknown
     task_id?: unknown
+    event_id?: unknown
     scope?: unknown
     priority?: unknown
     status?: unknown
