@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "accounting.receipt.create" | "accounting.reimbursement.update"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "accounting.receipt.create" | "accounting.reimbursement.update"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -200,6 +200,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
      submission_id?: unknown
     news_id?: unknown
     script_id?: unknown
+    scene_id?: unknown
+    block_id?: unknown
     purchased_at?: unknown
     store_name?: unknown
     items?: unknown
@@ -236,6 +238,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "script.create" &&
       operationType !== "script.update" &&
       operationType !== "script.delete" &&
+      operationType !== "script.block.update" &&
       operationType !== "accounting.receipt.create" &&
       operationType !== "accounting.reimbursement.update") {
     return jsonError("Unsupported operation type", 400)
@@ -599,6 +602,22 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ store_name: storeName, purchased_at: purchasedAt, total_amount: totalAmount, expires_at: expiresAt })),
     ])
     return Response.json({ operation: { id, type: operationType, resource_id: receiptId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
+  if (operationType === "script.block.update") {
+    if (typeof body.script_id !== "string" || !body.script_id.trim() || typeof body.scene_id !== "string" || !body.scene_id.trim() || typeof body.block_id !== "string" || !body.block_id.trim() || typeof body.content !== "string" || !body.content.trim() || body.content.length > 20000) return jsonError("Invalid script block fields", 400)
+    const current = await env.DB.prepare("SELECT b.id, b.scene_id, b.type, b.character_id, b.content, b.updated_at, s.id AS script_id FROM script_blocks b INNER JOIN script_scenes sc ON sc.id = b.scene_id INNER JOIN script_acts a ON a.id = sc.act_id INNER JOIN scripts s ON s.id = a.script_id WHERE s.id = ? AND sc.id = ? AND b.id = ?").bind(body.script_id.trim(), body.scene_id.trim(), body.block_id.trim()).first<{ id: string; scene_id: string; type: string; character_id: string | null; content: string; updated_at: string; script_id: string }>()
+    if (!current) return jsonError("Script block not found", 404)
+    if (current.content === body.content.trim()) return jsonError("Script block already has the requested content", 409)
+    const payload = { content: body.content.trim() }
+    const expected = { script_id: current.script_id, scene_id: current.scene_id, type: current.type, character_id: current.character_id, content: current.content, updated_at: current.updated_at }
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, sourceMessageId, operationType, current.id, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ script_id: current.script_id, scene_id: current.scene_id, block_id: current.id, before: current.content, after: payload.content, expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: current.id, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
   }
 
   if (operationType === "script.create") {
@@ -1073,6 +1092,27 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     statements.push(env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id))
     const commit = await env.DB.batch(statements)
     if (commit.some((item, index) => index < statements.length - 2 && item.meta.changes !== 1) || commit[statements.length - 2]?.meta.changes !== 1 || commit[statements.length - 1]?.meta.changes !== 1) return failOperation(env, userId, operation.id, "Receipt could not be created", 409)
+  } else if (operation.operation_type === "script.block.update") {
+    const expectedScriptId = expected.script_id
+    const expectedSceneId = expected.scene_id
+    const expectedType = expected.type
+    const expectedCharacterId = expected.character_id
+    const expectedContent = expected.content
+    const expectedUpdatedAt = expected.updated_at
+    const targetContent = payload.content
+    if (typeof expectedScriptId !== "string" || typeof expectedSceneId !== "string" || typeof expectedType !== "string" || !(expectedCharacterId === null || typeof expectedCharacterId === "string") || typeof expectedContent !== "string" || typeof expectedUpdatedAt !== "string" || typeof targetContent !== "string" || !targetContent.trim() || targetContent.length > 20000) return failOperation(env, userId, operation.id, "Stored script block operation is invalid")
+    const current = await env.DB.prepare("SELECT b.id, b.scene_id, b.type, b.character_id, b.content, b.updated_at, s.id AS script_id FROM script_blocks b INNER JOIN script_scenes sc ON sc.id = b.scene_id INNER JOIN script_acts a ON a.id = sc.act_id INNER JOIN scripts s ON s.id = a.script_id WHERE b.id = ?").bind(operation.resource_id).first<{ id: string; scene_id: string; type: string; character_id: string | null; content: string; updated_at: string; script_id: string }>()
+    if (!current || current.script_id !== expectedScriptId || current.scene_id !== expectedSceneId || current.type !== expectedType || current.character_id !== expectedCharacterId || current.content !== expectedContent || current.updated_at !== expectedUpdatedAt) return failOperation(env, userId, operation.id, "Script block changed after proposal; review the latest script and create a new proposal", 409)
+    const at = new Date().toISOString()
+    result = { script_id: current.script_id, scene_id: current.scene_id, block_id: current.id, updated: true }
+    const commit = await env.DB.batch([
+      env.DB.prepare("UPDATE script_blocks SET content = ?, updated_at = ? WHERE id = ? AND scene_id = ? AND type = ? AND character_id IS ? AND content = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(targetContent, at, current.id, expectedSceneId, expectedType, expectedCharacterId, expectedContent, expectedUpdatedAt, operation.id),
+      env.DB.prepare("UPDATE scripts SET updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM script_blocks WHERE id = ? AND updated_at = ?)").bind(at, expectedScriptId, current.id, at),
+      env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM script_blocks WHERE id = ? AND content = ? AND updated_at = ?)").bind(at, JSON.stringify(result), operation.id, current.id, targetContent, at),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Script block could not be updated", 409)
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
   } else if (operation.operation_type.startsWith("script.")) {
     const expectedTitle = expected.title
     const expectedDescription = expected.description
