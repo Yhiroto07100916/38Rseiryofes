@@ -1495,7 +1495,7 @@ export async function handleAiOperations(
                   : "tasks.edit"
       if (!(await isImportantOperation(env, operation)) ||
           !(await hasPermission(env, userId, requiredPermission)) ||
-          (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "calendar.event.update" && operation.operation_type !== "calendar.event.delete" && operation.operation_type !== "calendar.attendance.update" && operation.operation_type !== "task.create" && operation.operation_type !== "news.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
+          (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "calendar.event.update" && operation.operation_type !== "calendar.event.delete" && operation.operation_type !== "calendar.attendance.update" && operation.operation_type !== "minutes.create" && operation.operation_type !== "task.create" && operation.operation_type !== "news.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
         return jsonError("Operation not found", 404)
       }
     }
