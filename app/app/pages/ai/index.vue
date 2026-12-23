@@ -1339,6 +1339,19 @@ function proposalSummary(proposal: AiOperationProposal) {
   if (proposal.type === 'script.create') return '台本を新規作成します。'
   if (proposal.type === 'script.update') return '台本のタイトル・説明を変更します。'
   if (proposal.type === 'script.delete') return 'この台本を削除します。関連する章・シーン・配役なども削除される可能性があります。'
+  if (proposal.type === 'minutes.update') {
+    const changes: string[] = []
+    if (proposal.current_title !== proposal.target_title) changes.push('タイトル')
+    if (proposal.current_meeting_at !== proposal.target_meeting_at) changes.push('会議日時')
+    if (proposal.current_location !== proposal.target_location) changes.push('場所')
+    if (proposal.current_attendees !== proposal.target_attendees) changes.push('出席者')
+    if (proposal.current_absentees !== proposal.target_absentees) changes.push('欠席者')
+    if (proposal.current_agenda !== proposal.target_agenda) changes.push('議題')
+    if (proposal.current_discussion !== proposal.target_discussion) changes.push('議論内容')
+    if (proposal.current_decisions !== proposal.target_decisions) changes.push('決定事項')
+    if (proposal.current_next_meeting_at !== proposal.target_next_meeting_at) changes.push('次回日時')
+    return '議事録の変更項目：' + changes.join('・')
+  }
   if (proposal.type === 'news.update') {
     const changes: string[] = []
     if (proposal.current_title !== proposal.target_title) changes.push('タイトル')
