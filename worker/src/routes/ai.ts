@@ -238,6 +238,48 @@ export function findCalendarTaskTextMatches(
   return results
 }
 
+export function findMinutesTaskTextMatches(
+  minutes: Array<{ id: string; title: string; decisions: string | null }>,
+  tasks: Array<{ id: string; title: string; description?: string | null; scope: string; status: string }>,
+): Array<{ minute_id: string; minute_title: string; decision_excerpt: string; task_id: string; task_title: string; task_scope: string }> {
+  const normalize = (value: string | null | undefined) => String(value ?? "").toLocaleLowerCase().replace(/[\\s　]+/g, " ").trim()
+  const longestCommonSubstringLength = (left: string, right: string): number => {
+    let previous = new Array<number>(right.length + 1).fill(0)
+    let longest = 0
+    for (let i = 1; i <= left.length; i += 1) {
+      const current = new Array<number>(right.length + 1).fill(0)
+      for (let j = 1; j <= right.length; j += 1) {
+        if (left[i - 1] === right[j - 1]) {
+          current[j] = previous[j - 1] + 1
+          longest = Math.max(longest, current[j])
+        }
+      }
+      previous = current
+    }
+    return longest
+  }
+  const results: Array<{ minute_id: string; minute_title: string; decision_excerpt: string; task_id: string; task_title: string; task_scope: string }> = []
+  for (const minute of minutes) {
+    const decisions = String(minute.decisions ?? "").split(/[。！？!?\\n;；]+/).map(value => value.trim()).filter(value => normalize(value).length >= 5)
+    for (const task of tasks) {
+      if (task.status === "done") continue
+      const taskText = [normalize(task.title), normalize(task.description)].filter(value => value.length >= 5)
+      const matchedDecision = decisions.find(decision => taskText.some(text => longestCommonSubstringLength(normalize(decision), text) >= 5))
+      if (!matchedDecision) continue
+      results.push({
+        minute_id: minute.id,
+        minute_title: minute.title,
+        decision_excerpt: matchedDecision.slice(0, 180),
+        task_id: task.id,
+        task_title: task.title,
+        task_scope: task.scope,
+      })
+      if (results.length >= 20) return results
+    }
+  }
+  return results
+}
+
 export function buildOperationalRecommendations(
   signals: Array<{ key: string; count: number; description: string }>,
 ): AiRecommendation[] {
@@ -353,6 +395,16 @@ export function buildOperationalRecommendations(
           evidence: signal.description,
           action: "申請内容と証憑を会計画面で確認し、承認権限を持つ担当者が対応状況を判断する。",
           source_types: ["accounting"],
+        })
+        break
+      case "minutes_task_text_matches":
+        recommendations.push({
+          id: signal.key, priority: "medium",
+          title: "議事録の決定事項とタスクの対応を確認する",
+          reason: "議事録の決定事項と未完了タスクに共通する語句が見つかりました。対応タスクが存在する可能性があるため、内容を確認してください。",
+          evidence: signal.description + `：${signal.count}組の候補`,
+          action: "議事録の決定事項とタスクの内容・担当・期限を確認してください。タスクが必要なのに存在しない場合は、担当者と期限を決めて登録してください。自動作成・変更は行いません。",
+          source_types: ["minutes", "tasks"],
         })
         break
       case "calendar_task_text_matches":
@@ -870,13 +922,14 @@ export async function getAuthorizedContext(
   }
   const crossDomainSignals: Array<{
     key: string
-    domain: "tasks" | "calendar" | "submissions" | "accounting"
+    domain: "tasks" | "calendar" | "minutes" | "submissions" | "accounting"
     severity: "attention" | "notice"
     count: number
     description: string
   }> = []
 
   let calendarTaskTextMatches: Array<{ event_id: string; event_title: string; task_id: string; task_title: string; task_scope: string }> = []
+  let minutesTaskTextMatches: Array<{ minute_id: string; minute_title: string; decision_excerpt: string; task_id: string; task_title: string; task_scope: string }> = []
 
   const currentUser = await env.DB.prepare(
     "SELECT id, name, nickname FROM users WHERE id = ?",
@@ -1324,6 +1377,21 @@ export async function getAuthorizedContext(
     })
   }
 
+  if (canViewMinutes && canViewTasks) {
+    const minutesContext = context.minutes as { items?: Array<{ id: string; title: string; decisions: string }> } | undefined
+    const taskContext = context.tasks as { items?: Array<{ id: string; title: string; description?: string | null; scope: string; status: string }> } | undefined
+    minutesTaskTextMatches = findMinutesTaskTextMatches(minutesContext?.items ?? [], taskContext?.items ?? [])
+    if (minutesTaskTextMatches.length > 0) {
+      crossDomainSignals.push({
+        key: "minutes_task_text_matches",
+        domain: "minutes",
+        severity: "notice",
+        count: minutesTaskTextMatches.length,
+        description: "議事録の決定事項と未完了タスクのタイトル・説明に同じ語句があり、対応関係の確認が必要な組み合わせ",
+      })
+    }
+  }
+
   if (canViewSubmissions) {
     const [summary, overdue, submissions] = await Promise.all([
       env.DB.prepare(
@@ -1575,7 +1643,17 @@ export async function getAuthorizedContext(
   })
   for (const recommendation of recommendations) {
     const recommendationKey = recommendation.id.split(":", 1)[0]
-    if (recommendation.source_types.includes("tasks") && recommendation.id !== "calendar_task_text_matches") {
+    if (recommendation.id === "minutes_task_text_matches") {
+      recommendation.evidence_records = minutesTaskTextMatches.slice(0, 3).map(match => ({
+        id: match.task_id,
+        title: match.task_title,
+        href: `${match.task_scope === "class_representative" ? "/tasks/class-representative" : "/tasks/class"}/${encodeURIComponent(match.task_id)}`,
+        detail: `議事録「${match.minute_title}」の決定事項「${match.decision_excerpt}」と照合候補`,
+      }))
+      recommendation.evidence_note = minutesTaskTextMatches.length > 3
+        ? "候補は最大3組の抜粋です。5文字以上の部分一致による候補抽出であり、実際の対応関係は確認が必要です。"
+        : "5文字以上の部分一致による候補抽出です。実際の対応関係は利用者が確認してください。"
+    } else if (recommendation.source_types.includes("tasks") && recommendation.id !== "calendar_task_text_matches") {
       const matchedTasks = taskItems.filter(task => {
         if (!isOpenTask(task)) return false
         const dueTime = task.due_at ? Date.parse(task.due_at) : Number.NaN
