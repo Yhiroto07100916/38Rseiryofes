@@ -11,7 +11,7 @@ const VALID_TASK_PRIORITIES = ["low", "medium", "high", "urgent"] as const
 
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = typeof VALID_TASK_PRIORITIES[number]
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "news.create"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "news.create"
 
 export interface AiRoleMemberCandidateRow {
   task_id: string
@@ -46,6 +46,19 @@ export async function getRoleMemberCandidates(
 }
 
 type AiOperationProposal =
+  | {
+      type: "minutes.create"
+      title: string
+      meeting_at: string
+      location: string | null
+      attendees: string
+      absentees: string
+      agenda: string
+      discussion: string
+      decisions: string
+      next_meeting_at: string | null
+      reason: string
+    }
   | {
       type: "calendar.attendance.update"
       event_id: string
@@ -703,6 +716,13 @@ export function isExplicitNewsCreateIntent(message: string): boolean {
   return hasNewsNoun && hasCreateVerb && !asksForInformation
 }
 
+export function isExplicitMinutesCreateIntent(message: string): boolean {
+  const hasMinutesNoun = /議事録|会議録/.test(message)
+  const hasCreateVerb = /作成して|作って|作成をお願い|登録して|まとめて/.test(message)
+  const asksForInformation = /方法|やり方|仕組み|どうすれば|どうやって|教えて|可能|できる/.test(message)
+  return hasMinutesNoun && hasCreateVerb && !asksForInformation
+}
+
 export function isExplicitCalendarAttendanceIntent(message: string): boolean {
   const hasAttendanceIntent = /出欠|参加|出席|欠席|不参加/.test(message)
   const hasCommitVerb = /にして|で登録|と回答|と返事|参加する|欠席する|出席する|変更して|設定して/.test(message)
@@ -758,6 +778,7 @@ export function extractOperationProposal(
   explicitCalendarAttendanceId: string | null = null,
   allowedRoles: Array<{ id: string; name: string }> = [],
   explicitRoleTargetId: string | null = null,
+  canCreateMinutes = false,
 ): { answer: string; proposal: AiOperationProposal | null } {
   const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
   const match = answer.match(marker)
@@ -774,6 +795,13 @@ export function extractOperationProposal(
       due_at?: unknown
       assignee_user_ids?: unknown
       assignee_role_ids?: unknown
+      meeting_at?: unknown
+      attendees?: unknown
+      absentees?: unknown
+      agenda?: unknown
+      discussion?: unknown
+      decisions?: unknown
+      next_meeting_at?: unknown
       title?: unknown
       starts_at?: unknown
       ends_at?: unknown
@@ -818,6 +846,21 @@ export function extractOperationProposal(
           reason,
         },
       }
+    }
+    if (parsed.type === "minutes.create") {
+      if (!canCreateMinutes || typeof parsed.title !== "string" || typeof parsed.meeting_at !== "string" ||
+          !Number.isFinite(Date.parse(parsed.meeting_at))) return { answer: cleanAnswer, proposal: null }
+      const location = parsed.location === null || typeof parsed.location === "string" ? parsed.location : null
+      const attendees = typeof parsed.attendees === "string" ? parsed.attendees : ""
+      const absentees = typeof parsed.absentees === "string" ? parsed.absentees : ""
+      const agenda = typeof parsed.agenda === "string" ? parsed.agenda : ""
+      const discussion = typeof parsed.discussion === "string" ? parsed.discussion : ""
+      const decisions = typeof parsed.decisions === "string" ? parsed.decisions : ""
+      const nextMeetingAt = parsed.next_meeting_at === null || typeof parsed.next_meeting_at === "string" ? parsed.next_meeting_at : null
+      if (!parsed.title.trim() || parsed.title.trim().length > 200 || (typeof location === "string" && location.length > 200) ||
+          attendees.length > 10000 || absentees.length > 10000 || agenda.length > 20000 || discussion.length > 50000 || decisions.length > 20000 ||
+          (typeof nextMeetingAt === "string" && !Number.isFinite(Date.parse(nextMeetingAt)))) return { answer: cleanAnswer, proposal: null }
+      return { answer: cleanAnswer, proposal: { type: "minutes.create", title: parsed.title.trim(), meeting_at: parsed.meeting_at, location, attendees, absentees, agenda, discussion, decisions, next_meeting_at: nextMeetingAt as string | null, reason } }
     }
     if (parsed.type === "calendar.attendance.update") {
       if (!canUpdateCalendarAttendance || typeof parsed.event_id !== "string" || parsed.event_id !== explicitCalendarAttendanceId ||
@@ -2359,7 +2402,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       .reverse()
       .map(item => ({ role: item.role, content: item.content.slice(0, 3000) }))
 
-    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks, canDeleteCalendar, canEditCalendar, canUpdateCalendarAttendance] = await Promise.all([
+    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks, canDeleteCalendar, canEditCalendar, canUpdateCalendarAttendance, canCreateMinutes] = await Promise.all([
       hasPermission(env, userId, "tasks.edit"),
       hasPermission(env, userId, "tasks.assign"),
       hasPermission(env, userId, "schedule.create"),
@@ -2369,6 +2412,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       hasPermission(env, userId, "schedule.delete"),
       hasPermission(env, userId, "schedule.edit"),
       hasPermission(env, userId, "schedule.attendance"),
+      hasPermission(env, userId, "minutes.create"),
     ])
     const taskContext = authorized.context.tasks as {
       items?: Array<{
@@ -2456,6 +2500,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "利用者がお知らせの新規作成を明示し、タイトルと本文が確定している場合だけ、type=news.create の <operation_proposal> JSONを返せます。news.create 権限が必要です。タイトルや本文が曖昧なら先に確認してください。author は利用者が投稿者名を明示した場合だけ文字列にし、それ以外は null としてください。is_important は利用者が重要表示を明示した場合だけ true、それ以外は false にしてください。関連予定・関連タスク・添付ファイルは設定しません。JSON項目は type,title,detail,author,is_important,reason です。作成したと主張せず、必ず承認提案として提示してください。",
       "利用者がタスクの新規作成を明示し、タイトルと対象範囲（class または class_representative）が確定している場合だけ、type=task.create の <operation_proposal> JSONを返せます。tasks.create 権限が必要です。タイトルや範囲が曖昧なら先に確認してください。description は不明なら null、priority は明示がなければ medium、due_at は利用者が具体的な日付を示した場合だけ YYYY-MM-DD、それ以外は null にしてください。担当者・担当ロール・関連予定・ファイル・リンクは設定せず、初期状態は todo とします。JSON項目は type,title,description,scope,priority,due_at,reason です。作成したと主張せず、必ず承認提案として提示してください。",
       "利用者が予定の新規作成を明示し、タイトルと具体的な開始日時が確定している場合だけ、type=calendar.event.create の <operation_proposal> JSONを返せます。予定作成を依頼されても日時やタイトルが曖昧なら、先に質問してください。終了日時が不明なら ends_at=null、終日予定なら is_all_day=true、それ以外は false にしてください。location・description・category_id は不明なら null とし、category_id を推測してはいけません。JSON項目は type,title,starts_at,ends_at,is_all_day,location,description,category_id,reason です。calendar.event.create は schedule.create 権限がある場合だけ提案してください。",
+      "議事録の新規作成は、利用者が議事録作成を明確に依頼し、会議日時と内容を提示した場合だけ type=minutes.create の <operation_proposal> JSONを返せます。minutes.create 権限が必要です。JSON項目は type,title,meeting_at,location,attendees,absentees,agenda,discussion,decisions,next_meeting_at,reason です。会議日時や内容を推測して補わず、不明な必須情報がある場合は先に質問してください。",
       "自分自身の出欠変更は、対象予定名と参加・不参加・未定のいずれかを明示し、登録を依頼した場合だけ type=calendar.attendance.update の <operation_proposal> JSONを返せます。schedule.attendance 権限が必要です。JSON項目は type,event_id,status,reason です。他人の出欠は変更しません。",
       "既存予定の編集は利用者が対象予定名を明示し、変更内容を明確に依頼した場合だけ type=calendar.event.update の <operation_proposal> JSONを返せます。schedule.edit 権限が必要です。JSON項目は type,event_id,title,starts_at,ends_at,is_all_day,description,location,reason です。利用者が明示した項目だけ変更し、不明な値を推測せず、予定名が一意でない場合は確認してください。変更済みと表現せず承認提案として提示してください。",
       "既存予定の削除は利用者が対象予定名を明示し、削除を明確に依頼した場合だけ type=calendar.event.delete の <operation_proposal> JSONを返せます。schedule.delete 権限が必要です。JSON項目は type,event_id,reason です。予定名が一意でない場合は確認し、削除済みと表現せず必ず承認提案として提示してください。",
@@ -2516,7 +2561,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitCalendarAttendanceMatches = allowedCalendarEvents.filter(event => event.title.trim().length >= 2 && message.includes(event.title.trim()))
     const explicitCalendarAttendanceId = isExplicitCalendarAttendanceIntent(message) && explicitCalendarAttendanceMatches.length === 1 ? explicitCalendarAttendanceMatches[0].id : null
     const explicitRoleTargetId = getExplicitTaskRoleTargetId(message, allowedRoles)
-    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId)
+    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId, canCreateMinutes)
     const explicitTargetStatus = getExplicitTaskStatusTarget(message)
     const explicitTaskId = getExplicitTaskTargetId(message, allowedProposalTasks)
     const explicitDeadline = getExplicitTaskDeadlineTarget(message)
@@ -2526,6 +2571,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const operationProposal =
       proposal?.type === "calendar.event.create"
         ? isExplicitCalendarCreateIntent(message) ? proposal : null
+        : proposal?.type === "minutes.create"
+          ? isExplicitMinutesCreateIntent(message) ? proposal : null
         : proposal?.type === "calendar.attendance.update"
           ? explicitCalendarAttendanceId === proposal.event_id ? proposal : null
         : proposal?.type === "calendar.event.update"
