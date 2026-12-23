@@ -2677,6 +2677,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       JSON.stringify(allowedProposalTasks),
       "担当者変更に指定できるユーザー（tasks.assign権限がある場合のみ）:",
       JSON.stringify(allowedUsers),
+      "台本の操作に利用できる既存台本（script.edit権限がある場合のみ）:",
+      JSON.stringify(allowedScripts),
       "質問への回答に特定のタスク・予定・議事録・提出物・お知らせ・会計項目の詳細が必要な場合は、search_authorized_records を使って関連する分野だけを検索してください。検索ツールは読み取り専用です。ツール結果にない情報を補わず、検索結果が0件ならその旨を伝えてください。1回の検索で最大3分野・各3件までです。複数回の検索は必要最小限にしてください。",
       "参照可能なデータがない場合は、その旨を伝えてください。",
       "現在の情報:",
