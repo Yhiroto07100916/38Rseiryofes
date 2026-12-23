@@ -11,7 +11,7 @@ const VALID_TASK_PRIORITIES = ["low", "medium", "high", "urgent"] as const
 
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = typeof VALID_TASK_PRIORITIES[number]
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "task.priority.update" | "news.create"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "news.create"
 
 export interface AiRoleMemberCandidateRow {
   task_id: string
@@ -46,6 +46,12 @@ export async function getRoleMemberCandidates(
 }
 
 type AiOperationProposal =
+  | {
+      type: "task.delete"
+      task_id: string
+      task_title: string
+      reason: string
+    }
   | {
       type: "task.create"
       title: string
@@ -628,6 +634,13 @@ export function getExplicitTaskTargetId(
   return matches.length === 1 ? matches[0].id : null
 }
 
+export function isExplicitTaskDeleteIntent(message: string): boolean {
+  const hasTaskNoun = /タスク|TODO|やること/.test(message)
+  const hasDeleteVerb = /削除して|削除をお願い|消して|消去して|取り消して/.test(message)
+  const asksForInformation = /方法|やり方|仕組み|どうすれば|どうやって|教えて|可能|できる/.test(message)
+  return hasTaskNoun && hasDeleteVerb && !asksForInformation
+}
+
 export function isExplicitTaskCreateIntent(message: string): boolean {
   const hasTaskNoun = /タスク|TODO|やること/.test(message)
   const hasCreateVerb = /作成して|作って|追加して|登録して|タスクにして|作成をお願い|追加をお願い|登録をお願い/.test(message)
@@ -665,6 +678,7 @@ export function extractOperationProposal(
   canCreateCalendar = false,
   canCreateTasks = false,
   canCreateNews = false,
+  canDeleteTasks = false,
 ): { answer: string; proposal: AiOperationProposal | null } {
   const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
   const match = answer.match(marker)
@@ -723,6 +737,19 @@ export function extractOperationProposal(
           due_at: dueAt as string | null,
           reason,
         },
+      }
+    }
+    if (parsed.type === "task.delete") {
+      if (!canDeleteTasks || typeof parsed.task_id !== "string") {
+        return { answer: cleanAnswer, proposal: null }
+      }
+      const task = allowedTasks.find(item => item.id === parsed.task_id)
+      if (!task || !task.allowed_operations.includes("task.delete")) {
+        return { answer: cleanAnswer, proposal: null }
+      }
+      return {
+        answer: cleanAnswer,
+        proposal: { type: "task.delete", task_id: task.id, task_title: task.title, reason },
       }
     }
     if (parsed.type === "task.priority.update") {
@@ -2185,12 +2212,13 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       .reverse()
       .map(item => ({ role: item.role, content: item.content.slice(0, 3000) }))
 
-    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews] = await Promise.all([
+    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks] = await Promise.all([
       hasPermission(env, userId, "tasks.edit"),
       hasPermission(env, userId, "tasks.assign"),
       hasPermission(env, userId, "schedule.create"),
       hasPermission(env, userId, "tasks.create"),
       hasPermission(env, userId, "news.create"),
+      hasPermission(env, userId, "tasks.delete"),
     ])
     const taskContext = authorized.context.tasks as {
       items?: Array<{
@@ -2248,6 +2276,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
         allowed_operations: [
           ...(canEditTasks ? ["task.status.update", "task.deadline.update", "task.priority.update"] as OperationType[] : []),
           ...(canAssignTasks ? ["task.assignees.update"] as OperationType[] : []),
+          ...(canDeleteTasks ? ["task.delete"] as OperationType[] : []),
         ],
       }))
       .filter(task => task.allowed_operations.length > 0)
@@ -2274,6 +2303,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "利用者が予定の新規作成を明示し、タイトルと具体的な開始日時が確定している場合だけ、type=calendar.event.create の <operation_proposal> JSONを返せます。予定作成を依頼されても日時やタイトルが曖昧なら、先に質問してください。終了日時が不明なら ends_at=null、終日予定なら is_all_day=true、それ以外は false にしてください。location・description・category_id は不明なら null とし、category_id を推測してはいけません。JSON項目は type,title,starts_at,ends_at,is_all_day,location,description,category_id,reason です。calendar.event.create は schedule.create 権限がある場合だけ提案してください。",
       "カレンダー予定の新規作成以外（既存予定の編集・削除・出欠変更）は操作提案にしてはいけません。",
       "タスクの優先度変更は type=task.priority.update と priority=low|medium|high|urgent を使います。利用者が優先度の変更先を明示した場合だけ提案してください。現在の優先度と異なる場合に限り、tasks.edit 権限で提案できます。",
+      "タスク削除は利用者が対象タスク名を明示し、削除を明確に依頼した場合だけ type=task.delete の <operation_proposal> JSONを返せます。tasks.delete 権限が必要です。JSON項目は type,task_id,reason です。削除は取り消せないため、対象が一意でない場合は確認し、削除済みと表現せず必ず承認提案として提示してください。",
       "利用者が明示的にタスク変更を依頼し、対象タスク名と変更内容が一意かつ明確な場合だけ、回答末尾に <operation_proposal>...</operation_proposal> を1つ付けてください。提案は task_id・type・変更値・reason を持つJSONです。",
       "進捗変更は type=task.status.update と status=todo|in_progress|review|done、期限変更は type=task.deadline.update と due_at=YYYY-MM-DD または null、担当者変更は type=task.assignees.update と assignee_user_ids=[ユーザーID,...] を使います。",
       "期限変更では利用者が具体的な日付を明示した場合だけ提案し、日付を推測しないでください。担当者変更では利用者が変更先の担当者名を1人だけ明示し、担当者の置き換えを明確に依頼した場合に限り、その1人だけを新しい直接担当者として提案してください。追加割当や担当ロールの割当は変更しません。期限を解除する場合は、利用者が期限解除を明示した場合だけ due_at=null を提案してください。",
@@ -2317,7 +2347,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       throw new Error("AI_EMPTY_RESPONSE")
     }
     const memoryConflict = extractMemoryConflictProposal(rawAnswer, savedMemories.results)
-    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews)
+    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && isExplicitTaskDeleteIntent(message))
     const explicitTargetStatus = getExplicitTaskStatusTarget(message)
     const explicitTaskId = getExplicitTaskTargetId(message, allowedProposalTasks)
     const explicitDeadline = getExplicitTaskDeadlineTarget(message)
