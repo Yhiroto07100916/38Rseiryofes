@@ -959,7 +959,6 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     const expectedTitle = expected.title
     const expectedDescription = expected.description
     const expectedUpdatedAt = expected.updated_at
-    if (typeof expectedTitle !== "string" || !(expectedDescription === null || typeof expectedDescription === "string") || typeof expectedUpdatedAt !== "string") return failOperation(env, userId, operation.id, "Stored script state is invalid")
     const current = await env.DB.prepare("SELECT id, title, description, updated_at FROM scripts WHERE id = ?").bind(operation.resource_id).first<{ id: string; title: string; description: string | null; updated_at: string }>()
     if (operation.operation_type === "script.create") {
       const title = payload.title
@@ -974,6 +973,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       ])
       if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Script could not be created", 409)
     } else {
+      if (typeof expectedTitle !== "string" || !(expectedDescription === null || typeof expectedDescription === "string") || typeof expectedUpdatedAt !== "string") return failOperation(env, userId, operation.id, "Stored script state is invalid")
       if (!current || current.title !== expectedTitle || current.description !== expectedDescription || current.updated_at !== expectedUpdatedAt) return failOperation(env, userId, operation.id, "Script changed after proposal; review the latest script and create a new proposal", 409)
       const at = new Date().toISOString()
       if (operation.operation_type === "script.delete") {
@@ -982,7 +982,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
         const commit = await env.DB.batch([
           env.DB.prepare("DELETE FROM scripts WHERE id = ? AND title = ? AND description IS ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(operation.resource_id, expectedTitle, expectedDescription, expectedUpdatedAt, operation.id),
           env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND NOT EXISTS (SELECT 1 FROM scripts WHERE id = ?)").bind(at, JSON.stringify(result), operation.id, operation.resource_id),
-          env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ' + operation.id + ' AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result)),
+          env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
         ])
         if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Script could not be deleted", 409)
       } else {
