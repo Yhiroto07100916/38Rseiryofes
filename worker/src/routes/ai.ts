@@ -734,10 +734,6 @@ export function extractOperationProposal(
       type?: unknown
       task_id?: unknown
       event_id?: unknown
-      starts_at?: unknown
-      ends_at?: unknown
-      is_all_day?: unknown
-      location?: unknown
       status?: unknown
       priority?: unknown
       due_at?: unknown
@@ -750,7 +746,6 @@ export function extractOperationProposal(
       description?: unknown
       category_id?: unknown
       scope?: unknown
-      priority?: unknown
       detail?: unknown
       author?: unknown
       is_important?: unknown
