@@ -694,6 +694,8 @@ export function extractOperationProposal(
   canDeleteTasks = false,
   canDeleteCalendar = false,
   allowedCalendarEvents: Array<{ id: string; title: string }> = [],
+  explicitTaskDeleteId: string | null = null,
+  explicitCalendarDeleteId: string | null = null,
 ): { answer: string; proposal: AiOperationProposal | null } {
   const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
   const match = answer.match(marker)
@@ -756,7 +758,7 @@ export function extractOperationProposal(
       }
     }
     if (parsed.type === "calendar.event.delete") {
-      if (!canDeleteCalendar || typeof parsed.event_id !== "string") {
+      if (!canDeleteCalendar || typeof parsed.event_id !== "string" || parsed.event_id !== explicitCalendarDeleteId) {
         return { answer: cleanAnswer, proposal: null }
       }
       const event = allowedCalendarEvents.find(item => item.id === parsed.event_id)
@@ -764,7 +766,7 @@ export function extractOperationProposal(
       return { answer: cleanAnswer, proposal: { type: "calendar.event.delete", event_id: event.id, event_title: event.title, reason } }
     }
     if (parsed.type === "task.delete") {
-      if (!canDeleteTasks || typeof parsed.task_id !== "string") {
+      if (!canDeleteTasks || typeof parsed.task_id !== "string" || parsed.task_id !== explicitTaskDeleteId) {
         return { answer: cleanAnswer, proposal: null }
       }
       const task = allowedTasks.find(item => item.id === parsed.task_id)
@@ -2374,7 +2376,11 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const memoryConflict = extractMemoryConflictProposal(rawAnswer, savedMemories.results)
     const calendarContextForProposal = authorized.context.calendar as { events?: Array<{ id: string; title: string }> } | undefined
     const allowedCalendarEvents = canDeleteCalendar ? (calendarContextForProposal?.events ?? []).map(event => ({ id: event.id, title: event.title })) : []
-    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && isExplicitTaskDeleteIntent(message), canDeleteCalendar && isExplicitCalendarDeleteIntent(message), allowedCalendarEvents)
+    const namedTaskDeleteMatches = allowedProposalTasks.filter(task => task.title.trim().length >= 2 && message.includes(task.title.trim()))
+    const explicitTaskDeleteId = isExplicitTaskDeleteIntent(message) && namedTaskDeleteMatches.length === 1 ? namedTaskDeleteMatches[0].id : null
+    const namedCalendarDeleteMatches = allowedCalendarEvents.filter(event => event.title.trim().length >= 2 && message.includes(event.title.trim()))
+    const explicitCalendarDeleteId = isExplicitCalendarDeleteIntent(message) && namedCalendarDeleteMatches.length === 1 ? namedCalendarDeleteMatches[0].id : null
+    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId)
     const explicitTargetStatus = getExplicitTaskStatusTarget(message)
     const explicitTaskId = getExplicitTaskTargetId(message, allowedProposalTasks)
     const explicitDeadline = getExplicitTaskDeadlineTarget(message)
