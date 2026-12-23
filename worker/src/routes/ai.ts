@@ -47,6 +47,26 @@ export async function getRoleMemberCandidates(
 
 type AiOperationProposal =
   | {
+      type: "script.create"
+      title: string
+      description: string | null
+      reason: string
+    }
+  | {
+      type: "script.update"
+      script_id: string
+      script_title: string
+      target_title: string
+      target_description: string | null
+      reason: string
+    }
+  | {
+      type: "script.delete"
+      script_id: string
+      script_title: string
+      reason: string
+    }
+  | {
       type: "news.update"
       news_id: string
       news_title: string
@@ -745,6 +765,18 @@ export function isExplicitNewsCreateIntent(message: string): boolean {
   return hasNewsNoun && hasCreateVerb && !asksForInformation
 }
 
+export function isExplicitScriptCreateIntent(message: string): boolean {
+  return /台本|脚本/.test(message) && /作成して|作って|新しく追加して|登録して/.test(message) && !/方法|やり方|どうすれば|教えて/.test(message)
+}
+
+export function isExplicitScriptUpdateIntent(message: string): boolean {
+  return /台本|脚本/.test(message) && /変更して|修正して|更新して|書き換えて/.test(message) && !/方法|やり方|どうすれば|教えて/.test(message)
+}
+
+export function isExplicitScriptDeleteIntent(message: string): boolean {
+  return /台本|脚本/.test(message) && /削除して|消して|取り消して/.test(message) && !/方法|やり方|どうすれば|教えて/.test(message)
+}
+
 export function isExplicitNewsUpdateIntent(message: string): boolean {
   return /お知らせ|ニュース|告知/.test(message) && /変更して|修正して|更新して|書き換えて/.test(message) && !/方法|やり方|どうすれば|教えて/.test(message)
 }
@@ -835,6 +867,10 @@ export function extractOperationProposal(
   canDeleteNews = false,
   explicitNewsUpdateId: string | null = null,
   explicitNewsDeleteId: string | null = null,
+  allowedScripts: Array<{ id: string; title: string; description: string | null }> = [],
+  canEditScripts = false,
+  explicitScriptUpdateId: string | null = null,
+  explicitScriptDeleteId: string | null = null,
 ): { answer: string; proposal: AiOperationProposal | null } {
   const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
   const match = answer.match(marker)
@@ -860,6 +896,7 @@ export function extractOperationProposal(
       next_meeting_at?: unknown
       submission_id?: unknown
       news_id?: unknown
+      script_id?: unknown
       action?: unknown
       note?: unknown
       title?: unknown
@@ -906,6 +943,28 @@ export function extractOperationProposal(
           reason,
         },
       }
+    }
+    if (parsed.type === "script.create") {
+      if (!canEditScripts || !isExplicitScriptCreateIntentForProposal) return { answer: cleanAnswer, proposal: null }
+      const title = typeof parsed.title === "string" ? parsed.title.trim() : ""
+      const description = parsed.description === null || parsed.description === undefined ? null : typeof parsed.description === "string" ? parsed.description.trim() || null : undefined
+      if (!title || title.length > 200 || description === undefined || (typeof description === "string" && description.length > 2000)) return { answer: cleanAnswer, proposal: null }
+      return { answer: cleanAnswer, proposal: { type: "script.create", title, description, reason } }
+    }
+    if (parsed.type === "script.update") {
+      if (!canEditScripts || typeof parsed.script_id !== "string" || parsed.script_id !== explicitScriptUpdateId) return { answer: cleanAnswer, proposal: null }
+      const script = allowedScripts.find(item => item.id === parsed.script_id)
+      if (!script) return { answer: cleanAnswer, proposal: null }
+      const title = typeof parsed.title === "string" ? parsed.title.trim() : script.title
+      const description = parsed.description === null || parsed.description === undefined ? script.description : typeof parsed.description === "string" ? parsed.description.trim() || null : undefined
+      if (!title || title.length > 200 || description === undefined || (typeof description === "string" && description.length > 2000) || (title === script.title && description === script.description)) return { answer: cleanAnswer, proposal: null }
+      return { answer: cleanAnswer, proposal: { type: "script.update", script_id: script.id, script_title: script.title, target_title: title, target_description: description, reason } }
+    }
+    if (parsed.type === "script.delete") {
+      if (!canEditScripts || typeof parsed.script_id !== "string" || parsed.script_id !== explicitScriptDeleteId) return { answer: cleanAnswer, proposal: null }
+      const script = allowedScripts.find(item => item.id === parsed.script_id)
+      if (!script) return { answer: cleanAnswer, proposal: null }
+      return { answer: cleanAnswer, proposal: { type: "script.delete", script_id: script.id, script_title: script.title, reason } }
     }
     if (parsed.type === "news.update") {
       if (!canEditNews || typeof parsed.news_id !== "string" || parsed.news_id !== explicitNewsUpdateId) return { answer: cleanAnswer, proposal: null }
