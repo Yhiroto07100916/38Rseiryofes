@@ -108,7 +108,7 @@
                 color="primary"
                 prepend-icon="mdi-open-in-new"
                 class="ml-1"
-                @click.stop="openConversation(memory.source_conversation_id)"
+                @click.stop="openConversation(memory.source_conversation_id, memory.source_message_id)"
               >
                 出典の会話を開く
               </v-btn>
@@ -382,7 +382,8 @@
               v-for="message in messages"
               :key="message.id"
               class="message-row"
-              :class="message.role === 'user' ? 'message-row-user' : 'message-row-assistant'"
+              :id="messageElementId(message.id)"
+              :class="[message.role === 'user' ? 'message-row-user' : 'message-row-assistant', { 'message-row-highlighted': highlightedMessageId === message.id }]"
             >
               <v-avatar
                 v-if="message.role === 'assistant'"
@@ -993,6 +994,7 @@ const memoryCategoryOptions = [
 
 const activeConversationId = ref<string | null>(null)
 const messages = ref<AiMessage[]>([])
+const highlightedMessageId = ref<string | null>(null)
 const sources = ref<AiSource[]>([])
 const recommendations = ref<AiRecommendation[]>([])
 
@@ -1588,21 +1590,34 @@ async function loadConversations() {
   }
 }
 
-async function openConversation(conversationId: string) {
+function messageElementId(messageId: string) {
+  return `ai-message-${messageId}`
+}
+
+async function openConversation(conversationId: string, sourceMessageId?: string | null) {
   if (loading.value) return
   errorMessage.value = ''
   sources.value = []
   recommendations.value = []
   memoryReferenceCount.value = 0
+  highlightedMessageId.value = null
   try {
+    const query = sourceMessageId ? `?message_id=${encodeURIComponent(sourceMessageId)}` : ''
     const response = await apiFetch<{
       conversation: AiConversation
       messages: AiMessage[]
-    }>(`/api/ai/conversations/${conversationId}`)
+      focused_message_id?: string | null
+    }>(`/api/ai/conversations/${conversationId}${query}`)
     activeConversationId.value = response.conversation.id
     messages.value = response.messages
     syncMessageOperationStatuses()
-    await scrollToBottom()
+    if (sourceMessageId && response.focused_message_id === sourceMessageId) {
+      highlightedMessageId.value = sourceMessageId
+      await nextTick()
+      document.getElementById(messageElementId(sourceMessageId))?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    } else {
+      await scrollToBottom()
+    }
   } catch {
     errorMessage.value = 'この会話を読み込めませんでした。'
   }
@@ -1610,6 +1625,7 @@ async function openConversation(conversationId: string) {
 
 function startNewConversation() {
   if (loading.value) return
+  highlightedMessageId.value = null
   activeConversationId.value = null
   messages.value = []
   sources.value = []
@@ -1793,6 +1809,12 @@ onMounted(() => {
 .message-text {
   white-space: pre-wrap;
   line-height: 1.7;
+}
+
+.message-row-highlighted .message-bubble {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 3px;
+  transition: outline-color 0.2s ease;
 }
 
 @media (max-width: 600px) {
