@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "accounting.receipt.create"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -200,6 +200,10 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
      submission_id?: unknown
     news_id?: unknown
     script_id?: unknown
+    purchased_at?: unknown
+    store_name?: unknown
+    description?: unknown
+    items?: unknown
     action?: unknown
     note?: unknown
     source_message_id?: unknown
@@ -231,7 +235,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "news.delete" &&
       operationType !== "script.create" &&
       operationType !== "script.update" &&
-      operationType !== "script.delete") {
+      operationType !== "script.delete" &&
+      operationType !== "accounting.receipt.create") {
     return jsonError("Unsupported operation type", 400)
   }
 
@@ -246,7 +251,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       : operationType === "submission.status.update" ? submissionOperationPermission(body.action) ?? "submissions.edit"
       : operationType === "news.update" ? "news.edit"
       : operationType === "news.delete" ? "news.delete"
-       : operationType.startsWith("script.") ? "script.edit"
+       : operationType === "accounting.receipt.create" ? "accounting.create"
+      : operationType.startsWith("script.") ? "script.edit"
       : operationType === "news.create" ? "news.create"
       : operationType === "task.create" ? "tasks.create"
       : operationType === "task.delete" ? "tasks.delete"
@@ -533,6 +539,47 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
         .bind(crypto.randomUUID(), id, userId, JSON.stringify(eventDetails)),
     ])
     return Response.json({ operation: { id, type: operationType, resource_id: eventId, source_message_id: sourceMessageId, payload: {}, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
+  if (operationType === "accounting.receipt.create") {
+    const purchasedAt = typeof body.purchased_at === "string" ? body.purchased_at.trim() : ""
+    const storeName = typeof body.store_name === "string" ? body.store_name.trim() : ""
+    const description = body.description === undefined || body.description === null ? null : typeof body.description === "string" ? body.description.trim() : undefined
+    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(purchasedAt) || !Number.isFinite(Date.parse(purchasedAt)) || new Date(Date.parse(purchasedAt)).toISOString().slice(0, 10) !== purchasedAt || !storeName || storeName.length > 200 || description === undefined || (typeof description === "string" && description.length > 2000) || !Array.isArray(body.items) || body.items.length < 1 || body.items.length > 50) return jsonError("Invalid receipt fields", 400)
+    const items: Array<{ budget_item_id: string | null; name: string; unit_price: number; quantity: number; discount_rate: number; tax_rate: number; price_type: "tax_included" | "tax_excluded" | "unknown"; amount: number }> = []
+    for (const raw of body.items) {
+      if (!raw || typeof raw !== "object") return jsonError("Invalid receipt item", 400)
+      const item = raw as Record<string, unknown>
+      const name = typeof item.name === "string" ? item.name.trim() : ""
+      const unitPrice = Number(item.unit_price)
+      const quantity = Number(item.quantity)
+      const discountRate = item.discount_rate === undefined ? 0 : Number(item.discount_rate)
+      const taxRate = item.tax_rate === undefined ? 0 : Number(item.tax_rate)
+      const priceType = item.price_type === "tax_included" || item.price_type === "tax_excluded" ? item.price_type : "unknown"
+      const budgetItemId = item.budget_item_id === null || item.budget_item_id === undefined || item.budget_item_id === "" ? null : typeof item.budget_item_id === "string" ? item.budget_item_id.trim() : null
+      if (!name || name.length > 200 || !Number.isInteger(unitPrice) || unitPrice < 0 || !Number.isInteger(quantity) || quantity < 1 || !Number.isInteger(discountRate) || discountRate < 0 || discountRate > 100 || !Number.isInteger(taxRate) || taxRate < 0 || taxRate > 100 || (item.budget_item_id !== undefined && item.budget_item_id !== null && item.budget_item_id !== "" && !budgetItemId)) return jsonError("Invalid receipt item fields", 400)
+      const discounted = unitPrice * quantity * (1 - discountRate / 100)
+      const amount = Math.round(priceType === "tax_excluded" ? discounted * (1 + taxRate / 100) : discounted)
+      items.push({ budget_item_id: budgetItemId, name, unit_price: unitPrice, quantity, discount_rate: discountRate, tax_rate: taxRate, price_type: priceType, amount })
+    }
+    const budget = await env.DB.prepare("SELECT id FROM budgets ORDER BY updated_at DESC, id DESC LIMIT 1").first<{ id: string }>()
+    const budgetId = budget?.id ?? null
+    for (const item of items) if (item.budget_item_id) {
+      if (!budgetId) return jsonError("Current budget is not configured", 409)
+      const exists = await env.DB.prepare("SELECT id FROM budget_items WHERE id = ? AND budget_id = ?").bind(item.budget_item_id, budgetId).first<{ id: string }>()
+      if (!exists) return jsonError("Budget item is not in the current budget", 400)
+    }
+    const receiptId = crypto.randomUUID()
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    const payload = { purchased_at: purchasedAt, store_name: storeName, description, payment_method: "budget", paid_by_user_id: null, items }
+    const expected = { current_budget_id: budgetId }
+    const totalAmount = items.reduce((sum, item) => sum + item.amount, 0)
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, sourceMessageId, operationType, receiptId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ store_name: storeName, purchased_at: purchasedAt, total_amount: totalAmount, expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: receiptId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
   }
 
   if (operationType === "script.create") {
@@ -837,6 +884,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
         ? "schedule.edit"
       : operation.operation_type === "calendar.event.delete"
         ? "schedule.delete"
+      : operation.operation_type === "accounting.receipt.create" ? "accounting.create"
       : operation.operation_type.startsWith("script.") ? "script.edit"
       : operation.operation_type === "news.update" ? "news.edit"
         : operation.operation_type === "news.delete" ? "news.delete"
@@ -878,7 +926,8 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       operation.operation_type !== "calendar.event.delete" &&
       operation.operation_type !== "calendar.attendance.update" &&
       !operation.operation_type.startsWith("script.") &&
-      !operation.operation_type.startsWith("minutes.") && &&
+      !operation.operation_type.startsWith("minutes.") &&
+      operation.operation_type !== "accounting.receipt.create" && &&
       operation.operation_type !== "submission.status.update" &&
       operation.operation_type !== "news.update" &&
       operation.operation_type !== "news.delete" &&
@@ -919,7 +968,9 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     expected = {}
   }
 
-  const proposerPermission = operation.operation_type.startsWith("script.")
+  const proposerPermission = operation.operation_type === "accounting.receipt.create"
+    ? "accounting.create"
+    : operation.operation_type.startsWith("script.")
     ? "script.edit"
     : operation.operation_type === "minutes.update"
     ? "minutes.edit"
@@ -951,7 +1002,36 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
   }
 
   let result: Record<string, unknown>
-  if (operation.operation_type.startsWith("script.")) {
+  if (operation.operation_type === "accounting.receipt.create") {
+    const purchasedAt = payload.purchased_at
+    const storeName = payload.store_name
+    const description = payload.description
+    const items = payload.items
+    if (typeof purchasedAt !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(purchasedAt) || !Number.isFinite(Date.parse(purchasedAt)) || new Date(Date.parse(purchasedAt)).toISOString().slice(0, 10) !== purchasedAt || typeof storeName !== "string" || !storeName.trim() || storeName.length > 200 || !(description === null || (typeof description === "string" && description.length <= 2000)) || payload.payment_method !== "budget" || payload.paid_by_user_id !== null || !Array.isArray(items) || items.length < 1 || items.length > 50 || !("current_budget_id" in expected)) return failOperation(env, userId, operation.id, "Stored receipt creation payload is invalid")
+    const currentBudget = await env.DB.prepare("SELECT id FROM budgets ORDER BY updated_at DESC, id DESC LIMIT 1").first<{ id: string }>()
+    if ((currentBudget?.id ?? null) !== expected.current_budget_id) return failOperation(env, userId, operation.id, "Current budget changed after proposal; create a new proposal", 409)
+    const parsedItems: Array<{ budget_item_id: string | null; name: string; unit_price: number; quantity: number; discount_rate: number; tax_rate: number; price_type: string; amount: number }> = []
+    for (const raw of items) {
+      if (!raw || typeof raw !== "object") return failOperation(env, userId, operation.id, "Stored receipt item is invalid")
+      const item = raw as Record<string, unknown>
+      if (!(item.budget_item_id === null || typeof item.budget_item_id === "string") || typeof item.name !== "string" || !item.name.trim() || item.name.length > 200 || typeof item.unit_price !== "number" || !Number.isInteger(item.unit_price) || item.unit_price < 0 || typeof item.quantity !== "number" || !Number.isInteger(item.quantity) || item.quantity < 1 || typeof item.discount_rate !== "number" || !Number.isInteger(item.discount_rate) || item.discount_rate < 0 || item.discount_rate > 100 || typeof item.tax_rate !== "number" || !Number.isInteger(item.tax_rate) || item.tax_rate < 0 || item.tax_rate > 100 || !["tax_included", "tax_excluded", "unknown"].includes(String(item.price_type)) || typeof item.amount !== "number" || !Number.isInteger(item.amount) || item.amount < 0) return failOperation(env, userId, operation.id, "Stored receipt item fields are invalid")
+      if (item.budget_item_id) {
+        if (!currentBudget?.id) return failOperation(env, userId, operation.id, "Current budget is not configured", 409)
+        const exists = await env.DB.prepare("SELECT id FROM budget_items WHERE id = ? AND budget_id = ?").bind(item.budget_item_id, currentBudget.id).first<{ id: string }>()
+        if (!exists) return failOperation(env, userId, operation.id, "Budget item changed after proposal", 409)
+      }
+      parsedItems.push(item as typeof parsedItems[number])
+    }
+    const totalAmount = parsedItems.reduce((sum, item) => sum + item.amount, 0)
+    const at = new Date().toISOString()
+    result = { receipt_id: operation.resource_id, store_name: storeName, purchased_at: purchasedAt, total_amount: totalAmount }
+    const statements: D1PreparedStatement[] = [env.DB.prepare("INSERT INTO receipts (id, purchased_at, store_name, total_amount, payment_method, paid_by_user_id, description, created_by, created_at, updated_at) SELECT ?, ?, ?, ?, 'budget', NULL, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved') AND NOT EXISTS (SELECT 1 FROM receipts WHERE id = ?)").bind(operation.resource_id, purchasedAt, storeName, totalAmount, description, operation.user_id, at, at, operation.id, operation.resource_id)]
+    for (const item of parsedItems) statements.push(env.DB.prepare("INSERT INTO receipt_items (id, receipt_id, budget_item_id, name, unit_price, quantity, discount_rate, tax_rate, price_type, amount, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(crypto.randomUUID(), operation.resource_id, item.budget_item_id, item.name, item.unit_price, item.quantity, item.discount_rate, item.tax_rate, item.price_type, item.amount, at, at, operation.id))
+    statements.push(env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM receipts WHERE id = ?)").bind(at, JSON.stringify(result), operation.id, operation.resource_id))
+    statements.push(env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id))
+    const commit = await env.DB.batch(statements)
+    if (commit.some((item, index) => index < statements.length - 2 && item.meta.changes !== 1) || commit[statements.length - 2]?.meta.changes !== 1 || commit[statements.length - 1]?.meta.changes !== 1) return failOperation(env, userId, operation.id, "Receipt could not be created", 409)
+  } else if (operation.operation_type.startsWith("script.")) {
     const expectedTitle = expected.title
     const expectedDescription = expected.description
     const expectedUpdatedAt = expected.updated_at
