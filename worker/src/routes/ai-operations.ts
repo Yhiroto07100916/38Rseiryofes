@@ -202,7 +202,6 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     script_id?: unknown
     purchased_at?: unknown
     store_name?: unknown
-    description?: unknown
     items?: unknown
     action?: unknown
     note?: unknown
