@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "news.create"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "news.create"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -191,13 +191,15 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "calendar.event.create" &&
       operationType !== "calendar.event.update" &&
       operationType !== "calendar.event.delete" &&
+      operationType !== "calendar.attendance.update" &&
       operationType !== "news.create") {
     return jsonError("Unsupported operation type", 400)
   }
 
   const requiredPermission = operationType === "calendar.event.create"
     ? "schedule.create"
-    : operationType === "calendar.event.update" ? "schedule.edit"
+    : operationType === "calendar.attendance.update" ? "schedule.attendance"
+      : operationType === "calendar.event.update" ? "schedule.edit"
       : operationType === "calendar.event.delete" ? "schedule.delete"
       : operationType === "news.create" ? "news.create"
       : operationType === "task.create" ? "tasks.create"
@@ -412,6 +414,28 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     }, { status: 201 })
   }
 
+  if (operationType === "calendar.attendance.update") {
+    if (typeof body.event_id !== "string" || !body.event_id.trim()) return jsonError("event_id is required", 400)
+    if (body.status !== "attending" && body.status !== "not_attending" && body.status !== "undecided") return jsonError("Invalid attendance status", 400)
+    const eventId = body.event_id.trim()
+    const event = await env.DB.prepare("SELECT id, title FROM calendar_events WHERE id = ?").bind(eventId).first<{ id: string; title: string }>()
+    if (!event) return jsonError("Calendar event not found", 404)
+    const previous = await env.DB.prepare("SELECT status FROM calendar_event_attendance WHERE event_id = ? AND user_id = ?")
+      .bind(eventId, userId).first<{ status: string }>()
+    if (previous?.status === body.status) return jsonError("Attendance already has the requested status", 409)
+    const payload = { status: body.status }
+    const expected = { status: previous?.status ?? null }
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(id, userId, sourceMessageId, operationType, eventId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)")
+        .bind(crypto.randomUUID(), id, userId, JSON.stringify({ event_title: event.title, from_status: expected.status, to_status: payload.status, expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: eventId, source_message_id: sourceMessageId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
   if (operationType === "calendar.event.update") {
     if (typeof body.event_id !== "string" || !body.event_id.trim()) return jsonError("event_id is required", 400)
     const eventId = body.event_id.trim()
@@ -572,8 +596,10 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
   }
   const requiredPermission = operation.operation_type === "calendar.event.create"
     ? "schedule.create"
-    : operation.operation_type === "calendar.event.update"
-      ? "schedule.edit"
+    : operation.operation_type === "calendar.attendance.update"
+      ? "schedule.attendance"
+      : operation.operation_type === "calendar.event.update"
+        ? "schedule.edit"
       : operation.operation_type === "calendar.event.delete"
         ? "schedule.delete"
       : operation.operation_type === "news.create"
@@ -606,6 +632,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
   if (operation.operation_type !== "calendar.event.create" &&
       operation.operation_type !== "calendar.event.update" &&
       operation.operation_type !== "calendar.event.delete" &&
+      operation.operation_type !== "calendar.attendance.update" &&
       operation.operation_type !== "task.create" &&
       operation.operation_type !== "news.create" &&
       !(await canAccessTask(env, userId, operation.resource_id))) {
@@ -643,7 +670,9 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     expected = {}
   }
 
-  const proposerPermission = operation.operation_type === "calendar.event.update"
+  const proposerPermission = operation.operation_type === "calendar.attendance.update"
+    ? "schedule.attendance"
+    : operation.operation_type === "calendar.event.update"
     ? "schedule.edit"
     : operation.operation_type === "calendar.event.delete"
       ? "schedule.delete"
@@ -850,6 +879,33 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     } catch (notificationError) {
       console.error("Failed to create AI calendar notifications:", notificationError)
     }
+  } else if (operation.operation_type === "calendar.attendance.update") {
+    const targetStatus = payload.status
+    const expectedStatus = expected.status
+    const validStatuses = ["attending", "not_attending", "undecided"]
+    if (typeof targetStatus !== "string" || !validStatuses.includes(targetStatus) ||
+        !(expectedStatus === null || (typeof expectedStatus === "string" && validStatuses.includes(expectedStatus)))) {
+      return failOperation(env, userId, operation.id, "Stored attendance operation payload is invalid")
+    }
+    const current = await env.DB.prepare("SELECT status FROM calendar_event_attendance WHERE event_id = ? AND user_id = ?")
+      .bind(operation.resource_id, operation.user_id).first<{ status: string }>()
+    if ((current?.status ?? null) !== expectedStatus && current?.status !== targetStatus) {
+      return failOperation(env, userId, operation.id, "Attendance changed after proposal; review the latest response and create a new proposal", 409)
+    }
+    const finalizedAt = new Date().toISOString()
+    result = { event_id: operation.resource_id, user_id: operation.user_id, from_status: expectedStatus, to_status: targetStatus }
+    const attendanceCommit = await env.DB.batch([
+      env.DB.prepare("INSERT INTO calendar_event_attendance (event_id, user_id, status, created_at, updated_at) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved') ON CONFLICT(event_id, user_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at")
+        .bind(operation.resource_id, operation.user_id, targetStatus, finalizedAt, finalizedAt, operation.id),
+      env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM calendar_event_attendance WHERE event_id = ? AND user_id = ? AND status = ?)")
+        .bind(finalizedAt, JSON.stringify(result), operation.id, operation.resource_id, operation.user_id, targetStatus),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')")
+        .bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (attendanceCommit[0]?.meta.changes !== 1 || attendanceCommit[1]?.meta.changes !== 1 || attendanceCommit[2]?.meta.changes !== 1) {
+      return failOperation(env, userId, operation.id, "Attendance could not be updated; refresh and create a new proposal", 409)
+    }
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
   } else if (operation.operation_type === "calendar.event.update") {
     const validExpected = typeof expected.title === "string" && typeof expected.starts_at === "string" && typeof expected.updated_at === "string"
     const validPayload = typeof payload.title === "string" && typeof payload.starts_at === "string" &&
@@ -1190,13 +1246,14 @@ export async function handleAiOperations(
         const requiredPermission = item.operation_type === "calendar.event.create"
           ? "schedule.create"
           : item.operation_type === "news.create" ? "news.create"
+             : item.operation_type === "calendar.attendance.update" ? "schedule.attendance"
             : item.operation_type === "calendar.event.update" ? "schedule.edit"
             : item.operation_type === "calendar.event.delete" ? "schedule.delete"
             : item.operation_type === "task.create" ? "tasks.create"
               : item.operation_type === "task.delete" ? "tasks.delete"
               : item.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
         if (!important || !(await hasPermission(env, userId, requiredPermission))) continue
-        if (item.operation_type !== "calendar.event.create" && item.operation_type !== "calendar.event.update" && item.operation_type !== "calendar.event.delete" && item.operation_type !== "task.create" &&
+        if (item.operation_type !== "calendar.event.create" && item.operation_type !== "calendar.event.update" && item.operation_type !== "calendar.event.delete" && item.operation_type !== "calendar.attendance.update" && item.operation_type !== "task.create" &&
             item.operation_type !== "news.create" && !(await canAccessTask(env, userId, item.resource_id))) continue
       }
       visibleOperations.push({ ...item, can_approve: item.user_id === userId ? !important : important })
@@ -1253,8 +1310,10 @@ export async function handleAiOperations(
     if (operation.user_id !== userId) {
       const requiredPermission = operation.operation_type === "calendar.event.create"
         ? "schedule.create"
-        : operation.operation_type === "calendar.event.update"
-          ? "schedule.edit"
+        : operation.operation_type === "calendar.attendance.update"
+          ? "schedule.attendance"
+          : operation.operation_type === "calendar.event.update"
+            ? "schedule.edit"
           : operation.operation_type === "calendar.event.delete"
             ? "schedule.delete"
           : operation.operation_type === "news.create"
@@ -1268,7 +1327,7 @@ export async function handleAiOperations(
                   : "tasks.edit"
       if (!(await isImportantOperation(env, operation)) ||
           !(await hasPermission(env, userId, requiredPermission)) ||
-          (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "calendar.event.update" && operation.operation_type !== "calendar.event.delete" && operation.operation_type !== "task.create" && operation.operation_type !== "news.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
+          (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "calendar.event.update" && operation.operation_type !== "calendar.event.delete" && operation.operation_type !== "calendar.attendance.update" && operation.operation_type !== "task.create" && operation.operation_type !== "news.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
         return jsonError("Operation not found", 404)
       }
     }
