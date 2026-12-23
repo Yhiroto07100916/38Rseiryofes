@@ -2618,7 +2618,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       .reverse()
       .map(item => ({ role: item.role, content: item.content.slice(0, 3000) }))
 
-    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks, canDeleteCalendar, canEditCalendar, canUpdateCalendarAttendance, canCreateMinutes, canEditSubmissions, canReviewSubmissions, canEditNews, canDeleteNews, canEditScripts] = await Promise.all([
+    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks, canDeleteCalendar, canEditCalendar, canUpdateCalendarAttendance, canCreateMinutes, canEditSubmissions, canReviewSubmissions, canEditNews, canDeleteNews, canEditScripts, canEditMinutes, canDeleteMinutes] = await Promise.all([
       hasPermission(env, userId, "tasks.edit"),
       hasPermission(env, userId, "tasks.assign"),
       hasPermission(env, userId, "schedule.create"),
@@ -2634,6 +2634,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       hasPermission(env, userId, "news.edit"),
       hasPermission(env, userId, "news.delete"),
       hasPermission(env, userId, "script.edit"),
+      hasPermission(env, userId, "minutes.edit"),
+      hasPermission(env, userId, "minutes.delete"),
     ])
     const taskContext = authorized.context.tasks as {
       items?: Array<{
@@ -2748,6 +2750,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       JSON.stringify(allowedUsers),
       "台本の操作に利用できる既存台本（script.edit権限がある場合のみ）:",
       JSON.stringify(allowedScripts),
+      "議事録の編集・削除に利用できる既存議事録（権限がある場合のみ）:",
+      JSON.stringify(allowedMinutes),
       "質問への回答に特定のタスク・予定・議事録・提出物・お知らせ・会計項目の詳細が必要な場合は、search_authorized_records を使って関連する分野だけを検索してください。検索ツールは読み取り専用です。ツール結果にない情報を補わず、検索結果が0件ならその旨を伝えてください。1回の検索で最大3分野・各3件までです。複数回の検索は必要最小限にしてください。",
       "参照可能なデータがない場合は、その旨を伝えてください。",
       "現在の情報:",
@@ -2797,6 +2801,13 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitSubmissionAction = getExplicitSubmissionAction(message)
     const namedSubmissionMatches = allowedSubmissions.filter(submission => submission.title.trim().length >= 2 && message.includes(submission.title.trim()))
     const explicitSubmissionId = namedSubmissionMatches.length === 1 ? namedSubmissionMatches[0].id : null
+    const allowedMinutes = canEditMinutes || canDeleteMinutes
+      ? (await env.DB.prepare("SELECT id, title, meeting_at, location, attendees, absentees, agenda, discussion, decisions, next_meeting_at FROM minutes ORDER BY meeting_at DESC LIMIT 10").all<{ id: string; title: string; meeting_at: string; location: string | null; attendees: string; absentees: string; agenda: string; discussion: string; decisions: string; next_meeting_at: string | null }>()).results
+      : []
+    const namedMinutesUpdateMatches = allowedMinutes.filter(item => item.title.trim().length >= 2 && message.includes(item.title.trim()))
+    const explicitMinutesUpdateId = isExplicitMinutesUpdateIntent(message) && namedMinutesUpdateMatches.length === 1 ? namedMinutesUpdateMatches[0].id : null
+    const namedMinutesDeleteMatches = allowedMinutes.filter(item => item.title.trim().length >= 2 && message.includes(item.title.trim()))
+    const explicitMinutesDeleteId = isExplicitMinutesDeleteIntent(message) && namedMinutesDeleteMatches.length === 1 ? namedMinutesDeleteMatches[0].id : null
     const allowedScripts = canEditScripts
       ? (await env.DB.prepare("SELECT id, title, description FROM scripts ORDER BY updated_at DESC LIMIT 10").all<{ id: string; title: string; description: string | null }>()).results
       : []
