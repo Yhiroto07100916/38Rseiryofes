@@ -550,7 +550,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     if (!current) return jsonError("Reimbursement not found", 404)
     if (current.status !== "pending") return jsonError("Only pending reimbursements can be updated", 409)
     const payload = { status: body.status, note: typeof body.note === "string" ? body.note.trim() || null : null }
-    const expected = { status: current.status, note: current.note, updated_at: current.updated_at, user_id: current.user_id, amount: current.amount }
+    const expected = { status: current.status, note: current.note, updated_at: current.updated_at, user_id: current.user_id, amount: current.amount, store_name: current.store_name }
     const id = crypto.randomUUID()
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
     await env.DB.batch([
@@ -1028,9 +1028,9 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
   if (operation.operation_type === "accounting.reimbursement.update") {
     const status = payload.status
     const note = payload.note
-    if ((status !== "paid" && status !== "cancelled") || !(note === null || (typeof note === "string" && note.length <= 2000)) || typeof expected.status !== "string" || typeof expected.updated_at !== "string" || typeof expected.user_id !== "string" || typeof expected.amount !== "number") return failOperation(env, userId, operation.id, "Stored reimbursement operation is invalid")
-    const current = await env.DB.prepare("SELECT id, user_id, status, amount, note, updated_at FROM receipt_reimbursements WHERE id = ?").bind(operation.resource_id).first<{ id: string; user_id: string; status: string; amount: number; note: string | null; updated_at: string }>()
-    if (!current || current.status !== expected.status || current.note !== expected.note || current.updated_at !== expected.updated_at || current.user_id !== expected.user_id || current.amount !== expected.amount || current.status !== "pending") return failOperation(env, userId, operation.id, "Reimbursement changed after proposal; review the latest status and create a new proposal", 409)
+    if ((status !== "paid" && status !== "cancelled") || !(note === null || (typeof note === "string" && note.length <= 2000)) || typeof expected.status !== "string" || typeof expected.updated_at !== "string" || typeof expected.user_id !== "string" || typeof expected.amount !== "number" || typeof expected.store_name !== "string") return failOperation(env, userId, operation.id, "Stored reimbursement operation is invalid")
+    const current = await env.DB.prepare("SELECT rr.id, rr.user_id, rr.status, rr.amount, rr.note, rr.updated_at, r.store_name FROM receipt_reimbursements rr INNER JOIN receipts r ON r.id = rr.receipt_id WHERE rr.id = ?").bind(operation.resource_id).first<{ id: string; user_id: string; status: string; amount: number; note: string | null; updated_at: string; store_name: string }>()
+    if (!current || current.status !== expected.status || current.note !== expected.note || current.updated_at !== expected.updated_at || current.user_id !== expected.user_id || current.amount !== expected.amount || current.store_name !== expected.store_name || current.status !== "pending") return failOperation(env, userId, operation.id, "Reimbursement changed after proposal; review the latest status and create a new proposal", 409)
     const at = new Date().toISOString()
     const paidAt = status === "paid" ? at : null
     const paidBy = status === "paid" ? userId : null
