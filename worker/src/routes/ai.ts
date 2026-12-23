@@ -11,7 +11,7 @@ const VALID_TASK_PRIORITIES = ["low", "medium", "high", "urgent"] as const
 
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = typeof VALID_TASK_PRIORITIES[number]
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "news.create"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "news.create"
 
 export interface AiRoleMemberCandidateRow {
   task_id: string
@@ -76,6 +76,15 @@ type AiOperationProposal =
       type: "calendar.event.delete"
       event_id: string
       event_title: string
+      reason: string
+    }
+  | {
+      type: "task.roles.update"
+      task_id: string
+      task_title: string
+      current_assignee_role_ids: string[]
+      target_assignee_role_ids: string[]
+      target_assignee_role_names: string[]
       reason: string
     }
   | {
@@ -666,6 +675,11 @@ export function getExplicitTaskTargetId(
   return matches.length === 1 ? matches[0].id : null
 }
 
+export function getExplicitTaskRoleTargetId(message: string, roles: Array<{ id: string; name: string }>): string | null {
+  const matches = roles.filter(role => role.name.trim().length >= 2 && message.includes(role.name.trim()))
+  return matches.length === 1 ? matches[0].id : null
+}
+
 export function isExplicitTaskDeleteIntent(message: string): boolean {
   const hasTaskNoun = /タスク|TODO|やること/.test(message)
   const hasDeleteVerb = /削除して|削除をお願い|消して|消去して|取り消して/.test(message)
@@ -725,6 +739,7 @@ export function extractOperationProposal(
     priority: string
     due_at: string | null
     assignees: Array<{ id: string; name: string; nickname: string | null }>
+    assigned_roles?: Array<{ id: string; name: string }>
     allowed_operations: OperationType[]
   }>,
   allowedUsers: Array<{ id: string; name: string; nickname: string | null }> = [],
@@ -740,6 +755,8 @@ export function extractOperationProposal(
   explicitCalendarUpdateId: string | null = null,
   canUpdateCalendarAttendance = false,
   explicitCalendarAttendanceId: string | null = null,
+  allowedRoles: Array<{ id: string; name: string }> = [],
+  explicitRoleTargetId: string | null = null,
 ): { answer: string; proposal: AiOperationProposal | null } {
   const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
   const match = answer.match(marker)
@@ -755,6 +772,7 @@ export function extractOperationProposal(
       priority?: unknown
       due_at?: unknown
       assignee_user_ids?: unknown
+      assignee_role_ids?: unknown
       title?: unknown
       starts_at?: unknown
       ends_at?: unknown
@@ -849,6 +867,23 @@ export function extractOperationProposal(
       const event = allowedCalendarEvents.find(item => item.id === parsed.event_id)
       if (!event) return { answer: cleanAnswer, proposal: null }
       return { answer: cleanAnswer, proposal: { type: "calendar.event.delete", event_id: event.id, event_title: event.title, reason } }
+    }
+    if (parsed.type === "task.roles.update") {
+      if (typeof parsed.task_id !== "string" || !Array.isArray(parsed.assignee_role_ids) ||
+          parsed.assignee_role_ids.length !== 1 || typeof parsed.assignee_role_ids[0] !== "string" ||
+          !explicitRoleTargetId || parsed.assignee_role_ids[0] !== explicitRoleTargetId) {
+        return { answer: cleanAnswer, proposal: null }
+      }
+      const task = allowedTasks.find(item => item.id === parsed.task_id)
+      const targetRole = allowedRoles.find(role => role.id === explicitRoleTargetId)
+      if (!task || !targetRole || !task.allowed_operations.includes("task.roles.update")) return { answer: cleanAnswer, proposal: null }
+      const currentRoleIds = (task.assigned_roles ?? []).map(role => role.id).sort()
+      if (currentRoleIds.length === 1 && currentRoleIds[0] === targetRole.id) return { answer: cleanAnswer, proposal: null }
+      return { answer: cleanAnswer, proposal: {
+        type: "task.roles.update", task_id: task.id, task_title: task.title,
+        current_assignee_role_ids: currentRoleIds, target_assignee_role_ids: [targetRole.id],
+        target_assignee_role_names: [targetRole.name], reason,
+      } }
     }
     if (parsed.type === "task.delete") {
       if (!canDeleteTasks || typeof parsed.task_id !== "string" || parsed.task_id !== explicitTaskDeleteId) {
@@ -2355,6 +2390,10 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
         }>()
       : { results: [] as Array<{ id: string; name: string; nickname: string | null }> }
     const allowedUsers = allowedUsersResult.results
+    const allowedRolesResult = canAssignTasks
+      ? await env.DB.prepare("SELECT id, name FROM roles ORDER BY name LIMIT 100").all<{ id: string; name: string }>()
+      : { results: [] as Array<{ id: string; name: string }> }
+    const allowedRoles = allowedRolesResult.results
     const proposalTaskItems = (taskContext?.items ?? [])
       .filter(task => task.assigned_to_current_user || task.assigned_to_current_user_role)
     const roleCandidateRows = canAssignTasks
@@ -2385,11 +2424,12 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
         priority: task.priority,
         due_at: task.due_at,
         assignees: task.assignees,
+        assigned_roles: task.assigned_roles ?? [],
         role_member_candidates: (roleCandidatesByTask.get(task.id) ?? []).slice(0, 5),
         role_member_candidates_truncated: roleCandidateTruncationByTask.get(task.id) ?? false,
         allowed_operations: [
           ...(canEditTasks ? ["task.status.update", "task.deadline.update", "task.priority.update"] as OperationType[] : []),
-          ...(canAssignTasks ? ["task.assignees.update"] as OperationType[] : []),
+          ...(canAssignTasks ? ["task.assignees.update", "task.roles.update"] as OperationType[] : []),
           ...(canDeleteTasks ? ["task.delete"] as OperationType[] : []),
         ],
       }))
@@ -2418,6 +2458,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "自分自身の出欠変更は、対象予定名と参加・不参加・未定のいずれかを明示し、登録を依頼した場合だけ type=calendar.attendance.update の <operation_proposal> JSONを返せます。schedule.attendance 権限が必要です。JSON項目は type,event_id,status,reason です。他人の出欠は変更しません。",
       "既存予定の編集は利用者が対象予定名を明示し、変更内容を明確に依頼した場合だけ type=calendar.event.update の <operation_proposal> JSONを返せます。schedule.edit 権限が必要です。JSON項目は type,event_id,title,starts_at,ends_at,is_all_day,description,location,reason です。利用者が明示した項目だけ変更し、不明な値を推測せず、予定名が一意でない場合は確認してください。変更済みと表現せず承認提案として提示してください。",
       "既存予定の削除は利用者が対象予定名を明示し、削除を明確に依頼した場合だけ type=calendar.event.delete の <operation_proposal> JSONを返せます。schedule.delete 権限が必要です。JSON項目は type,event_id,reason です。予定名が一意でない場合は確認し、削除済みと表現せず必ず承認提案として提示してください。",
+      "担当ロールの変更は、利用者が対象タスク名と変更先ロール名を明示し、置き換えを依頼した場合だけ type=task.roles.update の <operation_proposal> JSONを返せます。tasks.assign 権限が必要です。JSON項目は type,task_id,assignee_role_ids,reason です。ロールは1つだけ指定し、他の担当者・ロールは推測で追加しません。",
       "タスクの優先度変更は type=task.priority.update と priority=low|medium|high|urgent を使います。利用者が優先度の変更先を明示した場合だけ提案してください。現在の優先度と異なる場合に限り、tasks.edit 権限で提案できます。",
       "タスク削除は利用者が対象タスク名を明示し、削除を明確に依頼した場合だけ type=task.delete の <operation_proposal> JSONを返せます。tasks.delete 権限が必要です。JSON項目は type,task_id,reason です。削除は取り消せないため、対象が一意でない場合は確認し、削除済みと表現せず必ず承認提案として提示してください。",
       "利用者が明示的にタスク変更を依頼し、対象タスク名と変更内容が一意かつ明確な場合だけ、回答末尾に <operation_proposal>...</operation_proposal> を1つ付けてください。提案は task_id・type・変更値・reason を持つJSONです。",
@@ -2473,7 +2514,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitCalendarUpdateId = isExplicitCalendarUpdateIntent(message) && explicitCalendarUpdateMatches.length === 1 ? explicitCalendarUpdateMatches[0].id : null
     const explicitCalendarAttendanceMatches = allowedCalendarEvents.filter(event => event.title.trim().length >= 2 && message.includes(event.title.trim()))
     const explicitCalendarAttendanceId = isExplicitCalendarAttendanceIntent(message) && explicitCalendarAttendanceMatches.length === 1 ? explicitCalendarAttendanceMatches[0].id : null
-    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId)
+    const explicitRoleTargetId = getExplicitTaskRoleTargetId(message, allowedRoles)
+    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId)
     const explicitTargetStatus = getExplicitTaskStatusTarget(message)
     const explicitTaskId = getExplicitTaskTargetId(message, allowedProposalTasks)
     const explicitDeadline = getExplicitTaskDeadlineTarget(message)
@@ -2489,8 +2531,10 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
           ? explicitCalendarUpdateId === proposal.event_id ? proposal : null
           : proposal?.type === "calendar.event.delete"
           ? explicitCalendarDeleteId === proposal.event_id ? proposal : null
-          : proposal?.type === "task.delete"
-            ? explicitTaskDeleteId === proposal.task_id ? proposal : null
+          : proposal?.type === "task.roles.update"
+            ? explicitTaskId === proposal.task_id && proposal.target_assignee_role_ids[0] === explicitRoleTargetId ? proposal : null
+            : proposal?.type === "task.delete"
+              ? explicitTaskDeleteId === proposal.task_id ? proposal : null
             : proposal?.type === "news.create"
           ? isExplicitNewsCreateIntent(message) ? proposal : null
           : proposal?.type === "task.create"
