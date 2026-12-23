@@ -291,7 +291,7 @@ export function analyzeMinutesTaskConsistency(
   task_title: string | null; task_scope: string | null; issue: "task_not_found" | "unassigned" | "deadline_unset" | "deadline_mismatch";
   decision_due_at: string | null; task_due_at: string | null;
 }> {
-  const normalize = (value: string | null | undefined) => String(value ?? "").toLocaleLowerCase().replace(/[\\s　]+/g, " ").trim()
+  const normalize = (value: string | null | undefined) => String(value ?? "").toLocaleLowerCase().replace(/[\s　]+/g, " ").trim()
   const commonLength = (left: string, right: string): number => {
     let previous = new Array<number>(right.length + 1).fill(0)
     let longest = 0
@@ -314,10 +314,10 @@ export function analyzeMinutesTaskConsistency(
   }> = []
   const actionable = /(までに|担当|準備|作成|提出|確認|実施|用意|対応|設置|搬入|発注|購入|完成|修正|検討|決める|行う|進める)/
   for (const minute of minutes) {
-    const decisions = String(minute.decisions ?? "").split(/[。！？!?\\n;；]+/).map(value => value.trim()).filter(value => normalize(value).length >= 5 && actionable.test(value))
+    const decisions = String(minute.decisions ?? "").split(/[。！？!?\n;；]+/).map(value => value.trim()).filter(value => normalize(value).length >= 5 && actionable.test(value))
     for (const decision of decisions) {
       const normalizedDecision = normalize(decision)
-      const dateMatch = decision.match(/(20\\d{2})[年./-](\\d{1,2})[月./-](\\d{1,2})日?/)
+      const dateMatch = decision.match(/(20\d{2})[年./-](\d{1,2})[月./-](\d{1,2})日?/)
       const decisionDueAt = dateMatch
         ? `${dateMatch[1]}-${dateMatch[2].padStart(2, "0")}-${dateMatch[3].padStart(2, "0")}`
         : null
@@ -332,11 +332,14 @@ export function analyzeMinutesTaskConsistency(
           if (task.status === "done") continue
           const hasAssignee = Boolean(task.assignees?.length || task.assigned_roles?.length)
           const taskDueAt = task.due_at?.slice(0, 10) ?? null
-          let issue: "unassigned" | "deadline_unset" | "deadline_mismatch" | null = null
-          if (!hasAssignee) issue = "unassigned"
-          else if (decisionDueAt && !taskDueAt) issue = "deadline_unset"
-          else if (decisionDueAt && taskDueAt && decisionDueAt !== taskDueAt) issue = "deadline_mismatch"
-          if (issue) results.push({ minute_id: minute.id, minute_title: minute.title, decision_excerpt: decision.slice(0, 180), task_id: task.id, task_title: task.title, task_scope: task.scope, issue, decision_due_at: decisionDueAt, task_due_at: taskDueAt })
+          const taskIssues: Array<"unassigned" | "deadline_unset" | "deadline_mismatch"> = []
+          if (!hasAssignee) taskIssues.push("unassigned")
+          if (decisionDueAt && !taskDueAt) taskIssues.push("deadline_unset")
+          else if (decisionDueAt && taskDueAt && decisionDueAt !== taskDueAt) taskIssues.push("deadline_mismatch")
+          for (const issue of taskIssues) {
+            results.push({ minute_id: minute.id, minute_title: minute.title, decision_excerpt: decision.slice(0, 180), task_id: task.id, task_title: task.title, task_scope: task.scope, issue, decision_due_at: decisionDueAt, task_due_at: taskDueAt })
+            if (results.length >= 20) return results.slice(0, 20)
+          }
         }
       }
       if (results.length >= 20) return results.slice(0, 20)
