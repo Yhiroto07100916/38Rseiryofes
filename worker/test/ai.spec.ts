@@ -3,7 +3,7 @@ declare const __D1_MIGRATIONS__: string;
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { runModelWithReadTools } from "../src/routes/ai";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { buildOperationalRecommendations, matchesRoleSpecificTaskEvidence, mergeAiSearchResultsIntoSources, extractOperationProposal, getAuthorizedContext, searchAuthorizedRecords, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent, isExplicitNewsCreateIntent, getExplicitTaskPriorityTarget } from "../src/routes/ai";
+import { buildOperationalRecommendations, findCalendarTaskTextMatches, matchesRoleSpecificTaskEvidence, mergeAiSearchResultsIntoSources, extractOperationProposal, getAuthorizedContext, searchAuthorizedRecords, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent, isExplicitNewsCreateIntent, getExplicitTaskPriorityTarget } from "../src/routes/ai";
 
 
 describe("AI search source merging", () => {
@@ -44,6 +44,32 @@ describe("AI search source merging", () => {
     expect(merged[0].items).toHaveLength(10);
     expect(merged[0].items_truncated).toBe(true);
     expect(new Set(merged[0].items?.map(item => item.id)).size).toBe(10);
+  });
+});
+
+describe("AI calendar-task text matching", () => {
+  it("suggests exact phrase overlaps only for unlinked events and open tasks", () => {
+    const matches = findCalendarTaskTextMatches(
+      [
+        { id: "event-1", title: "舞台装置の搬入", description: "大道具の搬入確認", linked_task_count: 0 },
+        { id: "event-2", title: "照明確認", description: null, linked_task_count: 1 },
+      ],
+      [
+        { id: "task-1", title: "舞台装置の搬入準備", description: null, scope: "class", status: "todo" },
+        { id: "task-2", title: "舞台装置の搬入準備完了", description: null, scope: "class", status: "done" },
+        { id: "task-3", title: "照明確認の準備", description: null, scope: "class", status: "todo" },
+      ],
+    );
+    expect(matches).toEqual([
+      expect.objectContaining({ event_id: "event-1", task_id: "task-1" }),
+    ]);
+  });
+
+  it("does not infer a relationship from short generic words", () => {
+    expect(findCalendarTaskTextMatches(
+      [{ id: "event", title: "会議", linked_task_count: 0 }],
+      [{ id: "task", title: "会議準備", scope: "class", status: "todo" }],
+    )).toEqual([]);
   });
 });
 
