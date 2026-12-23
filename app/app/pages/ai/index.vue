@@ -1425,6 +1425,9 @@ function operationEventDetail(event: AiOperationEvent) {
       return details.event_title + ' · ' + String(before.starts_at ?? '') + ' → ' + String(after.starts_at ?? '')
     }
   }
+  if (typeof details.news_title === 'string' && typeof details.action === 'string') {
+    return details.news_title + ' · ' + (details.action === 'news.delete' ? 'お知らせを削除' : 'お知らせを更新')
+  }
   if (typeof details.submission_title === 'string' && typeof details.action === 'string') {
     const actions: Record<string, string> = { ready_to_submit: '提出待ち', start_review: '確認開始', request_changes: '修正依頼', complete: '完了', cancel: '取消' }
     return details.submission_title + ' · ' + String(details.from_status ?? '') + ' → ' + (actions[details.action] ?? details.action)
