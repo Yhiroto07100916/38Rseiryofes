@@ -2774,6 +2774,19 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       .filter(task => task.allowed_operations.length > 0)
 
 
+    const allowedMinutes = canEditMinutes || canDeleteMinutes
+      ? (await env.DB.prepare("SELECT id, title, meeting_at, location, attendees, absentees, agenda, discussion, decisions, next_meeting_at FROM minutes ORDER BY meeting_at DESC LIMIT 10").all<{ id: string; title: string; meeting_at: string; location: string | null; attendees: string; absentees: string; agenda: string; discussion: string; decisions: string; next_meeting_at: string | null }>()).results
+      : []
+    const allowedReimbursements = canApproveAccounting
+      ? (await env.DB.prepare("SELECT rr.id, r.store_name, rr.amount, rr.status, rr.note FROM receipt_reimbursements rr INNER JOIN receipts r ON r.id = rr.receipt_id WHERE rr.status = 'pending' ORDER BY rr.created_at DESC LIMIT 20").all<{ id: string; store_name: string; amount: number; status: string; note: string | null }>()).results
+      : []
+    const allowedBudgetItems = canCreateAccounting
+      ? (await env.DB.prepare("SELECT bi.id, bi.name FROM budget_items bi INNER JOIN budgets b ON b.id = bi.budget_id WHERE b.id = (SELECT id FROM budgets ORDER BY updated_at DESC, id DESC LIMIT 1) ORDER BY bi.name LIMIT 100").all<{ id: string; name: string }>()).results
+      : []
+    const allowedScripts = canEditScripts
+      ? (await env.DB.prepare("SELECT id, title, description FROM scripts ORDER BY updated_at DESC LIMIT 10").all<{ id: string; title: string; description: string | null }>()).results
+      : []
+
     const systemMessage = [
       "あなたは38R星陵祭準備サイトのAI運営パートナーです。日本語で、具体的かつ簡潔に回答してください。",
       "次のJSONは、この利用者の現在の権限で参照できた情報だけです。JSONに含まれない情報は参照できません。",
@@ -2878,22 +2891,10 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitSubmissionAction = getExplicitSubmissionAction(message)
     const namedSubmissionMatches = allowedSubmissions.filter(submission => submission.title.trim().length >= 2 && message.includes(submission.title.trim()))
     const explicitSubmissionId = namedSubmissionMatches.length === 1 ? namedSubmissionMatches[0].id : null
-    const allowedMinutes = canEditMinutes || canDeleteMinutes
-      ? (await env.DB.prepare("SELECT id, title, meeting_at, location, attendees, absentees, agenda, discussion, decisions, next_meeting_at FROM minutes ORDER BY meeting_at DESC LIMIT 10").all<{ id: string; title: string; meeting_at: string; location: string | null; attendees: string; absentees: string; agenda: string; discussion: string; decisions: string; next_meeting_at: string | null }>()).results
-      : []
     const namedMinutesUpdateMatches = allowedMinutes.filter(item => item.title.trim().length >= 2 && message.includes(item.title.trim()))
     const explicitMinutesUpdateId = isExplicitMinutesUpdateIntent(message) && namedMinutesUpdateMatches.length === 1 ? namedMinutesUpdateMatches[0].id : null
     const namedMinutesDeleteMatches = allowedMinutes.filter(item => item.title.trim().length >= 2 && message.includes(item.title.trim()))
     const explicitMinutesDeleteId = isExplicitMinutesDeleteIntent(message) && namedMinutesDeleteMatches.length === 1 ? namedMinutesDeleteMatches[0].id : null
-    const allowedReimbursements = canApproveAccounting
-      ? (await env.DB.prepare("SELECT rr.id, r.store_name, rr.amount, rr.status, rr.note FROM receipt_reimbursements rr INNER JOIN receipts r ON r.id = rr.receipt_id WHERE rr.status = 'pending' ORDER BY rr.created_at DESC LIMIT 20").all<{ id: string; store_name: string; amount: number; status: string; note: string | null }>()).results
-      : []
-    const allowedBudgetItems = canCreateAccounting
-      ? (await env.DB.prepare("SELECT bi.id, bi.name FROM budget_items bi INNER JOIN budgets b ON b.id = bi.budget_id WHERE b.id = (SELECT id FROM budgets ORDER BY updated_at DESC, id DESC LIMIT 1) ORDER BY bi.name LIMIT 100").all<{ id: string; name: string }>()).results
-      : []
-    const allowedScripts = canEditScripts
-      ? (await env.DB.prepare("SELECT id, title, description FROM scripts ORDER BY updated_at DESC LIMIT 10").all<{ id: string; title: string; description: string | null }>()).results
-      : []
     const namedScriptUpdateMatches = allowedScripts.filter(item => item.title.trim().length >= 2 && message.includes(item.title.trim()))
     const explicitScriptUpdateId = isExplicitScriptUpdateIntent(message) && namedScriptUpdateMatches.length === 1 ? namedScriptUpdateMatches[0].id : null
     const namedScriptDeleteMatches = allowedScripts.filter(item => item.title.trim().length >= 2 && message.includes(item.title.trim()))
