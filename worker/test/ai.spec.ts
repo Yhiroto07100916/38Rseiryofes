@@ -3,7 +3,7 @@ declare const __D1_MIGRATIONS__: string;
 import { applyD1Migrations, env, SELF } from "cloudflare:test";
 import { runModelWithReadTools } from "../src/routes/ai";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { buildOperationalRecommendations, findCalendarTaskTextMatches, matchesRoleSpecificTaskEvidence, mergeAiSearchResultsIntoSources, extractOperationProposal, getAuthorizedContext, searchAuthorizedRecords, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent, isExplicitNewsCreateIntent, getExplicitTaskPriorityTarget } from "../src/routes/ai";
+import { buildOperationalRecommendations, findCalendarTaskTextMatches, findMinutesTaskTextMatches, matchesRoleSpecificTaskEvidence, mergeAiSearchResultsIntoSources, extractOperationProposal, getAuthorizedContext, searchAuthorizedRecords, getRoleMemberCandidates, getExplicitTaskAssigneeTarget, getExplicitTaskDeadlineTarget, getExplicitTaskStatusTarget, getExplicitTaskTargetId, isExplicitCalendarCreateIntent, isExplicitTaskCreateIntent, isExplicitNewsCreateIntent, getExplicitTaskPriorityTarget } from "../src/routes/ai";
 
 
 describe("AI search source merging", () => {
@@ -44,6 +44,33 @@ describe("AI search source merging", () => {
     expect(merged[0].items).toHaveLength(10);
     expect(merged[0].items_truncated).toBe(true);
     expect(new Set(merged[0].items?.map(item => item.id)).size).toBe(10);
+  });
+});
+
+describe("AI minutes-task text matching", () => {
+  it("matches decision phrases to open tasks and excludes completed tasks", () => {
+    const matches = findMinutesTaskTextMatches(
+      [{ id: "minute-1", title: "制作会議", decisions: "舞台装置の搬入は前日までに完了する。照明の確認を行う。" }],
+      [
+        { id: "task-1", title: "舞台装置の搬入準備", description: null, scope: "class", status: "todo" },
+        { id: "task-2", title: "照明の確認作業", description: null, scope: "class", status: "done" },
+        { id: "task-3", title: "衣装の採寸", description: null, scope: "class", status: "todo" },
+      ],
+    );
+    expect(matches).toEqual([
+      expect.objectContaining({ minute_id: "minute-1", task_id: "task-1", minute_title: "制作会議" }),
+    ]);
+  });
+
+  it("ignores short generic overlaps and empty decision text", () => {
+    expect(findMinutesTaskTextMatches(
+      [{ id: "minute", title: "会議", decisions: "確認する。" }],
+      [{ id: "task", title: "確認作業", scope: "class", status: "todo" }],
+    )).toEqual([]);
+    expect(findMinutesTaskTextMatches(
+      [{ id: "minute", title: "会議", decisions: null }],
+      [{ id: "task", title: "舞台装置の準備", scope: "class", status: "todo" }],
+    )).toEqual([]);
   });
 });
 
