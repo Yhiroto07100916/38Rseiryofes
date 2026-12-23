@@ -415,6 +415,17 @@
                   </div>
                 </v-card>
                 <v-btn
+                  v-if="message.role === 'assistant' && voiceOutputSupported"
+                  size="x-small"
+                  variant="text"
+                  color="secondary"
+                  :prepend-icon="speakingMessageId === message.id ? 'mdi-stop' : 'mdi-volume-high'"
+                  class="mt-1"
+                  @click="speakMessage(message)"
+                >
+                  {{ speakingMessageId === message.id ? '読み上げを停止' : '回答を読み上げ' }}
+                </v-btn>
+                <v-btn
                   v-if="message.role === 'assistant' && activeConversationId"
                   size="x-small"
                   variant="text"
@@ -718,6 +729,17 @@
                 @keydown.meta.enter.prevent="sendMessage"
               />
               <v-btn
+                v-if="voiceInputSupported"
+                :color="isListening ? 'error' : 'secondary'"
+                :icon="isListening ? 'mdi-stop' : 'mdi-microphone'"
+                size="large"
+                variant="tonal"
+                rounded="lg"
+                :disabled="loading"
+                :aria-label="isListening ? '音声入力を停止' : '音声入力を開始'"
+                @click="toggleVoiceInput"
+              />
+              <v-btn
                 color="primary"
                 icon="mdi-send"
                 size="large"
@@ -730,6 +752,7 @@
             </div>
             <div class="text-caption text-medium-emphasis mt-2">
               Enterで改行・⌘EnterまたはCtrl+Enterで送信
+              <span v-if="voiceInputChecked && !voiceInputSupported"> · このブラウザは音声入力に対応していません</span>
             </div>
           </div>
         </v-card>
@@ -812,7 +835,23 @@
 
 <script setup lang="ts">
 import { jstDateKey } from '~/utils/jst'
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+
+interface SpeechRecognitionAlternativeLike { transcript: string }
+interface SpeechRecognitionResultLike extends ArrayLike<SpeechRecognitionAlternativeLike> { isFinal: boolean }
+interface SpeechRecognitionEventLike { resultIndex: number; results: ArrayLike<SpeechRecognitionResultLike> }
+interface SpeechRecognitionLike {
+  lang: string
+  interimResults: boolean
+  continuous: boolean
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null
+  onerror: (() => void) | null
+  onend: (() => void) | null
+  start(): void
+  stop(): void
+}
+type SpeechRecognitionConstructor = new () => SpeechRecognitionLike
+type SpeechRecognitionWindow = Window & { SpeechRecognition?: SpeechRecognitionConstructor; webkitSpeechRecognition?: SpeechRecognitionConstructor }
 
 type AiOperationProposal =
   | {
@@ -1088,6 +1127,12 @@ function sourcesForRecommendation(recommendation: AiRecommendation): AiSource[] 
   return sources.value.filter(source => recommendation.source_types.includes(source.type))
 }
 const draft = ref('')
+const voiceInputChecked = ref(false)
+const voiceInputSupported = ref(false)
+const voiceOutputSupported = ref(false)
+const isListening = ref(false)
+const speakingMessageId = ref<string | null>(null)
+let speechRecognition: SpeechRecognitionLike | null = null
 const loading = ref(false)
 const errorMessage = ref('')
 const messageContainer = ref<HTMLElement | null>(null)
@@ -1882,6 +1927,89 @@ async function scrollToBottom() {
     messageContainer.value.scrollTop = messageContainer.value.scrollHeight
   }
 }
+
+function startVoiceInput() {
+  if (!voiceInputSupported.value || loading.value) return
+  const speechWindow = window as SpeechRecognitionWindow
+  const Recognition = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition
+  if (!Recognition) {
+    voiceInputSupported.value = false
+    return
+  }
+  try {
+    speechRecognition?.stop()
+    const recognition = new Recognition()
+    recognition.lang = 'ja-JP'
+    recognition.interimResults = false
+    recognition.continuous = false
+    recognition.onresult = (event) => {
+      const transcripts: string[] = []
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        const result = event.results[index]
+        if (result?.isFinal && result[0]?.transcript) transcripts.push(result[0].transcript.trim())
+      }
+      if (transcripts.length) draft.value = [draft.value.trim(), transcripts.join(' ')].filter(Boolean).join(' ')
+    }
+    recognition.onerror = () => {
+      errorMessage.value = '音声入力を利用できませんでした。マイクの許可とブラウザ設定を確認してください。'
+      isListening.value = false
+    }
+    recognition.onend = () => {
+      isListening.value = false
+      if (speechRecognition === recognition) speechRecognition = null
+    }
+    speechRecognition = recognition
+    isListening.value = true
+    recognition.start()
+  } catch {
+    isListening.value = false
+    speechRecognition = null
+    errorMessage.value = '音声入力を開始できませんでした。'
+  }
+}
+
+function stopVoiceInput() {
+  try { speechRecognition?.stop() } catch { /* recognition may already be stopped */ }
+  speechRecognition = null
+  isListening.value = false
+}
+
+function toggleVoiceInput() {
+  if (isListening.value) stopVoiceInput()
+  else startVoiceInput()
+}
+
+function stopSpeaking() {
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel()
+  speakingMessageId.value = null
+}
+
+function speakMessage(message: AiMessage) {
+  if (!voiceOutputSupported.value || message.role !== 'assistant' || !message.content.trim()) return
+  if (speakingMessageId.value === message.id) {
+    stopSpeaking()
+    return
+  }
+  stopSpeaking()
+  const utterance = new SpeechSynthesisUtterance(message.content)
+  utterance.lang = 'ja-JP'
+  utterance.onstart = () => { speakingMessageId.value = message.id }
+  utterance.onend = () => { if (speakingMessageId.value === message.id) speakingMessageId.value = null }
+  utterance.onerror = () => { if (speakingMessageId.value === message.id) speakingMessageId.value = null }
+  window.speechSynthesis.speak(utterance)
+}
+
+onMounted(() => {
+  const speechWindow = window as SpeechRecognitionWindow
+  voiceInputSupported.value = Boolean(speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition)
+  voiceOutputSupported.value = 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined'
+  voiceInputChecked.value = true
+})
+
+onUnmounted(() => {
+  stopVoiceInput()
+  stopSpeaking()
+})
 
 async function sendMessage() {
   const message = draft.value.trim()
