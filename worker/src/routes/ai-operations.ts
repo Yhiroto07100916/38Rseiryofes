@@ -203,6 +203,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     entity_type?: unknown
     entity_id?: unknown
     parent_id?: unknown
+    user_id?: unknown
     scene_id?: unknown
     block_id?: unknown
     purchased_at?: unknown
@@ -712,7 +713,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     const scriptId = body.script_id.trim()
     const entityType = body.entity_type as "act" | "scene" | "character"
     const parentId = body.parent_id === undefined || body.parent_id === null || body.parent_id === "" ? null : typeof body.parent_id === "string" ? body.parent_id.trim() : undefined
-    if (parentId === undefined || (entityType === "scene" ? !parentId : parentId !== null)) return jsonError("Invalid script structure parent", 400)
+    if (parentId === undefined || ((entityType === "scene" || entityType === "cast") ? !parentId : parentId !== null)) return jsonError("Invalid script structure parent", 400)
     const script = await env.DB.prepare("SELECT id FROM scripts WHERE id = ?").bind(scriptId).first<{ id: string }>()
     if (!script) return jsonError("Script not found", 404)
     let parentUpdatedAt: string | null = null
@@ -722,6 +723,18 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       if (!parent) return jsonError("Parent act not found", 404)
       parentUpdatedAt = parent.updated_at
       const order = await env.DB.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM script_scenes WHERE act_id = ?").bind(parentId).first<{ next_order: number }>()
+      sortOrder = Number(order?.next_order ?? 0)
+    } else if (entityType === "cast") {
+      const parent = await env.DB.prepare("SELECT id, updated_at FROM script_characters WHERE id = ? AND script_id = ?").bind(parentId, scriptId).first<{ id: string; updated_at: string }>()
+      if (!parent) return jsonError("Parent character not found", 404)
+      parentUpdatedAt = parent.updated_at
+      const userId = typeof body.user_id === "string" ? body.user_id.trim() : ""
+      if (!userId) return jsonError("Cast user_id is required", 400)
+      const user = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(userId).first<{ id: string }>()
+      if (!user) return jsonError("Cast user not found", 404)
+      const existing = await env.DB.prepare("SELECT id FROM script_casts WHERE character_id = ? AND user_id = ?").bind(parentId, userId).first<{ id: string }>()
+      if (existing) return jsonError("Cast already assigned", 409)
+      const order = await env.DB.prepare("SELECT COALESCE(MAX(cast_order), -1) + 1 AS next_order FROM script_casts WHERE character_id = ?").bind(parentId).first<{ next_order: number }>()
       sortOrder = Number(order?.next_order ?? 0)
     } else if (entityType === "act") {
       const order = await env.DB.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM script_acts WHERE script_id = ?").bind(scriptId).first<{ next_order: number }>()
@@ -733,7 +746,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     const resourceId = crypto.randomUUID()
     const id = crypto.randomUUID()
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
-    const payload = { entity_type: entityType, script_id: scriptId, parent_id: parentId, title: body.title.trim(), description: typeof body.description === "string" && body.description.trim() ? body.description.trim() : null, sort_order: sortOrder }
+    const payload = { entity_type: entityType, script_id: scriptId, parent_id: parentId, title: entityType === "cast" ? null : body.title.trim(), user_id: entityType === "cast" ? String(body.user_id).trim() : null, description: typeof body.description === "string" && body.description.trim() ? body.description.trim() : null, sort_order: sortOrder }
     const expected = { entity_must_not_exist: true, parent_updated_at: parentUpdatedAt }
     await env.DB.batch([
       env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, sourceMessageId, operationType, resourceId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
@@ -743,24 +756,37 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
   }
 
   if (operationType === "script.structure.update" || operationType === "script.structure.delete") {
-    if (typeof body.script_id !== "string" || !body.script_id.trim() || !["act", "scene", "character"].includes(String(body.entity_type)) || typeof body.entity_id !== "string" || !body.entity_id.trim()) return jsonError("Invalid script structure target", 400)
+    if (typeof body.script_id !== "string" || !body.script_id.trim() || !["act", "scene", "character", "cast"].includes(String(body.entity_type)) || typeof body.entity_id !== "string" || !body.entity_id.trim()) return jsonError("Invalid script structure target", 400)
     const scriptId = body.script_id.trim()
     const entityType = body.entity_type as "act" | "scene" | "character"
     const entityId = body.entity_id.trim()
     const current = entityType === "act"
-      ? await env.DB.prepare("SELECT id, script_id, NULL AS parent_id, title AS name, description, sort_order, updated_at FROM script_acts WHERE id = ? AND script_id = ?").bind(entityId, scriptId).first<{ id: string; script_id: string; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string }>()
+      ? await env.DB.prepare("SELECT id, script_id, NULL AS parent_id, title AS name, description, sort_order, updated_at, NULL AS user_id FROM script_acts WHERE id = ? AND script_id = ?").bind(entityId, scriptId).first<{ id: string; script_id: string; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string; user_id: string | null }>()
       : entityType === "scene"
-        ? await env.DB.prepare("SELECT sc.id, a.script_id, sc.act_id AS parent_id, sc.title AS name, sc.description, sc.sort_order, sc.updated_at FROM script_scenes sc INNER JOIN script_acts a ON a.id = sc.act_id WHERE sc.id = ? AND a.script_id = ?").bind(entityId, scriptId).first<{ id: string; script_id: string; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string }>()
-        : await env.DB.prepare("SELECT id, script_id, NULL AS parent_id, name, description, sort_order, updated_at FROM script_characters WHERE id = ? AND script_id = ?").bind(entityId, scriptId).first<{ id: string; script_id: string; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string }>()
+        ? await env.DB.prepare("SELECT sc.id, a.script_id, sc.act_id AS parent_id, sc.title AS name, sc.description, sc.sort_order, sc.updated_at, NULL AS user_id FROM script_scenes sc INNER JOIN script_acts a ON a.id = sc.act_id WHERE sc.id = ? AND a.script_id = ?").bind(entityId, scriptId).first<{ id: string; script_id: string; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string; user_id: string | null }>()
+        : entityType === "character"
+          ? await env.DB.prepare("SELECT id, script_id, NULL AS parent_id, name, description, sort_order, updated_at, NULL AS user_id FROM script_characters WHERE id = ? AND script_id = ?").bind(entityId, scriptId).first<{ id: string; script_id: string; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string; user_id: string | null }>()
+          : await env.DB.prepare("SELECT sc.id, c.script_id, sc.character_id AS parent_id, u.name, NULL AS description, sc.cast_order AS sort_order, sc.created_at AS updated_at, sc.user_id FROM script_casts sc INNER JOIN script_characters c ON c.id = sc.character_id INNER JOIN users u ON u.id = sc.user_id WHERE sc.id = ? AND c.script_id = ?").bind(entityId, scriptId).first<{ id: string; script_id: string; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string; user_id: string | null }>()
     if (!current) return jsonError("Script structure item not found", 404)
     let payload: Record<string, unknown> = {}
     if (operationType === "script.structure.update") {
-      const title = body.title === undefined ? current.name : typeof body.title === "string" ? body.title.trim() : ""
-      const description = body.description === undefined ? current.description : body.description === null ? null : typeof body.description === "string" ? body.description.trim() || null : undefined
-      if (!title || title.length > 200 || description === undefined || (typeof description === "string" && description.length > 2000) || (title === current.name && description === current.description)) return jsonError("Invalid script structure update", 400)
-      payload = { title, description }
+      if (entityType === "cast") {
+        const userId = typeof body.user_id === "string" ? body.user_id.trim() : ""
+        if (!userId) return jsonError("Cast user_id is required", 400)
+        const user = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(userId).first<{ id: string }>()
+        if (!user) return jsonError("Cast user not found", 404)
+        const duplicate = await env.DB.prepare("SELECT id FROM script_casts WHERE character_id = ? AND user_id = ? AND id <> ?").bind(current.parent_id, userId, entityId).first<{ id: string }>()
+        if (duplicate) return jsonError("Cast already assigned", 409)
+        if (current.user_id === userId) return jsonError("Cast is already assigned to this user", 409)
+        payload = { user_id: userId }
+      } else {
+        const title = body.title === undefined ? current.name : typeof body.title === "string" ? body.title.trim() : ""
+        const description = body.description === undefined ? current.description : body.description === null ? null : typeof body.description === "string" ? body.description.trim() || null : undefined
+        if (!title || title.length > 200 || description === undefined || (typeof description === "string" && description.length > 2000) || (title === current.name && description === current.description)) return jsonError("Invalid script structure update", 400)
+        payload = { title, description }
+      }
     }
-    const expected = { entity_type: entityType, script_id: current.script_id, parent_id: current.parent_id, name: current.name, description: current.description, sort_order: current.sort_order, updated_at: current.updated_at }
+    const expected = { entity_type: entityType, script_id: current.script_id, parent_id: current.parent_id, name: current.name, user_id: current.user_id, description: current.description, sort_order: current.sort_order, updated_at: current.updated_at }
     const id = crypto.randomUUID()
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
     await env.DB.batch([
