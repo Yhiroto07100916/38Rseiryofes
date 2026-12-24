@@ -85,7 +85,7 @@ function foldIcsLine(line: string): string {
     }
   }
   chunks.push(current)
-  return chunks.join("\\r\\n")
+  return chunks.join("\r\n")
 }
 
 function toIcsDate(value: string): string | null {
@@ -150,7 +150,7 @@ function eventBlock(input: {
     lines.push(`LOCATION:${escapeIcs(input.location)}`)
   }
   lines.push("END:VEVENT")
-  return lines.join("\r\n")
+  return lines.map(foldIcsLine).join("\r\n")
 }
 
 async function calendarResponse(blocks: Array<string | null>, request: Request): Promise<Response> {
