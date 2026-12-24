@@ -45,7 +45,7 @@ export async function getRoleMemberCandidates(
   return result.results
 }
 
-type ScriptStructureType = "act" | "scene" | "character"
+type ScriptStructureType = "act" | "scene" | "character" | "cast"
 
 type AiOperationProposal =
   | {
@@ -55,6 +55,7 @@ type AiOperationProposal =
       entity_type: ScriptStructureType
       parent_id: string | null
       entity_name: string
+      user_id: string | null
       description: string | null
       reason: string
     }
@@ -67,6 +68,7 @@ type AiOperationProposal =
       parent_id: string | null
       current_name: string
       target_name: string
+      target_user_id: string | null
       current_description: string | null
       target_description: string | null
       reason: string
@@ -1062,6 +1064,7 @@ export function extractOperationProposal(
   allowedScriptStructure: Array<{ id: string; script_id: string; script_title: string; entity_type: ScriptStructureType; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string }> = [],
   explicitScriptStructureId: string | null = null,
   explicitScriptStructureCreateType: ScriptStructureType | null = null,
+  allowedScriptCastUsers: Array<{ id: string; name: string; nickname: string | null }> = [],
   explicitScriptStructureAction: "update" | "delete" | null = null,
 ): { answer: string; proposal: AiOperationProposal | null } {
   const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
@@ -1101,6 +1104,7 @@ export function extractOperationProposal(
       entity_id?: unknown
       parent_id?: unknown
       entity_name?: unknown
+      user_id?: unknown
       receipt_id?: unknown
       action?: unknown
       note?: unknown
@@ -1237,10 +1241,13 @@ export function extractOperationProposal(
       const parentId = parsed.parent_id === null || parsed.parent_id === undefined ? null : typeof parsed.parent_id === "string" ? parsed.parent_id : undefined
       if (parentId === undefined || (entityType !== "scene" && parentId !== null)) return { answer: cleanAnswer, proposal: null }
       if (entityType === "scene" && !allowedScriptStructure.some(item => item.id === parentId && item.script_id === script.id && item.entity_type === "act" && message.includes(item.name))) return { answer: cleanAnswer, proposal: null }
-      const entityName = typeof parsed.entity_name === "string" ? parsed.entity_name.trim() : ""
+      if (entityType === "cast" && !allowedScriptStructure.some(item => item.id === parentId && item.script_id === script.id && item.entity_type === "character" && message.includes(item.name))) return { answer: cleanAnswer, proposal: null }
+      const castUser = entityType === "cast" ? allowedScriptCastUsers.find(item => item.id === parsed.user_id && message.includes(item.name)) : null
+      if (entityType === "cast" && !castUser) return { answer: cleanAnswer, proposal: null }
+      const entityName = entityType === "cast" ? castUser!.name : typeof parsed.entity_name === "string" ? parsed.entity_name.trim() : ""
       const description = parsed.description === null || parsed.description === undefined ? null : typeof parsed.description === "string" ? parsed.description.trim() || null : undefined
       if (!entityName || entityName.length > 200 || description === undefined || (typeof description === "string" && description.length > 2000)) return { answer: cleanAnswer, proposal: null }
-      return { answer: cleanAnswer, proposal: { type: "script.structure.create", script_id: script.id, script_title: script.title, entity_type: entityType, parent_id: parentId, entity_name: entityName, description, reason } }
+      return { answer: cleanAnswer, proposal: { type: "script.structure.create", script_id: script.id, script_title: script.title, entity_type: entityType, parent_id: parentId, entity_name: entityName, user_id: castUser?.id ?? null, description, reason } }
     }
     if (parsed.type === "script.structure.update" || parsed.type === "script.structure.delete") {
       if (!canEditScripts || typeof parsed.entity_id !== "string" || parsed.entity_id !== explicitScriptStructureId || explicitScriptStructureAction !== (parsed.type === "script.structure.update" ? "update" : "delete")) return { answer: cleanAnswer, proposal: null }
@@ -1249,10 +1256,12 @@ export function extractOperationProposal(
       if (parsed.type === "script.structure.delete") {
         return { answer: cleanAnswer, proposal: { type: "script.structure.delete", script_id: entity.script_id, script_title: entity.script_title, entity_type: entity.entity_type, entity_id: entity.id, parent_id: entity.parent_id, entity_name: entity.name, description: entity.description, reason } }
       }
-      const targetName = typeof parsed.entity_name === "string" ? parsed.entity_name.trim() : entity.name
-      const targetDescription = parsed.description === null || parsed.description === undefined ? entity.description : typeof parsed.description === "string" ? parsed.description.trim() || null : undefined
+      const targetCastUser = entity.entity_type === "cast" ? allowedScriptCastUsers.find(item => item.id === parsed.user_id && message.includes(item.name)) : null
+      if (entity.entity_type === "cast" && !targetCastUser) return { answer: cleanAnswer, proposal: null }
+      const targetName = entity.entity_type === "cast" ? targetCastUser!.name : typeof parsed.entity_name === "string" ? parsed.entity_name.trim() : entity.name
+      const targetDescription = entity.entity_type === "cast" ? null : parsed.description === null || parsed.description === undefined ? entity.description : typeof parsed.description === "string" ? parsed.description.trim() || null : undefined
       if (!targetName || targetName.length > 200 || targetDescription === undefined || (typeof targetDescription === "string" && targetDescription.length > 2000) || (targetName === entity.name && targetDescription === entity.description)) return { answer: cleanAnswer, proposal: null }
-      return { answer: cleanAnswer, proposal: { type: "script.structure.update", script_id: entity.script_id, script_title: entity.script_title, entity_type: entity.entity_type, entity_id: entity.id, parent_id: entity.parent_id, current_name: entity.name, target_name: targetName, current_description: entity.description, target_description: targetDescription, reason } }
+      return { answer: cleanAnswer, proposal: { type: "script.structure.update", script_id: entity.script_id, script_title: entity.script_title, entity_type: entity.entity_type, entity_id: entity.id, parent_id: entity.parent_id, current_name: entity.name, target_name: targetName, target_user_id: targetCastUser?.id ?? null, current_description: entity.description, target_description: targetDescription, reason } }
     }
     if (parsed.type === "script.block.update") {
       if (!canEditScripts || typeof parsed.block_id !== "string" || parsed.block_id !== explicitScriptBlockId || typeof parsed.script_id !== "string" || typeof parsed.scene_id !== "string" || typeof parsed.content !== "string" || !parsed.content.trim() || parsed.content.length > 20000) return { answer: cleanAnswer, proposal: null }
