@@ -11,7 +11,7 @@ const VALID_TASK_PRIORITIES = ["low", "medium", "high", "urgent"] as const
 
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = typeof VALID_TASK_PRIORITIES[number]
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "decision.update" | "decision.delete" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete"
 
 export interface AiRoleMemberCandidateRow {
   task_id: string
@@ -48,6 +48,30 @@ export async function getRoleMemberCandidates(
 type ScriptStructureType = "act" | "scene" | "character" | "cast"
 
 type AiOperationProposal =
+  | {
+      type: "decision.update"
+      decision_id: string
+      decision_title: string
+      current_title: string
+      target_title: string
+      current_content: string
+      target_content: string
+      current_rationale: string | null
+      target_rationale: string | null
+      current_decided_at: string
+      target_decided_at: string
+      current_decision_maker: string | null
+      target_decision_maker: string | null
+      current_meeting_name: string | null
+      target_meeting_name: string | null
+      reason: string
+    }
+  | {
+      type: "decision.delete"
+      decision_id: string
+      decision_title: string
+      reason: string
+    }
   | {
       type: "decision.create"
       title: string
@@ -1048,6 +1072,11 @@ export function extractOperationProposal(
   explicitRoleTargetId: string | null = null,
   canCreateMinutes = false,
   canCreateDecisions = false,
+  allowedDecisions: Array<{ id: string; title: string; content: string; rationale: string | null; decided_at: string; decision_maker: string | null; meeting_name: string | null; updated_at: string }> = [],
+  canEditDecisions = false,
+  canDeleteDecisions = false,
+  explicitDecisionUpdateId: string | null = null,
+  explicitDecisionDeleteId: string | null = null,
   allowedSubmissions: Array<{ id: string; title: string; status: string }> = [],
   canEditSubmissions = false,
   canReviewSubmissions = false,
@@ -1134,6 +1163,7 @@ export function extractOperationProposal(
       decided_at?: unknown
       decision_maker?: unknown
       meeting_name?: unknown
+      decision_id?: unknown
       starts_at?: unknown
       ends_at?: unknown
       is_all_day?: unknown
@@ -1347,6 +1377,26 @@ export function extractOperationProposal(
       const note = typeof parsed.note === "string" ? parsed.note.trim() : ""
       if (!requiredPermission || !allowedTransitions[parsed.action]?.includes(submission.status) || (parsed.action === "request_changes" && !note) || note.length > 2000) return { answer: cleanAnswer, proposal: null }
       return { answer: cleanAnswer, proposal: { type: "submission.status.update", submission_id: submission.id, submission_title: submission.title, current_status: submission.status, action: parsed.action as "ready_to_submit" | "start_review" | "request_changes" | "complete" | "cancel", note, reason } }
+    }
+    if (parsed.type === "decision.update") {
+      if (!canEditDecisions || typeof parsed.decision_id !== "string" || parsed.decision_id !== explicitDecisionUpdateId) return { answer: cleanAnswer, proposal: null }
+      const decision = allowedDecisions.find(item => item.id === parsed.decision_id)
+      if (!decision) return { answer: cleanAnswer, proposal: null }
+      const title = parsed.title === undefined ? decision.title : typeof parsed.title === "string" ? parsed.title.trim() : ""
+      const content = parsed.content === undefined ? decision.content : typeof parsed.content === "string" ? parsed.content.trim() : ""
+      const rationale = parsed.rationale === undefined ? decision.rationale : parsed.rationale === null ? null : typeof parsed.rationale === "string" ? parsed.rationale.trim() || null : undefined
+      const decidedAt = parsed.decided_at === undefined ? decision.decided_at : typeof parsed.decided_at === "string" ? parsed.decided_at : ""
+      const decisionMaker = parsed.decision_maker === undefined ? decision.decision_maker : parsed.decision_maker === null ? null : typeof parsed.decision_maker === "string" ? parsed.decision_maker.trim() || null : undefined
+      const meetingName = parsed.meeting_name === undefined ? decision.meeting_name : parsed.meeting_name === null ? null : typeof parsed.meeting_name === "string" ? parsed.meeting_name.trim() || null : undefined
+      if (!title || title.length > 200 || !content || content.length > 20000 || rationale === undefined || (typeof rationale === "string" && rationale.length > 20000) || !decidedAt || !Number.isFinite(Date.parse(decidedAt)) || decisionMaker === undefined || (typeof decisionMaker === "string" && decisionMaker.length > 100) || meetingName === undefined || (typeof meetingName === "string" && meetingName.length > 200)) return { answer: cleanAnswer, proposal: null }
+      if (title === decision.title && content === decision.content && rationale === decision.rationale && decidedAt === decision.decided_at && decisionMaker === decision.decision_maker && meetingName === decision.meeting_name) return { answer: cleanAnswer, proposal: null }
+      return { answer: cleanAnswer, proposal: { type: "decision.update", decision_id: decision.id, decision_title: decision.title, current_title: decision.title, target_title: title, current_content: decision.content, target_content: content, current_rationale: decision.rationale, target_rationale: rationale, current_decided_at: decision.decided_at, target_decided_at: decidedAt, current_decision_maker: decision.decision_maker, target_decision_maker: decisionMaker, current_meeting_name: decision.meeting_name, target_meeting_name: meetingName, reason } }
+    }
+    if (parsed.type === "decision.delete") {
+      if (!canDeleteDecisions || typeof parsed.decision_id !== "string" || parsed.decision_id !== explicitDecisionDeleteId) return { answer: cleanAnswer, proposal: null }
+      const decision = allowedDecisions.find(item => item.id === parsed.decision_id)
+      if (!decision) return { answer: cleanAnswer, proposal: null }
+      return { answer: cleanAnswer, proposal: { type: "decision.delete", decision_id: decision.id, decision_title: decision.title, reason } }
     }
     if (parsed.type === "decision.create") {
       if (!canCreateDecisions || typeof parsed.title !== "string" || !parsed.title.trim() || parsed.title.trim().length > 200 || typeof parsed.content !== "string" || !parsed.content.trim() || parsed.content.trim().length > 20000 || typeof parsed.decided_at !== "string" || !Number.isFinite(Date.parse(parsed.decided_at))) return { answer: cleanAnswer, proposal: null }
