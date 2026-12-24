@@ -456,6 +456,7 @@
                     <div v-if="message.operation_proposal.type === 'accounting.receipt.update'" class="text-caption text-medium-emphasis mt-1">
                       <div>店舗：{{ message.operation_proposal.current_store_name }} → {{ message.operation_proposal.target_store_name }}</div>
                       <div>購入日：{{ message.operation_proposal.purchased_at }}</div>
+                      <div>支払方法：{{ message.operation_proposal.payment_method === 'advance' ? '立替払い（本人）' : '予算払い' }}</div>
                       <div>商品：{{ message.operation_proposal.items.map(item => item.name + ' × ' + item.quantity).join('、') }}</div>
                     </div>
                     <div v-if="message.operation_proposal.type === 'accounting.reimbursement.update'" class="text-caption text-medium-emphasis mt-1">
@@ -924,6 +925,7 @@ type AiOperationProposal =
       type: 'accounting.receipt.create'
       purchased_at: string
       store_name: string
+      payment_method: 'budget' | 'advance'
       description: string | null
       items: Array<{ budget_item_id: string | null; name: string; unit_price: number; quantity: number; discount_rate: number; tax_rate: number; price_type: 'tax_included' | 'tax_excluded' | 'unknown' }>
       reason: string
@@ -1413,7 +1415,7 @@ function proposalSummary(proposal: AiOperationProposal) {
   if (proposal.type === 'accounting.receipt.delete') return '購入記録を削除します。削除後は元に戻せません。'
   if (proposal.type === 'accounting.receipt.update') return '購入記録の内容・明細を更新します。'
   if (proposal.type === 'accounting.reimbursement.update') return proposal.amount.toLocaleString('ja-JP') + '円 · ' + (proposal.target_status === 'paid' ? '支払済み' : '取消')
-  if (proposal.type === 'accounting.receipt.create') return proposal.purchased_at + ' · ' + proposal.items.length + '点 · 予算払い'
+  if (proposal.type === 'accounting.receipt.create') return proposal.purchased_at + ' · ' + proposal.items.length + '点 · ' + (proposal.payment_method === 'advance' ? '立替払い（本人）' : '予算払い')
   if (proposal.type === 'minutes.update') {
     const changes: string[] = []
     if (proposal.current_title !== proposal.target_title) changes.push('タイトル')
@@ -1743,6 +1745,7 @@ async function createOperationFromMessage(message: AiMessage) {
         } : proposal.type === 'accounting.receipt.create' ? {
           purchased_at: proposal.purchased_at,
           store_name: proposal.store_name,
+          payment_method: proposal.payment_method,
           description: proposal.description,
           items: proposal.items,
         } : proposal.type === 'minutes.update' ? {
