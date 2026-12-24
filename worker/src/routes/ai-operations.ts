@@ -205,6 +205,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     purchased_at?: unknown
     store_name?: unknown
     items?: unknown
+    payment_method?: unknown
     receipt_id?: unknown
     reimbursement_id?: unknown
     action?: unknown
@@ -630,7 +631,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     const purchasedAt = typeof body.purchased_at === "string" ? body.purchased_at.trim() : ""
     const storeName = typeof body.store_name === "string" ? body.store_name.trim() : ""
     const description = body.description === undefined || body.description === null ? null : typeof body.description === "string" ? body.description.trim() : undefined
-    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(purchasedAt) || !Number.isFinite(Date.parse(purchasedAt)) || new Date(Date.parse(purchasedAt)).toISOString().slice(0, 10) !== purchasedAt || !storeName || storeName.length > 200 || description === undefined || (typeof description === "string" && description.length > 2000) || !Array.isArray(body.items) || body.items.length < 1 || body.items.length > 50) return jsonError("Invalid receipt fields", 400)
+    const paymentMethod = body.payment_method === undefined ? "budget" : body.payment_method
+    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(purchasedAt) || !Number.isFinite(Date.parse(purchasedAt)) || new Date(Date.parse(purchasedAt)).toISOString().slice(0, 10) !== purchasedAt || !storeName || storeName.length > 200 || description === undefined || (typeof description === "string" && description.length > 2000) || !Array.isArray(body.items) || body.items.length < 1 || body.items.length > 50 || (paymentMethod !== "budget" && paymentMethod !== "advance")) return jsonError("Invalid receipt fields", 400)
     const items: Array<{ budget_item_id: string | null; name: string; unit_price: number; quantity: number; discount_rate: number; tax_rate: number; price_type: "tax_included" | "tax_excluded" | "unknown"; amount: number }> = []
     for (const raw of body.items) {
       if (!raw || typeof raw !== "object") return jsonError("Invalid receipt item", 400)
@@ -655,14 +657,15 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       if (!exists) return jsonError("Budget item is not in the current budget", 400)
     }
     const receiptId = crypto.randomUUID()
+    const reimbursementId = paymentMethod === "advance" ? crypto.randomUUID() : null
     const id = crypto.randomUUID()
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
-    const payload = { purchased_at: purchasedAt, store_name: storeName, description, payment_method: "budget", paid_by_user_id: null, items }
+    const payload = { purchased_at: purchasedAt, store_name: storeName, description, payment_method: paymentMethod, paid_by_user_id: paymentMethod === "advance" ? userId : null, reimbursement_id: reimbursementId, items }
     const expected = { current_budget_id: budgetId }
     const totalAmount = items.reduce((sum, item) => sum + item.amount, 0)
     await env.DB.batch([
       env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, sourceMessageId, operationType, receiptId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
-      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ store_name: storeName, purchased_at: purchasedAt, total_amount: totalAmount, expires_at: expiresAt })),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ store_name: storeName, purchased_at: purchasedAt, total_amount: totalAmount, payment_method: paymentMethod, reimbursement_id: reimbursementId, expires_at: expiresAt })),
     ])
     return Response.json({ operation: { id, type: operationType, resource_id: receiptId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
   }
