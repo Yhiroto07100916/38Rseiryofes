@@ -721,7 +721,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     const entityType = body.entity_type as "act" | "scene" | "character" | "cast"
     const parentId = body.parent_id === undefined || body.parent_id === null || body.parent_id === "" ? null : typeof body.parent_id === "string" ? body.parent_id.trim() : undefined
     if (parentId === undefined || ((entityType === "scene" || entityType === "cast") ? !parentId : parentId !== null)) return jsonError("Invalid script structure parent", 400)
-    const script = await env.DB.prepare("SELECT id FROM scripts WHERE id = ?").bind(scriptId).first<{ id: string }>()
+    const script = await env.DB.prepare("SELECT id, updated_at FROM scripts WHERE id = ?").bind(scriptId).first<{ id: string; updated_at: string }>()
     if (!script) return jsonError("Script not found", 404)
     let parentUpdatedAt: string | null = null
     let sortOrder = 0
@@ -755,7 +755,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     const id = crypto.randomUUID()
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
     const payload = { entity_type: entityType, script_id: scriptId, parent_id: parentId, title: body.title.trim(), user_id: entityType === "cast" ? String(body.user_id).trim() : null, description: typeof body.description === "string" && body.description.trim() ? body.description.trim() : null, sort_order: sortOrder }
-    const expected = { entity_must_not_exist: true, parent_updated_at: parentUpdatedAt }
+    const expected = { entity_must_not_exist: true, parent_updated_at: parentUpdatedAt, script_updated_at: script.updated_at }
     await env.DB.batch([
       env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, sourceMessageId, operationType, resourceId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
       env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ action: operationType, ...payload, expires_at: expiresAt })),
@@ -795,7 +795,9 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
         payload = { title, description }
       }
     }
-    const expected = { entity_type: entityType, script_id: current.script_id, parent_id: current.parent_id, name: current.name, user_id: current.user_id, description: current.description, sort_order: current.sort_order, updated_at: current.updated_at }
+    const parentScript = await env.DB.prepare("SELECT updated_at FROM scripts WHERE id = ?").bind(scriptId).first<{ updated_at: string }>()
+    if (!parentScript) return jsonError("Script not found", 404)
+    const expected = { entity_type: entityType, script_id: current.script_id, parent_id: current.parent_id, name: current.name, user_id: current.user_id, description: current.description, sort_order: current.sort_order, updated_at: current.updated_at, script_updated_at: parentScript.updated_at }
     const id = crypto.randomUUID()
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
     await env.DB.batch([
