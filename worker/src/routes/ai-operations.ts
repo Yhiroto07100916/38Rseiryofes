@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "decision.update" | "decision.delete" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -219,6 +219,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     decided_at?: unknown
     decision_maker?: unknown
     meeting_name?: unknown
+    decision_id?: unknown
     source_message_id?: unknown
   }
   try {
@@ -240,6 +241,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "calendar.event.delete" &&
       operationType !== "calendar.attendance.update" &&
       operationType !== "decision.create" &&
+      operationType !== "decision.update" &&
+      operationType !== "decision.delete" &&
       operationType !== "minutes.create" &&
       operationType !== "minutes.update" &&
       operationType !== "minutes.delete" &&
@@ -269,6 +272,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       : operationType === "minutes.update" ? "minutes.edit"
       : operationType === "minutes.delete" ? "minutes.delete"
       : operationType === "decision.create" ? "decisions.create"
+      : operationType === "decision.update" ? "decisions.edit"
+      : operationType === "decision.delete" ? "decisions.delete"
       : operationType === "minutes.create" ? "minutes.create"
       : operationType === "submission.status.update" ? submissionOperationPermission(body.action) ?? "submissions.edit"
       : operationType === "news.update" ? "news.edit"
@@ -1131,6 +1136,10 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
         : operation.operation_type === "minutes.delete" ? "minutes.delete"
         : operation.operation_type === "decision.create"
               ? "decisions.create"
+            : operation.operation_type === "decision.update"
+              ? "decisions.edit"
+            : operation.operation_type === "decision.delete"
+              ? "decisions.delete"
             : operation.operation_type === "minutes.create"
               ? "minutes.create"
         : operation.operation_type === "news.create"
@@ -1231,6 +1240,10 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     ? submissionOperationPermission(payload.action)
     : operation.operation_type === "decision.create"
     ? "decisions.create"
+    : operation.operation_type === "decision.update"
+    ? "decisions.edit"
+    : operation.operation_type === "decision.delete"
+    ? "decisions.delete"
     : operation.operation_type === "minutes.create"
     ? "minutes.create"
     : operation.operation_type === "calendar.attendance.update"
