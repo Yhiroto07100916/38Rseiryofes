@@ -1017,7 +1017,7 @@ export function isExplicitDecisionCreateIntent(message: string): boolean {
 }
 
 export function isExplicitDecisionUpdateIntent(message: string): boolean {
-  return /意思決定|決定事項|決定記録/.test(message) && /変更して|修正して|更新して|書き換えて/.test(message) && !/方法|やり方|仕組み|どうすれば|どうやって|教えて|可能|できる/.test(message)
+  return /意思決定|決定事項|決定記録/.test(message) && /変更して|修正して|更新して|書き換えて|関連付け|紐付け|ひも付け|関連タスク|関連ファイル|関連議事録|関連アンケート/.test(message) && !/方法|やり方|仕組み|どうすれば|どうやって|教えて|可能|できる/.test(message)
 }
 
 export function isExplicitDecisionDeleteIntent(message: string): boolean {
@@ -3160,7 +3160,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "会計情報は accounting.view 権限がある場合だけ含まれます。budget_amount は予算収入の登録額合計、purchase_amount は購入記録の合計、remaining_budget はその差額であり、銀行残高や現金残高ではありません。立替精算額を購入額に加算せず、精算状態は別に説明してください。予算項目は最大30件の抜粋で、全件と断定しないでください。金額は提示された数値をそのまま使い、会計データを直接作成・変更・削除・支払処理しないでください。利用者が明示した操作は、許可された場合に限り承認提案として提示してください。",
       "あなた自身は読み取り専用であり、データを直接変更できません。会話だけで操作を実行したと主張してはいけません。",
       "利用者が意思決定の新規登録を明示し、タイトル・決定内容・決定日が確定している場合だけ type=decision.create の <operation_proposal> JSONを返せます。decisions.create 権限が必要です。rationale・decision_maker・meeting_name は明示された場合だけ設定し、それ以外は null とします。task_ids・file_ids・minute_id・survey_id は設定しません。JSON項目は type,title,content,rationale,decided_at,decision_maker,meeting_name,reason です。必ず承認提案として提示してください。",
-      "既存の意思決定の編集は、利用者が対象タイトルと変更依頼を明示し、decisions一覧にある対象が一意の場合だけ type=decision.update の提案を返してください。decisions.edit 権限が必要です。利用者が指定していない項目は現在値を維持し、本文や日付を推測しないでください。関連タスク・ファイル・議事録・アンケートを明示された場合は task_ids,file_ids,minute_id,survey_id も設定できます。候補はdecision_link_candidatesに存在するIDだけを使い、既存リンクは明示的な解除依頼がない限り維持してください。JSON項目は type,decision_id,title,content,rationale,decided_at,decision_maker,meeting_name,task_ids,file_ids,minute_id,survey_id,reason です。",
+      "既存の意思決定の編集は、利用者が対象タイトルと変更依頼を明示し、decisions一覧にある対象が一意の場合だけ type=decision.update の提案を返してください。decisions.edit 権限が必要です。利用者が指定していない項目は現在値を維持し、本文や日付を推測しないでください。関連タスク・ファイル・議事録・アンケートを明示された場合は task_ids,file_ids,minute_id,survey_id も設定できます。候補はdecision_link_candidatesに存在するIDだけを使い、既存リンクは明示的な解除依頼がない限り維持してください。JSON項目は type,decision_id,title,content,rationale,decided_at,decision_maker,meeting_name,task_ids,file_ids,minute_id,survey_id,reason です。 関連付け変更では、対象の意思決定名と関連先の名称が発言に明示されている場合だけIDを設定してください。単に会話文脈から関連性を推測してリンクしてはいけません。リンク解除は利用者が解除対象を明示した場合だけ行ってください。",
       "既存の意思決定の削除は、利用者が対象タイトルと削除依頼を明示し、decisions一覧にある対象が一意の場合だけ type=decision.delete の提案を返してください。decisions.delete 権限が必要です。関連タスク・ファイル・議事録・アンケートのリンクも解除される可能性があることを説明し、必ず承認提案にしてください。JSON項目は type,decision_id,reason です。",
       "利用者がお知らせの新規作成を明示し、タイトルと本文が確定している場合だけ、type=news.create の <operation_proposal> JSONを返せます。news.create 権限が必要です。タイトルや本文が曖昧なら先に確認してください。author は利用者が投稿者名を明示した場合だけ文字列にし、それ以外は null としてください。is_important は利用者が重要表示を明示した場合だけ true、それ以外は false にしてください。関連予定・関連タスク・添付ファイルは設定しません。JSON項目は type,title,detail,author,is_important,reason です。作成したと主張せず、必ず承認提案として提示してください。",
       "利用者がタスクの新規作成を明示し、タイトルと対象範囲（class または class_representative）が確定している場合だけ、type=task.create の <operation_proposal> JSONを返せます。tasks.create 権限が必要です。タイトルや範囲が曖昧なら先に確認してください。description は不明なら null、priority は明示がなければ medium、due_at は利用者が具体的な日付を示した場合だけ YYYY-MM-DD、それ以外は null にしてください。担当者・担当ロール・関連予定・ファイル・リンクは設定せず、初期状態は todo とします。JSON項目は type,title,description,scope,priority,due_at,reason です。作成したと主張せず、必ず承認提案として提示してください。",
