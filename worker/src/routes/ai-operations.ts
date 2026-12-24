@@ -961,6 +961,33 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     return Response.json({ operation: { id, type: operationType, resource_id: decisionId, source_message_id: sourceMessageId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
   }
 
+  if (operationType === "decision.update" || operationType === "decision.delete") {
+    if (typeof body.decision_id !== "string" || !body.decision_id.trim()) return jsonError("decision_id is required", 400)
+    if (!(await hasPermission(env, userId, "decisions.view"))) return jsonError("decisions.view permission required", 403)
+    const decisionId = body.decision_id.trim()
+    const current = await env.DB.prepare("SELECT id, title, content, rationale, decided_at, decision_maker, meeting_name, minute_id, survey_id, created_by, created_at, updated_at FROM decisions WHERE id = ?").bind(decisionId).first<{ id: string; title: string; content: string; rationale: string | null; decided_at: string; decision_maker: string | null; meeting_name: string | null; minute_id: string | null; survey_id: string | null; created_by: string; created_at: string; updated_at: string }>()
+    if (!current) return jsonError("Decision not found", 404)
+    let payload: Record<string, unknown> = {}
+    if (operationType === "decision.update") {
+      const title = body.title === undefined ? current.title : typeof body.title === "string" ? body.title.trim() : ""
+      const content = body.content === undefined ? current.content : typeof body.content === "string" ? body.content.trim() : ""
+      const rationale = body.rationale === undefined ? current.rationale : body.rationale === null ? null : typeof body.rationale === "string" ? body.rationale.trim() || null : undefined
+      const decidedAt = body.decided_at === undefined ? current.decided_at : typeof body.decided_at === "string" ? body.decided_at : ""
+      const decisionMaker = body.decision_maker === undefined ? current.decision_maker : body.decision_maker === null ? null : typeof body.decision_maker === "string" ? body.decision_maker.trim() || null : undefined
+      const meetingName = body.meeting_name === undefined ? current.meeting_name : body.meeting_name === null ? null : typeof body.meeting_name === "string" ? body.meeting_name.trim() || null : undefined
+      if (!title || title.length > 200 || !content || content.length > 20000 || rationale === undefined || (typeof rationale === "string" && rationale.length > 20000) || !decidedAt || !Number.isFinite(Date.parse(decidedAt)) || decisionMaker === undefined || (typeof decisionMaker === "string" && decisionMaker.length > 100) || meetingName === undefined || (typeof meetingName === "string" && meetingName.length > 200) || (title === current.title && content === current.content && rationale === current.rationale && decidedAt === current.decided_at && decisionMaker === current.decision_maker && meetingName === current.meeting_name)) return jsonError("Invalid decision update fields", 400)
+      payload = { title, content, rationale, decided_at: decidedAt, decision_maker: decisionMaker, meeting_name: meetingName }
+    }
+    const expected = { ...current }
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, sourceMessageId, operationType, decisionId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ decision_id: decisionId, title: current.title, target: payload, expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: decisionId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
   if (operationType === "minutes.create") {
     const title = typeof body.title === "string" ? body.title.trim() : ""
     const meetingAt = body.meeting_at
