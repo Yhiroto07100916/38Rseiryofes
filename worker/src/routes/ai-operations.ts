@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "decision.update" | "decision.delete" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "decision.update" | "decision.delete" | "survey.create" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -243,6 +243,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "decision.create" &&
       operationType !== "decision.update" &&
       operationType !== "decision.delete" &&
+      operationType !== "survey.create" &&
       operationType !== "minutes.create" &&
       operationType !== "minutes.update" &&
       operationType !== "minutes.delete" &&
@@ -274,6 +275,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       : operationType === "decision.create" ? "decisions.create"
       : operationType === "decision.update" ? "decisions.edit"
       : operationType === "decision.delete" ? "decisions.delete"
+      : operationType === "survey.create" ? "surveys.create"
       : operationType === "minutes.create" ? "minutes.create"
       : operationType === "submission.status.update" ? submissionOperationPermission(body.action) ?? "submissions.edit"
       : operationType === "news.update" ? "news.edit"
@@ -1023,6 +1025,27 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     return Response.json({ operation: { id, type: operationType, resource_id: decisionId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
   }
 
+  if (operationType === "survey.create") {
+    if (!(await hasPermission(env, userId, "surveys.create"))) return jsonError("surveys.create permission required", 403)
+    const title = typeof body.title === "string" ? body.title.trim() : ""
+    const description = body.description === null || body.description === undefined ? null : typeof body.description === "string" ? body.description.trim() || null : undefined
+    const responseType = body.response_type
+    const anonymous = body.is_anonymous
+    const startsAt = body.starts_at === null || body.starts_at === undefined ? null : typeof body.starts_at === "string" ? body.starts_at : undefined
+    const deadlineAt = body.deadline_at === null || body.deadline_at === undefined ? null : typeof body.deadline_at === "string" ? body.deadline_at : undefined
+    const options = body.options
+    if (!title || title.length > 200 || description === undefined || (typeof description === "string" && description.length > 2000) || !["single_choice", "multiple_choice", "free_text"].includes(String(responseType)) || typeof anonymous !== "boolean" || startsAt === undefined || deadlineAt === undefined || (startsAt !== null && !Number.isFinite(Date.parse(startsAt))) || (deadlineAt !== null && !Number.isFinite(Date.parse(deadlineAt))) || (startsAt && deadlineAt && Date.parse(startsAt) > Date.parse(deadlineAt)) || !Array.isArray(options) || !options.every(option => typeof option === "string" && option.trim() && option.trim().length <= 200) || new Set(options).size !== options.length || (responseType === "free_text" ? options.length !== 0 : options.length < 2)) return jsonError("Invalid survey creation fields", 400)
+    const surveyId = crypto.randomUUID()
+    const payload = { title, description, response_type: responseType, is_anonymous: anonymous, starts_at: startsAt, deadline_at: deadlineAt, options }
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, sourceMessageId, operationType, surveyId, JSON.stringify(payload), "{}", expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ survey_id: surveyId, title, status: "draft", expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: surveyId, payload, expected_state: {}, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
   if (operationType === "minutes.create") {
     const title = typeof body.title === "string" ? body.title.trim() : ""
     const meetingAt = body.meeting_at
@@ -1202,6 +1225,8 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
               ? "decisions.edit"
             : operation.operation_type === "decision.delete"
               ? "decisions.delete"
+            : operation.operation_type === "survey.create"
+              ? "surveys.create"
             : operation.operation_type === "minutes.create"
               ? "minutes.create"
         : operation.operation_type === "news.create"
@@ -1895,6 +1920,28 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       ])
       if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Decision could not be deleted", 409)
     }
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
+  }
+
+  if (operation.operation_type === "survey.create") {
+    const title = payload.title
+    const description = payload.description
+    const responseType = payload.response_type
+    const anonymous = payload.is_anonymous
+    const startsAt = payload.starts_at
+    const deadlineAt = payload.deadline_at
+    const options = payload.options
+    if (Object.keys(expected).length !== 0 || typeof title !== "string" || !title.trim() || title.length > 200 || !(description === null || (typeof description === "string" && description.length <= 2000)) || !["single_choice", "multiple_choice", "free_text"].includes(String(responseType)) || typeof anonymous !== "boolean" || !(startsAt === null || (typeof startsAt === "string" && Number.isFinite(Date.parse(startsAt)))) || !(deadlineAt === null || (typeof deadlineAt === "string" && Number.isFinite(Date.parse(deadlineAt)))) || (typeof startsAt === "string" && typeof deadlineAt === "string" && Date.parse(startsAt) > Date.parse(deadlineAt)) || !Array.isArray(options) || !options.every(option => typeof option === "string" && option.trim() && option.length <= 200) || new Set(options).size !== options.length || (responseType === "free_text" ? options.length !== 0 : options.length < 2)) return failOperation(env, userId, operation.id, "Stored survey creation payload is invalid")
+    const at = new Date().toISOString()
+    result = { survey_id: operation.resource_id, title, status: "draft", response_type: responseType, options_count: options.length }
+    const statements: D1PreparedStatement[] = [
+      env.DB.prepare("INSERT INTO surveys (id, title, description, response_type, is_anonymous, status, starts_at, deadline_at, created_by, created_at, updated_at) SELECT ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(operation.resource_id, title, description, responseType, anonymous ? 1 : 0, startsAt, deadlineAt, operation.user_id, at, at, operation.id),
+    ]
+    for (let index = 0; index < options.length; index++) statements.push(env.DB.prepare("INSERT INTO survey_options (id, survey_id, label, sort_order) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM surveys WHERE id = ?) AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(crypto.randomUUID(), operation.resource_id, options[index], index, operation.resource_id, operation.id))
+    statements.push(env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM surveys WHERE id = ?)").bind(at, JSON.stringify(result), operation.id, operation.resource_id))
+    statements.push(env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id))
+    const commit = await env.DB.batch(statements)
+    if (commit[0]?.meta.changes !== 1 || commit.slice(1, 1 + options.length).some(item => item.meta.changes !== 1) || commit[commit.length - 2]?.meta.changes !== 1 || commit[commit.length - 1]?.meta.changes !== 1) return failOperation(env, userId, operation.id, "Survey could not be created", 409)
     return Response.json({ operation: { id: operation.id, status: "executed", result } })
   }
 
