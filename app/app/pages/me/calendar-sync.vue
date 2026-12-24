@@ -63,6 +63,10 @@ async function issueFeedUrl() {
   errorMessage.value = ""
   successMessage.value = ""
   try {
+    await api.apiFetch("/api/calendar-sync/settings", {
+      method: "PUT",
+      body: settings.value,
+    })
     const response = await api.apiFetch<{ feed_url: string; webcal_url: string }>(
       "/api/calendar-sync/token",
       { method: "POST" },
@@ -250,7 +254,7 @@ onMounted(loadSettings)
         <v-divider class="my-3" />
         <div class="text-caption text-medium-emphasis">
           この連携は一方向です。iPhone側で予定を編集・削除しても、38Rには反映されません。
-          購読URLを知っている人はフィードを閲覧できるため、URLを第三者に共有しないでください。
+          購読URLを知っている人はフィードを閲覧できるため、URLを第三者に共有しないでください。連携を解除した場合、iPhone側に残った購読カレンダーも必要に応じて削除してください。
         </div>
       </v-card-text>
     </v-card>
