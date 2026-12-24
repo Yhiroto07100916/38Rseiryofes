@@ -898,6 +898,30 @@ export function isExplicitReceiptCreateIntent(message: string): boolean {
   return /レシート|領収書|購入記録|会計/.test(message) && /登録して|追加して|記録して|作成して/.test(message) && !/方法|やり方|どうすれば|教えて/.test(message)
 }
 
+export function getExplicitScriptStructureType(message: string): ScriptStructureType | null {
+  if (/配役|登場人物|キャラクター|役名/.test(message)) return "character"
+  if (/シーン|場面/.test(message)) return "scene"
+  if (/章|幕/.test(message)) return "act"
+  return null
+}
+
+export function isExplicitScriptStructureCreateIntent(message: string, entityType: ScriptStructureType | null): boolean {
+  if (!entityType || !/作成して|作って|追加して|登録して/.test(message) || /方法|やり方|どうすれば|教えて/.test(message)) return false
+  if (entityType === "character") return /配役|登場人物|キャラクター|役名/.test(message)
+  if (entityType === "scene") return /シーン|場面/.test(message)
+  return /章|幕/.test(message)
+}
+
+export function isExplicitScriptStructureUpdateIntent(message: string, entityType: ScriptStructureType | null): boolean {
+  if (!entityType || !/変更して|修正して|更新して|書き換えて/.test(message) || /方法|やり方|どうすれば|教えて/.test(message)) return false
+  return entityType === "character" ? /配役|登場人物|キャラクター|役名/.test(message) : entityType === "scene" ? /シーン|場面/.test(message) : /章|幕/.test(message)
+}
+
+export function isExplicitScriptStructureDeleteIntent(message: string, entityType: ScriptStructureType | null): boolean {
+  if (!entityType || !/削除して|消して|取り消して/.test(message) || /方法|やり方|どうすれば|教えて/.test(message)) return false
+  return entityType === "character" ? /配役|登場人物|キャラクター|役名/.test(message) : entityType === "scene" ? /シーン|場面/.test(message) : /章|幕/.test(message)
+}
+
 export function isExplicitScriptBlockUpdateIntent(message: string): boolean {
   return /台本|台詞|セリフ/.test(message) && /変更して|修正して|書き換えて|置き換えて/.test(message) && !/方法|やり方|どうすれば|教えて/.test(message)
 }
