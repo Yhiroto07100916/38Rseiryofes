@@ -897,7 +897,7 @@ type AiOperationProposal =
       type: 'script.structure.update'
       script_id: string
       script_title: string
-      entity_type: 'act' | 'scene' | 'character'
+      entity_type: 'act' | 'scene' | 'character' | 'cast'
       entity_id: string
       parent_id: string | null
       current_name: string
@@ -1447,7 +1447,7 @@ function proposalSummary(proposal: AiOperationProposal) {
   if (proposal.type === 'minutes.update') return '議事録の内容を変更します。'
   if (proposal.type === 'minutes.delete') return 'この議事録を削除します。削除後は元に戻せません。'
   if (proposal.type === 'script.structure.create') return (proposal.entity_type === 'act' ? '章' : proposal.entity_type === 'scene' ? 'シーン' : proposal.entity_type === 'character' ? '登場人物' : '配役') + '「' + proposal.entity_name + '」を追加します。'
-  if (proposal.type === 'script.structure.update') return (proposal.entity_type === 'act' ? '章' : proposal.entity_type === 'scene' ? 'シーン' : '配役') + '「' + proposal.current_name + '」を「' + proposal.target_name + '」に変更します。'
+  if (proposal.type === 'script.structure.update') return (proposal.entity_type === 'act' ? '章' : proposal.entity_type === 'scene' ? 'シーン' : proposal.entity_type === 'character' ? '登場人物' : '配役') + '「' + proposal.current_name + '」を「' + proposal.target_name + '」に変更します。'
   if (proposal.type === 'script.structure.delete') return (proposal.entity_type === 'act' ? '章' : proposal.entity_type === 'scene' ? 'シーン' : '配役') + '「' + proposal.entity_name + '」を削除します。配下のデータや割当も削除される可能性があります。'
   if (proposal.type === 'script.block.update') return '台本ブロックの内容を変更します。'
   if (proposal.type === 'script.create') return '台本を新規作成します。'
