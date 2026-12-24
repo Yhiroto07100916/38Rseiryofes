@@ -1282,9 +1282,10 @@ export function extractOperationProposal(
       if (parsed.type === "script.structure.delete") {
         return { answer: cleanAnswer, proposal: { type: "script.structure.delete", script_id: entity.script_id, script_title: entity.script_title, entity_type: entity.entity_type, entity_id: entity.id, parent_id: entity.parent_id, entity_name: entity.name, description: entity.description, reason } }
       }
-      const namedTargetCastUsers = entity.entity_type === "cast" ? allowedScriptCastUsers.filter(item => item.name.trim().length >= 2 && message.includes(item.name.trim())) : []
-      const targetCastUser = entity.entity_type === "cast" && namedTargetCastUsers.length === 1 ? namedTargetCastUsers[0] : null
-      if (entity.entity_type === "cast" && (!targetCastUser || targetCastUser.id !== parsed.user_id)) return { answer: cleanAnswer, proposal: null }
+      const targetCastUserCandidates = entity.entity_type === "cast" ? allowedScriptCastUsers.filter(item => item.id === parsed.user_id && item.name.trim().length >= 2 && message.includes(item.name.trim())) : []
+      const targetCastUser = targetCastUserCandidates.length === 1 ? targetCastUserCandidates[0] : null
+      const duplicateTargetNames = targetCastUser ? allowedScriptCastUsers.filter(item => item.name === targetCastUser.name && message.includes(item.name)).length : 0
+      if (entity.entity_type === "cast" && (!targetCastUser || duplicateTargetNames !== 1)) return { answer: cleanAnswer, proposal: null }
       const targetName = entity.entity_type === "cast" ? targetCastUser!.name : typeof parsed.entity_name === "string" ? parsed.entity_name.trim() : entity.name
       const targetDescription = entity.entity_type === "cast" ? null : parsed.description === null || parsed.description === undefined ? entity.description : typeof parsed.description === "string" ? parsed.description.trim() || null : undefined
       if (!targetName || targetName.length > 200 || targetDescription === undefined || (typeof targetDescription === "string" && targetDescription.length > 2000) || (targetName === entity.name && targetDescription === entity.description)) return { answer: cleanAnswer, proposal: null }
