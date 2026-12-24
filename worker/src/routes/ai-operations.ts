@@ -1227,6 +1227,8 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       ? "news.delete"
       : operation.operation_type === "submission.status.update"
     ? submissionOperationPermission(payload.action)
+    : operation.operation_type === "decision.create"
+    ? "decisions.create"
     : operation.operation_type === "minutes.create"
     ? "minutes.create"
     : operation.operation_type === "calendar.attendance.update"
@@ -1715,7 +1717,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
         .bind(crypto.randomUUID(), operation.resource_id, operation.resource_id, userId, JSON.stringify(decision), operation.resource_id, operation.id),
       env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM decisions WHERE id = ?)")
         .bind(at, JSON.stringify(result), operation.id, operation.resource_id),
-      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ' + ? + ' AND status = ' + 'executed' + ')")
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')")
         .bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
     ])
     if (inserted.some((item, index) => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Decision could not be created", 409)
