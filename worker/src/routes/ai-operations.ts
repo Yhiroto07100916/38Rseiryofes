@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -214,6 +214,11 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     reimbursement_id?: unknown
     action?: unknown
     note?: unknown
+    content?: unknown
+    rationale?: unknown
+    decided_at?: unknown
+    decision_maker?: unknown
+    meeting_name?: unknown
     source_message_id?: unknown
   }
   try {
@@ -234,6 +239,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "calendar.event.update" &&
       operationType !== "calendar.event.delete" &&
       operationType !== "calendar.attendance.update" &&
+      operationType !== "decision.create" &&
       operationType !== "minutes.create" &&
       operationType !== "minutes.update" &&
       operationType !== "minutes.delete" &&
@@ -262,6 +268,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       : operationType === "calendar.event.delete" ? "schedule.delete"
       : operationType === "minutes.update" ? "minutes.edit"
       : operationType === "minutes.delete" ? "minutes.delete"
+      : operationType === "decision.create" ? "decisions.create"
       : operationType === "minutes.create" ? "minutes.create"
       : operationType === "submission.status.update" ? submissionOperationPermission(body.action) ?? "submissions.edit"
       : operationType === "news.update" ? "news.edit"
@@ -922,6 +929,31 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     return Response.json({ operation: { id, type: operationType, resource_id: minuteId, source_message_id: sourceMessageId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
   }
 
+  if (operationType === "decision.create") {
+    const title = typeof body.title === "string" ? body.title.trim() : ""
+    const content = typeof body.content === "string" ? body.content.trim() : ""
+    const decidedAt = body.decided_at
+    const rationale = body.rationale === undefined || body.rationale === null ? null : body.rationale
+    const decisionMaker = body.decision_maker === undefined || body.decision_maker === null ? null : body.decision_maker
+    const meetingName = body.meeting_name === undefined || body.meeting_name === null ? null : body.meeting_name
+    if (!title || title.length > 200 || !content || content.length > 20000 || typeof decidedAt !== "string" || !Number.isFinite(Date.parse(decidedAt)) ||
+        !(rationale === null || (typeof rationale === "string" && rationale.length <= 20000)) ||
+        !(decisionMaker === null || (typeof decisionMaker === "string" && decisionMaker.length <= 100)) ||
+        !(meetingName === null || (typeof meetingName === "string" && meetingName.length <= 200))) return jsonError("Invalid decision fields", 400)
+    const decisionId = crypto.randomUUID()
+    const payload = { title, content, rationale, decided_at: decidedAt, decision_maker: decisionMaker, meeting_name: meetingName }
+    const expected = { decision_must_not_exist: true }
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(id, userId, sourceMessageId, operationType, decisionId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)")
+        .bind(crypto.randomUUID(), id, userId, JSON.stringify({ ...payload, expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: decisionId, source_message_id: sourceMessageId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
   if (operationType === "minutes.create") {
     const title = typeof body.title === "string" ? body.title.trim() : ""
     const meetingAt = body.meeting_at
@@ -1095,6 +1127,8 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
           ? submissionOperationPermission(parseOperationPayload(operation.payload_json).action) ?? "submissions.edit"
         : operation.operation_type === "minutes.update" ? "minutes.edit"
         : operation.operation_type === "minutes.delete" ? "minutes.delete"
+        : operation.operation_type === "decision.create"
+              ? "decisions.create"
         : operation.operation_type === "minutes.create"
               ? "minutes.create"
         : operation.operation_type === "news.create"
@@ -1130,6 +1164,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       operation.operation_type !== "calendar.attendance.update" &&
       !operation.operation_type.startsWith("script.") &&
       !operation.operation_type.startsWith("minutes.") &&
+      operation.operation_type !== "decision.create" &&
       operation.operation_type !== "accounting.receipt.create" &&
       operation.operation_type !== "accounting.reimbursement.update" &&
       operation.operation_type !== "accounting.receipt.update" &&
@@ -1653,6 +1688,42 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       ])
       if (commit.some(statement => statement.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Minutes could not be updated; refresh and create a new proposal", 409)
     }
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
+  }
+
+  if (operation.operation_type === "decision.create") {
+    const title = payload.title
+    const content = payload.content
+    const rationale = payload.rationale
+    const decidedAt = payload.decided_at
+    const decisionMaker = payload.decision_maker
+    const meetingName = payload.meeting_name
+    if (expected.decision_must_not_exist !== true || typeof title !== "string" || !title.trim() || title.length > 200 || typeof content !== "string" || !content.trim() || content.length > 20000 || typeof decidedAt !== "string" || !Number.isFinite(Date.parse(decidedAt)) ||
+        !(rationale === null || (typeof rationale === "string" && rationale.length <= 20000)) ||
+        !(decisionMaker === null || (typeof decisionMaker === "string" && decisionMaker.length <= 100)) ||
+        !(meetingName === null || (typeof meetingName === "string" && meetingName.length <= 200))) return failOperation(env, userId, operation.id, "Stored decision creation payload is invalid")
+    if (!(await hasPermission(env, operation.user_id, "decisions.create"))) return failOperation(env, userId, operation.id, "Proposer no longer has decisions.create permission", 403)
+    const existingDecision = await env.DB.prepare("SELECT id FROM decisions WHERE id = ?").bind(operation.resource_id).first<{ id: string }>()
+    if (existingDecision) return failOperation(env, userId, operation.id, "Decision ID already exists; create a new proposal", 409)
+    const at = new Date().toISOString()
+    const decision = { id: operation.resource_id, title, content, rationale, decided_at: decidedAt, decision_maker: decisionMaker, meeting_name: meetingName, minute_id: null, survey_id: null, created_by: operation.user_id, created_at: at, updated_at: at }
+    result = { decision_id: operation.resource_id, title, created: true }
+    const inserted = await env.DB.batch([
+      env.DB.prepare("INSERT INTO decisions (id, title, content, rationale, decided_at, decision_maker, meeting_name, minute_id, survey_id, created_by, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved') AND NOT EXISTS (SELECT 1 FROM decisions WHERE id = ?)")
+        .bind(operation.resource_id, title, content, rationale, decidedAt, decisionMaker, meetingName, operation.user_id, at, at, operation.id, operation.resource_id),
+      env.DB.prepare("INSERT INTO decision_history (id, decision_id, original_decision_id, actor_id, action, before_data, after_data) SELECT ?, ?, ?, ?, 'created', NULL, ? WHERE EXISTS (SELECT 1 FROM decisions WHERE id = ?) AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')")
+        .bind(crypto.randomUUID(), operation.resource_id, operation.resource_id, userId, JSON.stringify(decision), operation.resource_id, operation.id),
+      env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM decisions WHERE id = ?)")
+        .bind(at, JSON.stringify(result), operation.id, operation.resource_id),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ' + ? + ' AND status = ' + 'executed' + ')")
+        .bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (inserted.some((item, index) => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Decision could not be created", 409)
+    try {
+      const users = await env.DB.prepare("SELECT id FROM users").all<{ id: string }>()
+      const eligible = await Promise.all(users.results.map(async user => ({ id: user.id, allowed: await hasPermission(env, user.id, "decisions.view") })))
+      await createNotificationsForUsers(env, { recipientUserIds: eligible.filter(user => user.allowed).map(user => user.id), eventKey: "decisions.created", category: "decisions", title: "新しい意思決定が登録されました", body: title, targetUrl: "/decisions?open=" + encodeURIComponent(operation.resource_id), requiredPermission: "decisions.view", actorUserId: operation.user_id, entityType: "decision", entityId: operation.resource_id, dedupeKey: "decisions.created:" + operation.resource_id })
+    } catch (notificationError) { console.error("Failed to create AI decision notifications:", notificationError) }
     return Response.json({ operation: { id: operation.id, status: "executed", result } })
   }
 
