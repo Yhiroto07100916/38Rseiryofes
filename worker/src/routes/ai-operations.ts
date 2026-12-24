@@ -1373,8 +1373,8 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       const description = payload.description
       const sortOrder = payload.sort_order
       if (expected.entity_must_not_exist !== true || typeof scriptId !== "string" || !(parentId === null || typeof parentId === "string") || ((entityType === "scene" || entityType === "cast") ? typeof parentId !== "string" || !parentId : parentId !== null) || (typeof title !== "string" || !title.trim() || title.length > 200 || (entityType === "cast" && typeof payload.user_id !== "string")) || !(description === null || (typeof description === "string" && description.length <= 2000)) || typeof sortOrder !== "number" || !Number.isInteger(sortOrder) || sortOrder < 0 || payload.entity_type !== entityType) return failOperation(env, userId, operation.id, "Stored script structure creation payload is invalid")
-      const script = await env.DB.prepare("SELECT id FROM scripts WHERE id = ?").bind(scriptId).first<{ id: string }>()
-      if (!script) return failOperation(env, userId, operation.id, "Parent script no longer exists", 409)
+      const script = await env.DB.prepare("SELECT id, updated_at FROM scripts WHERE id = ?").bind(scriptId).first<{ id: string; updated_at: string }>()
+      if (!script || script.updated_at !== expected.script_updated_at) return failOperation(env, userId, operation.id, "Script changed after proposal; review the latest script and create a new proposal", 409)
       if (entityType === "scene") {
         const parent = await env.DB.prepare("SELECT id, updated_at FROM script_acts WHERE id = ? AND script_id = ?").bind(parentId, scriptId).first<{ id: string; updated_at: string }>()
         if (!parent || parent.updated_at !== expected.parent_updated_at) return failOperation(env, userId, operation.id, "Parent act changed after proposal; create a new proposal", 409)
@@ -1409,7 +1409,9 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       const expectedDescription = expected.description
       const expectedSortOrder = expected.sort_order
       const expectedUpdatedAt = expected.updated_at
-      if (typeof scriptId !== "string" || !(parentId === null || typeof parentId === "string") || typeof expectedName !== "string" || !(expectedDescription === null || typeof expectedDescription === "string") || typeof expectedSortOrder !== "number" || typeof expectedUpdatedAt !== "string") return failOperation(env, userId, operation.id, "Stored script structure state is invalid")
+      if (typeof scriptId !== "string" || !(parentId === null || typeof parentId === "string") || typeof expectedName !== "string" || !(expectedDescription === null || typeof expectedDescription === "string") || typeof expectedSortOrder !== "number" || typeof expectedUpdatedAt !== "string" || typeof expected.script_updated_at !== "string") return failOperation(env, userId, operation.id, "Stored script structure state is invalid")
+      const currentScript = await env.DB.prepare("SELECT updated_at FROM scripts WHERE id = ?").bind(scriptId).first<{ updated_at: string }>()
+      if (!currentScript || currentScript.updated_at !== expected.script_updated_at) return failOperation(env, userId, operation.id, "Script changed after proposal; review the latest script and create a new proposal", 409)
       const current = entityType === "act"
         ? await env.DB.prepare("SELECT id, script_id, NULL AS parent_id, title AS name, description, sort_order, updated_at, NULL AS user_id FROM script_acts WHERE id = ? AND script_id = ?").bind(operation.resource_id, scriptId).first<{ id: string; script_id: string; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string; user_id: string | null }>()
         : entityType === "scene"
