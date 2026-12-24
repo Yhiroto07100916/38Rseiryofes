@@ -1062,6 +1062,7 @@ export function extractOperationProposal(
   allowedScriptStructure: Array<{ id: string; script_id: string; script_title: string; entity_type: ScriptStructureType; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string }> = [],
   explicitScriptStructureId: string | null = null,
   explicitScriptStructureCreateType: ScriptStructureType | null = null,
+  explicitScriptStructureAction: "update" | "delete" | null = null,
 ): { answer: string; proposal: AiOperationProposal | null } {
   const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
   const match = answer.match(marker)
@@ -1242,7 +1243,7 @@ export function extractOperationProposal(
       return { answer: cleanAnswer, proposal: { type: "script.structure.create", script_id: script.id, script_title: script.title, entity_type: entityType, parent_id: parentId, entity_name: entityName, description, reason } }
     }
     if (parsed.type === "script.structure.update" || parsed.type === "script.structure.delete") {
-      if (!canEditScripts || typeof parsed.entity_id !== "string" || parsed.entity_id !== explicitScriptStructureId) return { answer: cleanAnswer, proposal: null }
+      if (!canEditScripts || typeof parsed.entity_id !== "string" || parsed.entity_id !== explicitScriptStructureId || explicitScriptStructureAction !== (parsed.type === "script.structure.update" ? "update" : "delete")) return { answer: cleanAnswer, proposal: null }
       const entity = allowedScriptStructure.find(item => item.id === parsed.entity_id)
       if (!entity || parsed.entity_type !== entity.entity_type || parsed.script_id !== entity.script_id) return { answer: cleanAnswer, proposal: null }
       if (parsed.type === "script.structure.delete") {
@@ -2980,6 +2981,20 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const allowedScriptBlocks = canEditScripts
       ? (await env.DB.prepare("SELECT s.id AS script_id, s.title AS script_title, sc.id AS scene_id, sc.title AS scene_title, b.id AS block_id, b.type, b.character_id, b.content FROM script_blocks b INNER JOIN script_scenes sc ON sc.id = b.scene_id INNER JOIN script_acts a ON a.id = sc.act_id INNER JOIN scripts s ON s.id = a.script_id ORDER BY b.updated_at DESC LIMIT 100").all<{ script_id: string; script_title: string; scene_id: string; scene_title: string; block_id: string; type: string; character_id: string | null; content: string }>()).results
       : []
+    const allowedScriptStructure = canEditScripts
+      ? (await env.DB.prepare("SELECT a.id, a.script_id, s.title AS script_title, 'act' AS entity_type, NULL AS parent_id, a.title AS name, a.description, a.sort_order, a.updated_at FROM script_acts a INNER JOIN scripts s ON s.id = a.script_id UNION ALL SELECT sc.id, a.script_id, s.title AS script_title, 'scene' AS entity_type, sc.act_id AS parent_id, sc.title AS name, sc.description, sc.sort_order, sc.updated_at FROM script_scenes sc INNER JOIN script_acts a ON a.id = sc.act_id INNER JOIN scripts s ON s.id = a.script_id UNION ALL SELECT c.id, c.script_id, s.title AS script_title, 'character' AS entity_type, NULL AS parent_id, c.name, c.description, c.sort_order, c.updated_at FROM script_characters c INNER JOIN scripts s ON s.id = c.script_id ORDER BY script_title, entity_type, sort_order LIMIT 200").all<{ id: string; script_id: string; script_title: string; entity_type: ScriptStructureType; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string }>()).results
+      : []
+    const explicitScriptStructureType = getExplicitScriptStructureType(message)
+    const explicitScriptStructureCreateType = isExplicitScriptStructureCreateIntent(message, explicitScriptStructureType) ? explicitScriptStructureType : null
+    const namedScriptStructureMatches = explicitScriptStructureType
+      ? allowedScriptStructure.filter(item => item.entity_type === explicitScriptStructureType && item.name.trim().length >= 2 && message.includes(item.name.trim()))
+      : []
+    const explicitScriptStructureAction = isExplicitScriptStructureUpdateIntent(message, explicitScriptStructureType)
+      ? "update"
+      : isExplicitScriptStructureDeleteIntent(message, explicitScriptStructureType)
+        ? "delete"
+        : null
+    const explicitScriptStructureId = explicitScriptStructureAction && namedScriptStructureMatches.length === 1 ? namedScriptStructureMatches[0].id : null
 
     const systemMessage = [
       "あなたは38R星陵祭準備サイトのAI運営パートナーです。日本語で、具体的かつ簡潔に回答してください。",
@@ -3050,6 +3065,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
         ...authorized.context,
         saved_memories: savedMemories.results,
         operational_recommendations: authorized.recommendations,
+        script_structure: allowedScriptStructure,
       }),
     ].join("\n\n")
 
@@ -3115,7 +3131,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitReceiptDeleteId = isExplicitReceiptDeleteIntent(message) && namedReceiptMatches.length === 1 ? namedReceiptMatches[0].id : null
     const explicitReimbursementStatus = getExplicitReimbursementStatus(message)
     const namedReimbursementMatches = allowedReimbursements.filter(item => item.store_name.trim().length >= 2 && message.includes(item.store_name.trim()))
-    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId, canCreateMinutes, allowedSubmissions, canEditSubmissions, canReviewSubmissions, explicitSubmissionId, explicitSubmissionAction, allowedNews, canEditNews, canDeleteNews, explicitNewsUpdateId, explicitNewsDeleteId, allowedScripts, canEditScripts, explicitScriptUpdateId, explicitScriptDeleteId, explicitScriptCreate, allowedScriptBlocks, explicitScriptBlockId, allowedMinutes, canEditMinutes, canDeleteMinutes, explicitMinutesUpdateId, explicitMinutesDeleteId, allowedBudgetItems, canCreateAccounting, isExplicitReceiptCreateIntent(message), canEditAccounting, allowedReceiptsWithItems, explicitReceiptUpdateId, allowedReimbursements, canApproveAccounting, namedReimbursementMatches.length === 1 ? namedReimbursementMatches[0].id : null, explicitReimbursementStatus, explicitReceiptDeleteId)
+    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId, canCreateMinutes, allowedSubmissions, canEditSubmissions, canReviewSubmissions, explicitSubmissionId, explicitSubmissionAction, allowedNews, canEditNews, canDeleteNews, explicitNewsUpdateId, explicitNewsDeleteId, allowedScripts, canEditScripts, explicitScriptUpdateId, explicitScriptDeleteId, explicitScriptCreate, allowedScriptBlocks, explicitScriptBlockId, allowedMinutes, canEditMinutes, canDeleteMinutes, explicitMinutesUpdateId, explicitMinutesDeleteId, allowedBudgetItems, canCreateAccounting, isExplicitReceiptCreateIntent(message), canEditAccounting, allowedReceiptsWithItems, explicitReceiptUpdateId, allowedReimbursements, canApproveAccounting, namedReimbursementMatches.length === 1 ? namedReimbursementMatches[0].id : null, explicitReimbursementStatus, explicitReceiptDeleteId, allowedScriptStructure, explicitScriptStructureId, explicitScriptStructureCreateType, explicitScriptStructureAction)
     const explicitTargetStatus = getExplicitTaskStatusTarget(message)
     const explicitTaskId = getExplicitTaskTargetId(message, allowedProposalTasks)
     const explicitDeadline = getExplicitTaskDeadlineTarget(message)
@@ -3123,7 +3139,11 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitAssigneeId = getExplicitTaskAssigneeTarget(message, allowedUsers)
     const proposal = extracted.proposal
     const operationProposal =
-      proposal?.type === "accounting.receipt.delete"
+      proposal?.type === "script.structure.create"
+        ? explicitScriptStructureCreateType === proposal.entity_type ? proposal : null
+        : proposal?.type === "script.structure.update" || proposal?.type === "script.structure.delete"
+          ? explicitScriptStructureId === proposal.entity_id && explicitScriptStructureAction === (proposal.type === "script.structure.update" ? "update" : "delete") ? proposal : null
+      : proposal?.type === "accounting.receipt.delete"
         ? explicitReceiptDeleteId === proposal.receipt_id ? proposal : null
         : proposal?.type === "script.block.update"
         ? explicitScriptBlockId === proposal.block_id ? proposal : null
