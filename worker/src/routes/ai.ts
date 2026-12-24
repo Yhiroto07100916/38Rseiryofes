@@ -1244,8 +1244,9 @@ export function extractOperationProposal(
       if (parentId === undefined || (entityType !== "scene" && parentId !== null)) return { answer: cleanAnswer, proposal: null }
       if (entityType === "scene" && !allowedScriptStructure.some(item => item.id === parentId && item.script_id === script.id && item.entity_type === "act" && message.includes(item.name))) return { answer: cleanAnswer, proposal: null }
       if (entityType === "cast" && !allowedScriptStructure.some(item => item.id === parentId && item.script_id === script.id && item.entity_type === "character" && message.includes(item.name))) return { answer: cleanAnswer, proposal: null }
-      const castUser = entityType === "cast" ? allowedScriptCastUsers.find(item => item.id === parsed.user_id && message.includes(item.name)) : null
-      if (entityType === "cast" && !castUser) return { answer: cleanAnswer, proposal: null }
+      const namedCastUsers = entityType === "cast" ? allowedScriptCastUsers.filter(item => item.name.trim().length >= 2 && message.includes(item.name.trim())) : []
+      const castUser = entityType === "cast" && namedCastUsers.length === 1 ? namedCastUsers[0] : null
+      if (entityType === "cast" && (!castUser || castUser.id !== parsed.user_id)) return { answer: cleanAnswer, proposal: null }
       const entityName = entityType === "cast" ? castUser!.name : typeof parsed.entity_name === "string" ? parsed.entity_name.trim() : ""
       const description = entityType === "cast" ? null : parsed.description === null || parsed.description === undefined ? null : typeof parsed.description === "string" ? parsed.description.trim() || null : undefined
       if (!entityName || entityName.length > 200 || description === undefined || (typeof description === "string" && description.length > 2000)) return { answer: cleanAnswer, proposal: null }
@@ -1258,8 +1259,9 @@ export function extractOperationProposal(
       if (parsed.type === "script.structure.delete") {
         return { answer: cleanAnswer, proposal: { type: "script.structure.delete", script_id: entity.script_id, script_title: entity.script_title, entity_type: entity.entity_type, entity_id: entity.id, parent_id: entity.parent_id, entity_name: entity.name, description: entity.description, reason } }
       }
-      const targetCastUser = entity.entity_type === "cast" ? allowedScriptCastUsers.find(item => item.id === parsed.user_id && message.includes(item.name)) : null
-      if (entity.entity_type === "cast" && !targetCastUser) return { answer: cleanAnswer, proposal: null }
+      const namedTargetCastUsers = entity.entity_type === "cast" ? allowedScriptCastUsers.filter(item => item.name.trim().length >= 2 && message.includes(item.name.trim())) : []
+      const targetCastUser = entity.entity_type === "cast" && namedTargetCastUsers.length === 1 ? namedTargetCastUsers[0] : null
+      if (entity.entity_type === "cast" && (!targetCastUser || targetCastUser.id !== parsed.user_id)) return { answer: cleanAnswer, proposal: null }
       const targetName = entity.entity_type === "cast" ? targetCastUser!.name : typeof parsed.entity_name === "string" ? parsed.entity_name.trim() : entity.name
       const targetDescription = entity.entity_type === "cast" ? null : parsed.description === null || parsed.description === undefined ? entity.description : typeof parsed.description === "string" ? parsed.description.trim() || null : undefined
       if (!targetName || targetName.length > 200 || targetDescription === undefined || (typeof targetDescription === "string" && targetDescription.length > 2000) || (targetName === entity.name && targetDescription === entity.description)) return { answer: cleanAnswer, proposal: null }
