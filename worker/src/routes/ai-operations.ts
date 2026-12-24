@@ -1419,7 +1419,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
               : env.DB.prepare("UPDATE script_casts SET user_id = ? WHERE id = ? AND character_id = ? AND user_id = ? AND cast_order = ? AND created_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(payload.user_id, operation.resource_id, parentId, expected.user_id, expectedSortOrder, expectedUpdatedAt, operation.id)
         const commit = await env.DB.batch([
           update,
-          env.DB.prepare("UPDATE scripts SET updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM " + table + " WHERE id = ? AND " + entityTimestampColumn + " = ?)").bind(at, scriptId, operation.resource_id, at),
+          env.DB.prepare("UPDATE scripts SET updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM " + table + " WHERE id = ? AND " + entityTimestampColumn + " = ?)").bind(at, scriptId, operation.resource_id, entityType === "cast" ? expectedUpdatedAt : at),
           env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM " + table + " WHERE id = ? AND " + entityTimestampColumn + " = ?)").bind(at, JSON.stringify(result), operation.id, operation.resource_id, entityType === "cast" ? expectedUpdatedAt : at),
           env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
         ])
