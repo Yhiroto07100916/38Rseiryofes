@@ -711,7 +711,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
   if (operationType === "script.structure.create") {
     if (typeof body.script_id !== "string" || !body.script_id.trim() || !["act", "scene", "character", "cast"].includes(String(body.entity_type)) || typeof body.title !== "string" || !body.title.trim() || body.title.trim().length > 200 || (body.description !== undefined && body.description !== null && (typeof body.description !== "string" || body.description.length > 2000))) return jsonError("Invalid script structure fields", 400)
     const scriptId = body.script_id.trim()
-    const entityType = body.entity_type as "act" | "scene" | "character" | "cast" | "scene" | "character" | "cast" | "cast"
+    const entityType = body.entity_type as "act" | "scene" | "character" | "cast"
     const parentId = body.parent_id === undefined || body.parent_id === null || body.parent_id === "" ? null : typeof body.parent_id === "string" ? body.parent_id.trim() : undefined
     if (parentId === undefined || ((entityType === "scene" || entityType === "cast") ? !parentId : parentId !== null)) return jsonError("Invalid script structure parent", 400)
     const script = await env.DB.prepare("SELECT id FROM scripts WHERE id = ?").bind(scriptId).first<{ id: string }>()
@@ -759,7 +759,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
   if (operationType === "script.structure.update" || operationType === "script.structure.delete") {
     if (typeof body.script_id !== "string" || !body.script_id.trim() || !["act", "scene", "character", "cast"].includes(String(body.entity_type)) || typeof body.entity_id !== "string" || !body.entity_id.trim()) return jsonError("Invalid script structure target", 400)
     const scriptId = body.script_id.trim()
-    const entityType = body.entity_type as "act" | "scene" | "character" | "cast" | "scene" | "character"
+    const entityType = body.entity_type as "act" | "scene" | "character" | "cast"
     const entityId = body.entity_id.trim()
     const current = entityType === "act"
       ? await env.DB.prepare("SELECT id, script_id, NULL AS parent_id, title AS name, description, sort_order, updated_at, NULL AS user_id FROM script_acts WHERE id = ? AND script_id = ?").bind(entityId, scriptId).first<{ id: string; script_id: string; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string; user_id: string | null }>()
