@@ -6,6 +6,7 @@ import { handleAccountRoles, handleUserAccountRoles } from "./routes/account-rol
 import { handlePermissions } from "./routes/permissions"
 import { handleTasks, processDueTaskNotifications } from "./routes/tasks"
 import { handleCalendar } from "./routes/calendar"
+import { handleCalendarSync } from "./routes/calendar-sync"
 import { handleCalendarCategories } from "./routes/calendar-categories"
 import { handleNews } from "./routes/news"
 import { handlePush, processDueNotificationPushDeliveries } from "./routes/push"
@@ -162,7 +163,8 @@ async function enforceSiteAccess(
     pathname === "/api/site-status" ||
     pathname === "/api/auth/login" ||
     pathname === "/api/auth/me" ||
-    pathname === "/api/auth/logout"
+    pathname === "/api/auth/logout" ||
+    pathname.startsWith("/api/calendar-sync/feed/")
   ) {
     return null
   }
@@ -174,6 +176,7 @@ async function enforceSiteAccess(
     ["/api/tasks", "tasks"],
     ["/api/calendar/categories", "calendar"],
     ["/api/calendar", pathname.includes("/attendance") ? "attendance" : "calendar"],
+    ["/api/calendar-sync", "calendar"],
     ["/api/news", "news"],
     ["/api/scripts", "scripts"],
     ["/api/accounting", "accounting"],
@@ -719,6 +722,20 @@ export default {
             { status: 500 },
           ),
         )
+      }
+    }
+
+    if (
+      url.pathname === "/api/calendar-sync" ||
+      url.pathname.startsWith("/api/calendar-sync/")
+    ) {
+      const path = url.pathname.slice("/api/calendar-sync".length)
+      const pathParts = path.split("/").filter(Boolean)
+      try {
+        return withCors(request, await handleCalendarSync(request, env, pathParts))
+      } catch (error) {
+        console.error("Calendar sync API error:", error)
+        return withCors(request, Response.json({ error: "Internal Server Error" }, { status: 500 }))
       }
     }
 
