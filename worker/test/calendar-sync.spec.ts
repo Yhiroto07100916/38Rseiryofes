@@ -73,13 +73,13 @@ describe("Personal calendar subscription feed", () => {
     const otherEventId = crypto.randomUUID()
     eventIds.push(ownerEventId, otherEventId)
     const now = new Date().toISOString()
-    for (const [id, title, userId] of [
-      [ownerEventId, "公開予定テスト", owner.userId],
-      [otherEventId, "別ユーザーの予定テスト", other.userId],
-    ]) {
+    for (const [id, title, userId, startsAt, endsAt, isAllDay] of [
+      [ownerEventId, "公開予定テスト", owner.userId, "2026-12-24T15:00:00.000Z", "2026-12-24T15:00:00.000Z", 1],
+      [otherEventId, "別ユーザーの予定テスト", other.userId, now, null, 0],
+    ] as Array<[string, string, string, string, string | null, number]>) {
       await env.DB.prepare(
-        "INSERT INTO calendar_events (id, title, starts_at, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-      ).bind(id, title, now, userId, now, now).run()
+        "INSERT INTO calendar_events (id, title, starts_at, ends_at, is_all_day, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      ).bind(id, title, startsAt, endsAt, isAllDay, userId, now, now).run()
     }
 
     const issued = await handleCalendarSync(
@@ -112,6 +112,8 @@ describe("Personal calendar subscription feed", () => {
     expect(feed.status).toBe(200)
     expect(feed.headers.get("Content-Type")).toContain("text/calendar")
     expect(body).toContain("公開予定テスト")
+    expect(body).toContain("DTSTART;VALUE=DATE:20261225")
+    expect(body).toContain("DTEND;VALUE=DATE:20261226")
     expect(body).toContain("別ユーザーの予定テスト")
   })
 
