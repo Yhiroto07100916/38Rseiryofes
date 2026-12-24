@@ -1103,7 +1103,7 @@ export function extractOperationProposal(
   explicitRoleTargetId: string | null = null,
   canCreateMinutes = false,
   canCreateDecisions = false,
-  allowedDecisions: Array<{ id: string; title: string; content: string; rationale: string | null; decided_at: string; decision_maker: string | null; meeting_name: string | null; updated_at: string }> = [],
+  allowedDecisions: Array<{ id: string; title: string; content: string; rationale: string | null; decided_at: string; decision_maker: string | null; meeting_name: string | null; minute_id: string | null; survey_id: string | null; updated_at: string }> = [],
   canEditDecisions = false,
   canDeleteDecisions = false,
   explicitDecisionUpdateId: string | null = null,
@@ -1146,6 +1146,17 @@ export function extractOperationProposal(
   explicitScriptStructureCreateType: ScriptStructureType | null = null,
   allowedScriptCastUsers: Array<{ id: string; name: string; nickname: string | null }> = [],
   explicitScriptStructureAction: "update" | "delete" | null = null,
+  canCreateSurveys = false,
+  canViewTasks = false,
+  canViewFiles = false,
+  canViewMinutes = false,
+  canViewSurveys = false,
+  decisionTaskLinks: Array<{ decision_id: string; task_id: string }> = [],
+  decisionFileLinks: Array<{ decision_id: string; file_id: string }> = [],
+  allowedDecisionTasks: Array<{ id: string; title: string }> = [],
+  allowedDecisionFiles: Array<{ id: string; title: string }> = [],
+  allowedDecisionMinutes: Array<{ id: string; title: string }> = [],
+  allowedDecisionSurveys: Array<{ id: string; title: string }> = [],
 ): { answer: string; proposal: AiOperationProposal | null } {
   const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
   const match = answer.match(marker)
@@ -1429,8 +1440,8 @@ export function extractOperationProposal(
       const decisionMaker = parsed.decision_maker === undefined ? decision.decision_maker : parsed.decision_maker === null ? null : typeof parsed.decision_maker === "string" ? parsed.decision_maker.trim() || null : undefined
       const meetingName = parsed.meeting_name === undefined ? decision.meeting_name : parsed.meeting_name === null ? null : typeof parsed.meeting_name === "string" ? parsed.meeting_name.trim() || null : undefined
       if (!title || title.length > 200 || !content || content.length > 20000 || rationale === undefined || (typeof rationale === "string" && rationale.length > 20000) || !decidedAt || !Number.isFinite(Date.parse(decidedAt)) || decisionMaker === undefined || (typeof decisionMaker === "string" && decisionMaker.length > 100) || meetingName === undefined || (typeof meetingName === "string" && meetingName.length > 200)) return { answer: cleanAnswer, proposal: null }
-      const currentTaskIds = decisionTaskLinks.results.filter(link => link.decision_id === decision.id).map(link => link.task_id)
-      const currentFileIds = decisionFileLinks.results.filter(link => link.decision_id === decision.id).map(link => link.file_id)
+      const currentTaskIds = decisionTaskLinks.filter(link => link.decision_id === decision.id).map(link => link.task_id)
+      const currentFileIds = decisionFileLinks.filter(link => link.decision_id === decision.id).map(link => link.file_id)
       const taskIds = parsed.task_ids === undefined ? currentTaskIds : Array.isArray(parsed.task_ids) && canViewTasks && parsed.task_ids.every(id => typeof id === "string" && (currentTaskIds.includes(id) || allowedDecisionTasks.some(item => item.id === id))) ? [...new Set(parsed.task_ids as string[])].sort() : null
       const fileIds = parsed.file_ids === undefined ? currentFileIds : Array.isArray(parsed.file_ids) && canViewFiles && parsed.file_ids.every(id => typeof id === "string" && (currentFileIds.includes(id) || allowedDecisionFiles.some(item => item.id === id))) ? [...new Set(parsed.file_ids as string[])].sort() : null
       const minuteId = parsed.minute_id === undefined ? decision.minute_id : parsed.minute_id === null ? null : typeof parsed.minute_id === "string" && canViewMinutes && allowedDecisionMinutes.some(item => item.id === parsed.minute_id) ? parsed.minute_id : undefined
@@ -3320,7 +3331,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitReceiptDeleteId = isExplicitReceiptDeleteIntent(message) && namedReceiptMatches.length === 1 ? namedReceiptMatches[0].id : null
     const explicitReimbursementStatus = getExplicitReimbursementStatus(message)
     const namedReimbursementMatches = allowedReimbursements.filter(item => item.store_name.trim().length >= 2 && message.includes(item.store_name.trim()))
-    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId, canCreateMinutes, canCreateDecisions, allowedDecisions, canEditDecisions, canDeleteDecisions, explicitDecisionUpdateId, explicitDecisionDeleteId, allowedSubmissions, canEditSubmissions, canReviewSubmissions, explicitSubmissionId, explicitSubmissionAction, allowedNews, canEditNews, canDeleteNews, explicitNewsUpdateId, explicitNewsDeleteId, allowedScripts, canEditScripts, explicitScriptUpdateId, explicitScriptDeleteId, explicitScriptCreate, allowedScriptBlocks, explicitScriptBlockId, allowedMinutes, canEditMinutes, canDeleteMinutes, explicitMinutesUpdateId, explicitMinutesDeleteId, allowedBudgetItems, canCreateAccounting, isExplicitReceiptCreateIntent(message), canEditAccounting, allowedReceiptsWithItems, explicitReceiptUpdateId, allowedReimbursements, canApproveAccounting, namedReimbursementMatches.length === 1 ? namedReimbursementMatches[0].id : null, explicitReimbursementStatus, explicitReceiptDeleteId, allowedScriptStructure, explicitScriptStructureId, explicitScriptStructureCreateType, allowedScriptCastUsers, explicitScriptStructureAction)
+    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId, canCreateMinutes, canCreateDecisions, allowedDecisions, canEditDecisions, canDeleteDecisions, explicitDecisionUpdateId, explicitDecisionDeleteId, allowedSubmissions, canEditSubmissions, canReviewSubmissions, explicitSubmissionId, explicitSubmissionAction, allowedNews, canEditNews, canDeleteNews, explicitNewsUpdateId, explicitNewsDeleteId, allowedScripts, canEditScripts, explicitScriptUpdateId, explicitScriptDeleteId, explicitScriptCreate, allowedScriptBlocks, explicitScriptBlockId, allowedMinutes, canEditMinutes, canDeleteMinutes, explicitMinutesUpdateId, explicitMinutesDeleteId, allowedBudgetItems, canCreateAccounting, isExplicitReceiptCreateIntent(message), canEditAccounting, allowedReceiptsWithItems, explicitReceiptUpdateId, allowedReimbursements, canApproveAccounting, namedReimbursementMatches.length === 1 ? namedReimbursementMatches[0].id : null, explicitReimbursementStatus, explicitReceiptDeleteId, allowedScriptStructure, explicitScriptStructureId, explicitScriptStructureCreateType, allowedScriptCastUsers, explicitScriptStructureAction, canCreateSurveys, canViewTasks, canViewFiles, canViewMinutes, canViewSurveys, decisionTaskLinks.results, decisionFileLinks.results, allowedDecisionTasks, allowedDecisionFiles, allowedDecisionMinutes, allowedDecisionSurveys)
     const explicitTargetStatus = getExplicitTaskStatusTarget(message)
     const explicitTaskId = getExplicitTaskTargetId(message, allowedProposalTasks)
     const explicitDeadline = getExplicitTaskDeadlineTarget(message)
