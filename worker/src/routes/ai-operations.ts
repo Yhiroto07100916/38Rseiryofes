@@ -1390,13 +1390,20 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
             : entityType === "character"
               ? env.DB.prepare("DELETE FROM script_characters WHERE id = ? AND script_id = ? AND name = ? AND description IS ? AND sort_order = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(operation.resource_id, scriptId, expectedName, expectedDescription, expectedSortOrder, expectedUpdatedAt, operation.id)
               : env.DB.prepare("DELETE FROM script_casts WHERE id = ? AND character_id = ? AND user_id = ? AND cast_order = ? AND created_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(operation.resource_id, parentId, expected.user_id, expectedSortOrder, expectedUpdatedAt, operation.id)
+        const cleanupStatements: D1PreparedStatement[] = entityType === "character" ? [
+          env.DB.prepare("DELETE FROM script_casts WHERE character_id = ?").bind(operation.resource_id),
+          env.DB.prepare("DELETE FROM script_scene_characters WHERE character_id = ?").bind(operation.resource_id),
+          env.DB.prepare("UPDATE script_blocks SET character_id = NULL, updated_at = ? WHERE character_id = ?").bind(at, operation.resource_id),
+        ] : []
         const commit = await env.DB.batch([
+          ...cleanupStatements,
           deletion,
           env.DB.prepare("UPDATE scripts SET updated_at = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM " + table + " WHERE id = ?)").bind(at, scriptId, operation.resource_id),
           env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND NOT EXISTS (SELECT 1 FROM " + table + " WHERE id = ?)").bind(at, JSON.stringify(result), operation.id, operation.resource_id),
           env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
         ])
-        if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Script structure item could not be deleted", 409)
+        const finalIndex = cleanupStatements.length
+        if (commit[finalIndex]?.meta.changes !== 1 || commit[finalIndex + 1]?.meta.changes !== 1 || commit[finalIndex + 2]?.meta.changes !== 1 || commit[finalIndex + 3]?.meta.changes !== 1) return failOperation(env, userId, operation.id, "Script structure item could not be deleted", 409)
       } else {
         if (entityType === "cast") {
           const targetUserId = payload.user_id
