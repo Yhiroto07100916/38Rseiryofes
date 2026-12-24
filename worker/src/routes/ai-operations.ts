@@ -1291,6 +1291,9 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
   if (proposerPermission && !(await hasPermission(env, operation.user_id, proposerPermission))) {
     return failOperation(env, userId, operation.id, `Proposer no longer has ${proposerPermission} permission`, 403)
   }
+  if (operation.operation_type === "decision.update" || operation.operation_type === "decision.delete") {
+    if (!(await hasPermission(env, operation.user_id, "decisions.view"))) return failOperation(env, userId, operation.id, "Proposer no longer has decisions.view permission", 403)
+  }
 
   let result: Record<string, unknown>
   if (operation.operation_type === "accounting.receipt.update") {
