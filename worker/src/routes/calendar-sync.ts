@@ -69,6 +69,25 @@ function escapeIcs(value: string): string {
     .replace(/;/g, "\\;")
 }
 
+function foldIcsLine(line: string): string {
+  const chunks: string[] = []
+  let current = ""
+  let byteLength = 0
+  for (const character of line) {
+    const length = new TextEncoder().encode(character).length
+    if (byteLength + length > 73) {
+      chunks.push(current)
+      current = " " + character
+      byteLength = 1 + length
+    } else {
+      current += character
+      byteLength += length
+    }
+  }
+  chunks.push(current)
+  return chunks.join("\\r\\n")
+}
+
 function toIcsDate(value: string): string | null {
   const date = new Date(value)
   if (!Number.isFinite(date.getTime())) return null
@@ -287,7 +306,8 @@ async function handleFeed(request: Request, env: Env, tokenPath: string): Promis
     "SELECT user_id, token_hash, enabled, include_events, include_tasks, include_submissions, include_completed_tasks " +
     "FROM user_calendar_feeds WHERE token_hash = ? LIMIT 1",
   ).bind(tokenHash).first<FeedSettings>()
-  if (!settings || settings.enabled !== 1) return new Response("Not Found", { status: 404 })
+  if (!settings) return new Response("Not Found", { status: 404 })
+  if (settings.enabled !== 1) return calendarResponse([], request)
 
   const origin = new URL(request.url).origin
   const blocks: Array<string | null> = []
