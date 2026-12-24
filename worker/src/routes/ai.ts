@@ -64,6 +64,14 @@ type AiOperationProposal =
       target_decision_maker: string | null
       current_meeting_name: string | null
       target_meeting_name: string | null
+      current_minute_id: string | null
+      target_minute_id: string | null
+      current_survey_id: string | null
+      target_survey_id: string | null
+      current_task_ids: string[]
+      target_task_ids: string[]
+      current_file_ids: string[]
+      target_file_ids: string[]
       reason: string
     }
   | {
@@ -2970,7 +2978,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       .reverse()
       .map(item => ({ role: item.role, content: item.content.slice(0, 3000) }))
 
-    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks, canDeleteCalendar, canEditCalendar, canUpdateCalendarAttendance, canCreateMinutes, canCreateDecisions, canEditSubmissions, canReviewSubmissions, canEditNews, canDeleteNews, canEditScripts, canEditMinutes, canDeleteMinutes, canCreateAccounting, canApproveAccounting, canEditAccounting, canViewDecisions, canEditDecisions, canDeleteDecisions] = await Promise.all([
+    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks, canDeleteCalendar, canEditCalendar, canUpdateCalendarAttendance, canCreateMinutes, canCreateDecisions, canEditSubmissions, canReviewSubmissions, canEditNews, canDeleteNews, canEditScripts, canEditMinutes, canDeleteMinutes, canCreateAccounting, canApproveAccounting, canEditAccounting, canViewDecisions, canEditDecisions, canDeleteDecisions, canViewTasks, canViewFiles, canViewMinutes, canViewSurveys] = await Promise.all([
       hasPermission(env, userId, "tasks.edit"),
       hasPermission(env, userId, "tasks.assign"),
       hasPermission(env, userId, "schedule.create"),
@@ -2995,6 +3003,10 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       hasPermission(env, userId, "decisions.view"),
       hasPermission(env, userId, "decisions.edit"),
       hasPermission(env, userId, "decisions.delete"),
+      hasPermission(env, userId, "tasks.view"),
+      hasPermission(env, userId, "files.view"),
+      hasPermission(env, userId, "minutes.view"),
+      hasPermission(env, userId, "surveys.view"),
     ])
     const taskContext = authorized.context.tasks as {
       items?: Array<{
@@ -3084,8 +3096,15 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       ? (await env.DB.prepare("SELECT bi.id, bi.name FROM budget_items bi INNER JOIN budgets b ON b.id = bi.budget_id WHERE b.id = (SELECT id FROM budgets ORDER BY updated_at DESC, id DESC LIMIT 1) ORDER BY bi.name LIMIT 100").all<{ id: string; name: string }>()).results
       : []
     const allowedDecisions = canViewDecisions && (canEditDecisions || canDeleteDecisions)
-      ? (await env.DB.prepare("SELECT id, title, content, rationale, decided_at, decision_maker, meeting_name, updated_at FROM decisions ORDER BY decided_at DESC LIMIT 30").all<{ id: string; title: string; content: string; rationale: string | null; decided_at: string; decision_maker: string | null; meeting_name: string | null; updated_at: string }>()).results
+      ? (await env.DB.prepare("SELECT id, title, content, rationale, decided_at, decision_maker, meeting_name, minute_id, survey_id, updated_at FROM decisions ORDER BY decided_at DESC LIMIT 30").all<{ id: string; title: string; content: string; rationale: string | null; decided_at: string; decision_maker: string | null; meeting_name: string | null; updated_at: string }>()).results
       : []
+    const decisionIds = allowedDecisions.map(item => item.id)
+    const decisionTaskLinks = decisionIds.length ? await env.DB.prepare("SELECT decision_id, task_id FROM decision_tasks WHERE decision_id IN (" + decisionIds.map(() => "?").join(",") + ") ORDER BY decision_id, task_id").bind(...decisionIds).all<{ decision_id: string; task_id: string }>() : { results: [] as Array<{ decision_id: string; task_id: string }> }
+    const decisionFileLinks = decisionIds.length ? await env.DB.prepare("SELECT decision_id, file_id FROM decision_files WHERE decision_id IN (" + decisionIds.map(() => "?").join(",") + ") ORDER BY decision_id, file_id").bind(...decisionIds).all<{ decision_id: string; file_id: string }>() : { results: [] as Array<{ decision_id: string; file_id: string }> }
+    const allowedDecisionTasks = canViewTasks ? ((authorized.context.tasks as { items?: Array<{ id: string; title: string }> } | undefined)?.items ?? []) : []
+    const allowedDecisionFiles = canViewFiles ? (await env.DB.prepare("SELECT id, original_name AS title FROM files WHERE archived_at IS NULL AND (access_scope = 'all' OR uploaded_by = ? OR EXISTS (SELECT 1 FROM file_user_access fua WHERE fua.file_id = files.id AND fua.user_id = ?)) ORDER BY original_name, id LIMIT 40").bind(userId, userId).all<{ id: string; title: string }>()).results : []
+    const allowedDecisionMinutes = canViewMinutes ? (await env.DB.prepare("SELECT id, title FROM minutes ORDER BY meeting_at DESC LIMIT 20").all<{ id: string; title: string }>()).results : []
+    const allowedDecisionSurveys = canViewSurveys ? (await env.DB.prepare("SELECT id, title FROM surveys ORDER BY created_at DESC LIMIT 20").all<{ id: string; title: string }>()).results : []
     const allowedScripts = canEditScripts
       ? (await env.DB.prepare("SELECT id, title, description FROM scripts ORDER BY updated_at DESC LIMIT 10").all<{ id: string; title: string; description: string | null }>()).results
       : []
@@ -3183,7 +3202,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
         ...authorized.context,
         saved_memories: savedMemories.results,
         operational_recommendations: authorized.recommendations,
-        decisions: allowedDecisions,
+        decisions: allowedDecisions.map(decision => ({ ...decision, task_ids: decisionTaskLinks.results.filter(link => link.decision_id === decision.id).map(link => link.task_id), file_ids: decisionFileLinks.results.filter(link => link.decision_id === decision.id).map(link => link.file_id) })),
+        decision_link_candidates: { tasks: allowedDecisionTasks, files: allowedDecisionFiles, minutes: allowedDecisionMinutes, surveys: allowedDecisionSurveys },
         script_structure: allowedScriptStructure,
         script_cast_users: allowedScriptCastUsers,
       }),
