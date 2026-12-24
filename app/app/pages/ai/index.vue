@@ -445,11 +445,11 @@
                   <v-card-text class="py-3">
                     <div class="d-flex align-center ga-2 mb-2">
                       <v-icon icon="mdi-file-edit-outline" color="primary" />
-                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'script.structure.create' ? '台本構成の追加提案' : message.operation_proposal.type === 'script.structure.update' ? '台本構成の変更提案' : message.operation_proposal.type === 'script.structure.delete' ? '台本構成の削除提案' : message.operation_proposal.type === 'accounting.receipt.delete' ? '購入記録削除の提案' : message.operation_proposal.type === 'accounting.receipt.update' ? '購入記録変更の提案' : message.operation_proposal.type === 'accounting.reimbursement.update' ? '立替精算の状態変更提案' : message.operation_proposal.type === 'accounting.receipt.create' ? '購入記録作成の提案' : message.operation_proposal.type === 'minutes.update' ? '議事録変更の提案' : message.operation_proposal.type === 'minutes.delete' ? '議事録削除の提案' : message.operation_proposal.type === 'script.block.update' ? '台詞・演出の変更提案' : message.operation_proposal.type === 'script.create' ? '台本作成の提案' : message.operation_proposal.type === 'script.update' ? '台本変更の提案' : message.operation_proposal.type === 'script.delete' ? '台本削除の提案' : message.operation_proposal.type === 'news.update' ? 'お知らせ変更の提案' : message.operation_proposal.type === 'news.delete' ? 'お知らせ削除の提案' : message.operation_proposal.type === 'submission.status.update' ? '提出物状態変更の提案' : message.operation_proposal.type === 'decision.update' ? '意思決定変更の提案' : message.operation_proposal.type === 'decision.delete' ? '意思決定削除の提案' : message.operation_proposal.type === 'decision.create' ? '意思決定登録の提案' : message.operation_proposal.type === 'minutes.create' ? '議事録作成の提案' : message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : message.operation_proposal.type === 'calendar.attendance.update' ? '自分の出欠変更の提案' : message.operation_proposal.type === 'calendar.event.update' ? 'カレンダー予定変更の提案' : message.operation_proposal.type === 'calendar.event.delete' ? 'カレンダー予定削除の提案' : message.operation_proposal.type === 'news.create' ? 'お知らせ作成の提案' : message.operation_proposal.type === 'task.create' ? 'タスク作成の提案' : message.operation_proposal.type === 'task.delete' ? 'タスク削除の提案' : message.operation_proposal.type === 'task.roles.update' ? '担当ロール変更の提案' : message.operation_proposal.type === 'task.priority.update' ? 'タスク優先度変更の提案' : 'タスク変更の提案' }}</span>
+                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'script.structure.create' ? '台本構成の追加提案' : message.operation_proposal.type === 'script.structure.update' ? '台本構成の変更提案' : message.operation_proposal.type === 'script.structure.delete' ? '台本構成の削除提案' : message.operation_proposal.type === 'accounting.receipt.delete' ? '購入記録削除の提案' : message.operation_proposal.type === 'accounting.receipt.update' ? '購入記録変更の提案' : message.operation_proposal.type === 'accounting.reimbursement.update' ? '立替精算の状態変更提案' : message.operation_proposal.type === 'accounting.receipt.create' ? '購入記録作成の提案' : message.operation_proposal.type === 'minutes.update' ? '議事録変更の提案' : message.operation_proposal.type === 'minutes.delete' ? '議事録削除の提案' : message.operation_proposal.type === 'script.block.update' ? '台詞・演出の変更提案' : message.operation_proposal.type === 'script.create' ? '台本作成の提案' : message.operation_proposal.type === 'script.update' ? '台本変更の提案' : message.operation_proposal.type === 'script.delete' ? '台本削除の提案' : message.operation_proposal.type === 'news.update' ? 'お知らせ変更の提案' : message.operation_proposal.type === 'news.delete' ? 'お知らせ削除の提案' : message.operation_proposal.type === 'submission.status.update' ? '提出物状態変更の提案' : message.operation_proposal.type === 'decision.update' ? '意思決定変更の提案' : message.operation_proposal.type === 'decision.delete' ? '意思決定削除の提案' : message.operation_proposal.type === 'survey.create' ? 'アンケート作成の提案' : message.operation_proposal.type === 'decision.create' ? '意思決定登録の提案' : message.operation_proposal.type === 'minutes.create' ? '議事録作成の提案' : message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : message.operation_proposal.type === 'calendar.attendance.update' ? '自分の出欠変更の提案' : message.operation_proposal.type === 'calendar.event.update' ? 'カレンダー予定変更の提案' : message.operation_proposal.type === 'calendar.event.delete' ? 'カレンダー予定削除の提案' : message.operation_proposal.type === 'news.create' ? 'お知らせ作成の提案' : message.operation_proposal.type === 'task.create' ? 'タスク作成の提案' : message.operation_proposal.type === 'task.delete' ? 'タスク削除の提案' : message.operation_proposal.type === 'task.roles.update' ? '担当ロール変更の提案' : message.operation_proposal.type === 'task.priority.update' ? 'タスク優先度変更の提案' : 'タスク変更の提案' }}</span>
                       <v-spacer />
                       <v-chip size="x-small" color="info" variant="tonal">承認必須</v-chip>
                     </div>
-                    <div class="text-body-2 font-weight-medium">{{ message.operation_proposal.type === 'script.structure.create' ? message.operation_proposal.script_title + ' · ' + message.operation_proposal.entity_name : message.operation_proposal.type === 'script.structure.update' ? message.operation_proposal.script_title + ' · ' + message.operation_proposal.current_name : message.operation_proposal.type === 'script.structure.delete' ? message.operation_proposal.script_title + ' · ' + message.operation_proposal.entity_name : message.operation_proposal.type === 'accounting.receipt.delete' ? message.operation_proposal.store_name : message.operation_proposal.type === 'accounting.receipt.update' ? message.operation_proposal.current_store_name : message.operation_proposal.type === 'accounting.reimbursement.update' ? message.operation_proposal.store_name : message.operation_proposal.type === 'accounting.receipt.create' ? message.operation_proposal.store_name : message.operation_proposal.type === 'minutes.update' || message.operation_proposal.type === 'minutes.delete' ? message.operation_proposal.minute_title : message.operation_proposal.type === 'script.block.update' ? message.operation_proposal.script_title + ' · ' + message.operation_proposal.scene_title : message.operation_proposal.type === 'script.update' || message.operation_proposal.type === 'script.delete' ? message.operation_proposal.script_title : message.operation_proposal.type === 'script.create' ? message.operation_proposal.title : message.operation_proposal.type === 'news.update' || message.operation_proposal.type === 'news.delete' ? message.operation_proposal.news_title : message.operation_proposal.type === 'submission.status.update' ? message.operation_proposal.submission_title : message.operation_proposal.type === 'decision.update' || message.operation_proposal.type === 'decision.delete' ? message.operation_proposal.decision_title : message.operation_proposal.type === 'minutes.create' || message.operation_proposal.type === 'calendar.event.create' || message.operation_proposal.type === 'news.create' || message.operation_proposal.type === 'task.create' || message.operation_proposal.type === 'decision.create' ? message.operation_proposal.title : message.operation_proposal.type === 'calendar.event.update' || message.operation_proposal.type === 'calendar.event.delete' || message.operation_proposal.type === 'calendar.attendance.update' ? message.operation_proposal.event_title : message.operation_proposal.task_title }}</div>
+                    <div class="text-body-2 font-weight-medium">{{ message.operation_proposal.type === 'script.structure.create' ? message.operation_proposal.script_title + ' · ' + message.operation_proposal.entity_name : message.operation_proposal.type === 'script.structure.update' ? message.operation_proposal.script_title + ' · ' + message.operation_proposal.current_name : message.operation_proposal.type === 'script.structure.delete' ? message.operation_proposal.script_title + ' · ' + message.operation_proposal.entity_name : message.operation_proposal.type === 'accounting.receipt.delete' ? message.operation_proposal.store_name : message.operation_proposal.type === 'accounting.receipt.update' ? message.operation_proposal.current_store_name : message.operation_proposal.type === 'accounting.reimbursement.update' ? message.operation_proposal.store_name : message.operation_proposal.type === 'accounting.receipt.create' ? message.operation_proposal.store_name : message.operation_proposal.type === 'minutes.update' || message.operation_proposal.type === 'minutes.delete' ? message.operation_proposal.minute_title : message.operation_proposal.type === 'script.block.update' ? message.operation_proposal.script_title + ' · ' + message.operation_proposal.scene_title : message.operation_proposal.type === 'script.update' || message.operation_proposal.type === 'script.delete' ? message.operation_proposal.script_title : message.operation_proposal.type === 'script.create' ? message.operation_proposal.title : message.operation_proposal.type === 'news.update' || message.operation_proposal.type === 'news.delete' ? message.operation_proposal.news_title : message.operation_proposal.type === 'submission.status.update' ? message.operation_proposal.submission_title : message.operation_proposal.type === 'decision.update' || message.operation_proposal.type === 'decision.delete' ? message.operation_proposal.decision_title : message.operation_proposal.type === 'survey.create' || message.operation_proposal.type === 'minutes.create' || message.operation_proposal.type === 'calendar.event.create' || message.operation_proposal.type === 'news.create' || message.operation_proposal.type === 'task.create' || message.operation_proposal.type === 'decision.create' ? message.operation_proposal.title : message.operation_proposal.type === 'calendar.event.update' || message.operation_proposal.type === 'calendar.event.delete' || message.operation_proposal.type === 'calendar.attendance.update' ? message.operation_proposal.event_title : message.operation_proposal.task_title }}</div>
                     <div class="text-body-2 mt-1">
                       {{ proposalSummary(message.operation_proposal) }}
                     </div>
@@ -934,6 +934,17 @@ type AiOperationProposal =
       reason: string
     }
   | {
+      type: 'survey.create'
+      title: string
+      description: string | null
+      response_type: 'single_choice' | 'multiple_choice' | 'free_text'
+      is_anonymous: boolean
+      starts_at: string | null
+      deadline_at: string | null
+      options: string[]
+      reason: string
+    }
+  | {
       type: 'decision.create'
       title: string
       content: string
@@ -1314,7 +1325,7 @@ interface AiAssigneeOption {
 
 interface AiOperation {
   id: string
-  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.roles.update' | 'task.deadline.update' | 'task.priority.update' | 'task.delete' | 'calendar.event.create' | 'calendar.event.update' | 'calendar.event.delete' | 'calendar.attendance.update' | 'decision.create' | 'decision.update' | 'decision.delete' | 'minutes.create' | 'minutes.update' | 'minutes.delete' | 'submission.status.update' | 'news.create' | 'news.update' | 'news.delete' | 'script.create' | 'script.update' | 'script.delete' | 'script.block.update' | 'script.structure.create' | 'script.structure.update' | 'script.structure.delete' | 'accounting.receipt.create' | 'accounting.receipt.update' | 'accounting.receipt.delete' | 'accounting.reimbursement.update'
+  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.roles.update' | 'task.deadline.update' | 'task.priority.update' | 'task.delete' | 'calendar.event.create' | 'calendar.event.update' | 'calendar.event.delete' | 'calendar.attendance.update' | 'decision.create' | 'decision.update' | 'decision.delete' | 'survey.create' | 'minutes.create' | 'minutes.update' | 'minutes.delete' | 'submission.status.update' | 'news.create' | 'news.update' | 'news.delete' | 'script.create' | 'script.update' | 'script.delete' | 'script.block.update' | 'script.structure.create' | 'script.structure.update' | 'script.structure.delete' | 'accounting.receipt.create' | 'accounting.receipt.update' | 'accounting.receipt.delete' | 'accounting.reimbursement.update'
   task_id: string | null
   resource_id: string
   payload: Record<string, unknown>
@@ -1456,6 +1467,7 @@ function taskTitle(taskId: string) {
 }
 
 function operationTitle(operation: AiOperation) {
+  if (operation.type === 'survey.create') return typeof operation.payload.title === 'string' ? operation.payload.title : 'アンケート'
   if (operation.type === 'decision.create' || operation.type === 'decision.update') return typeof operation.payload.title === 'string' ? operation.payload.title : '意思決定'
   if (operation.type === 'decision.delete') return typeof operation.expected_state.title === 'string' ? operation.expected_state.title : '意思決定'
   if (operation.type === 'accounting.receipt.create' || operation.type === 'accounting.receipt.update') return typeof operation.payload.store_name === 'string' ? operation.payload.store_name : '購入記録'
@@ -1509,6 +1521,7 @@ function deadlineLabel(value: unknown) {
 function proposalSummary(proposal: AiOperationProposal) {
   if (proposal.type === 'decision.update') return '意思決定の内容を変更します。'
   if (proposal.type === 'decision.delete') return '意思決定を削除します。関連リンクも解除される可能性があります。削除後は元に戻せません。'
+  if (proposal.type === 'survey.create') return 'アンケートを下書きとして作成します。公開はされません。'
   if (proposal.type === 'decision.create') return '意思決定を登録します。決定日：' + new Date(proposal.decided_at).toLocaleString('ja-JP')
   if (proposal.type === 'minutes.update') return '議事録の内容を変更します。'
   if (proposal.type === 'minutes.delete') return 'この議事録を削除します。削除後は元に戻せません。'
@@ -1594,6 +1607,7 @@ function proposalSummary(proposal: AiOperationProposal) {
 }
 
 function operationSummary(operation: AiOperation) {
+  if (operation.type === 'survey.create') return 'アンケートを下書き作成'
   if (operation.type === 'decision.create') return '意思決定を新規登録'
   if (operation.type === 'decision.update') return '意思決定を更新'
   if (operation.type === 'decision.delete') return '意思決定を削除'
@@ -1845,7 +1859,15 @@ async function createOperationFromMessage(message: AiMessage) {
       method: 'POST',
       body: {
         type: proposal.type,
-        ...(proposal.type === 'decision.update' ? {
+        ...(proposal.type === 'survey.create' ? {
+          title: proposal.title,
+          description: proposal.description,
+          response_type: proposal.response_type,
+          is_anonymous: proposal.is_anonymous,
+          starts_at: proposal.starts_at,
+          deadline_at: proposal.deadline_at,
+          options: proposal.options,
+        } : proposal.type === 'decision.update' ? {
           decision_id: proposal.decision_id,
           title: proposal.target_title,
           content: proposal.target_content,
