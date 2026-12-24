@@ -95,11 +95,20 @@ function toIcsDate(value: string): string | null {
 }
 
 function toIcsDateOnly(value: string): string | null {
-  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/)
-  if (match) return match.slice(1).join("")
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return value.replace(/-/g, "")
+  }
   const date = new Date(value)
   if (!Number.isFinite(date.getTime())) return null
-  return date.toISOString().slice(0, 10).replace(/-/g, "")
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Tokyo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date)
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]))
+  if (!values.year || !values.month || !values.day) return null
+  return values.year + values.month + values.day
 }
 
 function addOneDay(date: string): string {
