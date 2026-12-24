@@ -1333,6 +1333,8 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     ? "decisions.edit"
     : operation.operation_type === "decision.delete"
     ? "decisions.delete"
+    : operation.operation_type === "survey.create"
+    ? "surveys.create"
     : operation.operation_type === "minutes.create"
     ? "minutes.create"
     : operation.operation_type === "calendar.attendance.update"
