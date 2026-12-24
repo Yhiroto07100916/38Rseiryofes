@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -200,6 +200,9 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
      submission_id?: unknown
     news_id?: unknown
     script_id?: unknown
+    entity_type?: unknown
+    entity_id?: unknown
+    parent_id?: unknown
     scene_id?: unknown
     block_id?: unknown
     purchased_at?: unknown
@@ -241,6 +244,9 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "script.update" &&
       operationType !== "script.delete" &&
       operationType !== "script.block.update" &&
+      operationType !== "script.structure.create" &&
+      operationType !== "script.structure.update" &&
+      operationType !== "script.structure.delete" &&
       operationType !== "accounting.receipt.create" &&
       operationType !== "accounting.reimbursement.update" &&
       operationType !== "accounting.receipt.update" &&
@@ -699,6 +705,69 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ action: operationType, ...payload, expires_at: expiresAt })),
     ])
     return Response.json({ operation: { id, type: operationType, resource_id: scriptId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
+  if (operationType === "script.structure.create") {
+    if (typeof body.script_id !== "string" || !body.script_id.trim() || !["act", "scene", "character"].includes(String(body.entity_type)) || typeof body.title !== "string" || !body.title.trim() || body.title.trim().length > 200 || (body.description !== undefined && body.description !== null && (typeof body.description !== "string" || body.description.length > 2000))) return jsonError("Invalid script structure fields", 400)
+    const scriptId = body.script_id.trim()
+    const entityType = body.entity_type as "act" | "scene" | "character"
+    const parentId = body.parent_id === undefined || body.parent_id === null || body.parent_id === "" ? null : typeof body.parent_id === "string" ? body.parent_id.trim() : undefined
+    if (parentId === undefined || (entityType === "scene" ? !parentId : parentId !== null)) return jsonError("Invalid script structure parent", 400)
+    const script = await env.DB.prepare("SELECT id FROM scripts WHERE id = ?").bind(scriptId).first<{ id: string }>()
+    if (!script) return jsonError("Script not found", 404)
+    let parentUpdatedAt: string | null = null
+    let sortOrder = 0
+    if (entityType === "scene") {
+      const parent = await env.DB.prepare("SELECT id, updated_at FROM script_acts WHERE id = ? AND script_id = ?").bind(parentId, scriptId).first<{ id: string; updated_at: string }>()
+      if (!parent) return jsonError("Parent act not found", 404)
+      parentUpdatedAt = parent.updated_at
+      const order = await env.DB.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM script_scenes WHERE act_id = ?").bind(parentId).first<{ next_order: number }>()
+      sortOrder = Number(order?.next_order ?? 0)
+    } else if (entityType === "act") {
+      const order = await env.DB.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM script_acts WHERE script_id = ?").bind(scriptId).first<{ next_order: number }>()
+      sortOrder = Number(order?.next_order ?? 0)
+    } else {
+      const order = await env.DB.prepare("SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM script_characters WHERE script_id = ?").bind(scriptId).first<{ next_order: number }>()
+      sortOrder = Number(order?.next_order ?? 0)
+    }
+    const resourceId = crypto.randomUUID()
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    const payload = { entity_type: entityType, script_id: scriptId, parent_id: parentId, title: body.title.trim(), description: typeof body.description === "string" && body.description.trim() ? body.description.trim() : null, sort_order: sortOrder }
+    const expected = { entity_must_not_exist: true, parent_updated_at: parentUpdatedAt }
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, sourceMessageId, operationType, resourceId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ action: operationType, ...payload, expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: resourceId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
+  if (operationType === "script.structure.update" || operationType === "script.structure.delete") {
+    if (typeof body.script_id !== "string" || !body.script_id.trim() || !["act", "scene", "character"].includes(String(body.entity_type)) || typeof body.entity_id !== "string" || !body.entity_id.trim()) return jsonError("Invalid script structure target", 400)
+    const scriptId = body.script_id.trim()
+    const entityType = body.entity_type as "act" | "scene" | "character"
+    const entityId = body.entity_id.trim()
+    const current = entityType === "act"
+      ? await env.DB.prepare("SELECT id, script_id, NULL AS parent_id, title AS name, description, sort_order, updated_at FROM script_acts WHERE id = ? AND script_id = ?").bind(entityId, scriptId).first<{ id: string; script_id: string; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string }>()
+      : entityType === "scene"
+        ? await env.DB.prepare("SELECT sc.id, a.script_id, sc.act_id AS parent_id, sc.title AS name, sc.description, sc.sort_order, sc.updated_at FROM script_scenes sc INNER JOIN script_acts a ON a.id = sc.act_id WHERE sc.id = ? AND a.script_id = ?").bind(entityId, scriptId).first<{ id: string; script_id: string; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string }>()
+        : await env.DB.prepare("SELECT id, script_id, NULL AS parent_id, name, description, sort_order, updated_at FROM script_characters WHERE id = ? AND script_id = ?").bind(entityId, scriptId).first<{ id: string; script_id: string; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string }>()
+    if (!current) return jsonError("Script structure item not found", 404)
+    let payload: Record<string, unknown> = {}
+    if (operationType === "script.structure.update") {
+      const title = body.title === undefined ? current.name : typeof body.title === "string" ? body.title.trim() : ""
+      const description = body.description === undefined ? current.description : body.description === null ? null : typeof body.description === "string" ? body.description.trim() || null : undefined
+      if (!title || title.length > 200 || description === undefined || (typeof description === "string" && description.length > 2000) || (title === current.name && description === current.description)) return jsonError("Invalid script structure update", 400)
+      payload = { title, description }
+    }
+    const expected = { script_id: current.script_id, parent_id: current.parent_id, name: current.name, description: current.description, sort_order: current.sort_order, updated_at: current.updated_at }
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, sourceMessageId, operationType, entityId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ action: operationType, entity_type: entityType, name: current.name, parent_id: current.parent_id, target: payload, expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: entityId, payload, expected_state: { ...expected, entity_type: entityType }, status: "pending", expires_at: expiresAt } }, { status: 201 })
   }
 
   if (operationType === "script.update" || operationType === "script.delete") {
