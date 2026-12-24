@@ -303,7 +303,7 @@ async function handleFeed(request: Request, env: Env, tokenPath: string): Promis
         allDay: row.is_all_day === 1,
         location: row.location,
         updatedAt: row.updated_at,
-        url: `${origin.replace(".api.", ".")}/calendar/${row.id}`,
+        url: `${origin.replace(/^https:\/\/api\./, "https://")}/calendar/${row.id}`,
       }))
     }
   }
@@ -334,7 +334,7 @@ async function handleFeed(request: Request, env: Env, tokenPath: string): Promis
         start: row.due_at,
         allDay: dateOnly,
         updatedAt: row.updated_at,
-        url: `${origin.replace(".api.", ".")}/tasks/${row.scope === "class_representative" ? "class-representative" : "class"}/${row.id}`,
+        url: `${origin.replace(/^https:\/\/api\./, "https://")}/tasks/${row.scope === "class_representative" ? "class-representative" : "class"}/${row.id}`,
       }))
     }
   }
@@ -358,7 +358,7 @@ async function handleFeed(request: Request, env: Env, tokenPath: string): Promis
         start: row.due_at,
         allDay: dateOnly,
         updatedAt: row.updated_at,
-        url: `${origin.replace(".api.", ".")}/submissions/${row.id}`,
+        url: `${origin.replace(/^https:\/\/api\./, "https://")}/submissions/${row.id}`,
       }))
     }
   }
@@ -377,6 +377,9 @@ export async function handleCalendarSync(
 ): Promise<Response> {
   if (pathParts[0] === "feed" && pathParts[1]) {
     return handleFeed(request, env, pathParts[1])
+  }
+  if (pathParts[0] === "settings") {
+    return handleSettings(request, env, [])
   }
   return handleSettings(request, env, pathParts)
 }
