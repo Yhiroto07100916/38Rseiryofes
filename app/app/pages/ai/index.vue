@@ -886,9 +886,10 @@ type AiOperationProposal =
       type: 'script.structure.create'
       script_id: string
       script_title: string
-      entity_type: 'act' | 'scene' | 'character'
+      entity_type: 'act' | 'scene' | 'character' | 'cast'
       parent_id: string | null
       entity_name: string
+      user_id: string | null
       description: string | null
       reason: string
     }
@@ -901,6 +902,7 @@ type AiOperationProposal =
       parent_id: string | null
       current_name: string
       target_name: string
+      target_user_id: string | null
       current_description: string | null
       target_description: string | null
       reason: string
@@ -1444,7 +1446,7 @@ function deadlineLabel(value: unknown) {
 function proposalSummary(proposal: AiOperationProposal) {
   if (proposal.type === 'minutes.update') return '議事録の内容を変更します。'
   if (proposal.type === 'minutes.delete') return 'この議事録を削除します。削除後は元に戻せません。'
-  if (proposal.type === 'script.structure.create') return (proposal.entity_type === 'act' ? '章' : proposal.entity_type === 'scene' ? 'シーン' : '配役') + '「' + proposal.entity_name + '」を追加します。'
+  if (proposal.type === 'script.structure.create') return (proposal.entity_type === 'act' ? '章' : proposal.entity_type === 'scene' ? 'シーン' : proposal.entity_type === 'character' ? '登場人物' : '配役') + '「' + proposal.entity_name + '」を追加します。'
   if (proposal.type === 'script.structure.update') return (proposal.entity_type === 'act' ? '章' : proposal.entity_type === 'scene' ? 'シーン' : '配役') + '「' + proposal.current_name + '」を「' + proposal.target_name + '」に変更します。'
   if (proposal.type === 'script.structure.delete') return (proposal.entity_type === 'act' ? '章' : proposal.entity_type === 'scene' ? 'シーン' : '配役') + '「' + proposal.entity_name + '」を削除します。配下のデータや割当も削除される可能性があります。'
   if (proposal.type === 'script.block.update') return '台本ブロックの内容を変更します。'
@@ -1779,12 +1781,14 @@ async function createOperationFromMessage(message: AiMessage) {
           entity_type: proposal.entity_type,
           parent_id: proposal.parent_id,
           title: proposal.entity_name,
+          user_id: proposal.user_id,
           description: proposal.description,
         } : proposal.type === 'script.structure.update' ? {
           script_id: proposal.script_id,
           entity_type: proposal.entity_type,
           entity_id: proposal.entity_id,
           title: proposal.target_name,
+          user_id: proposal.target_user_id,
           description: proposal.target_description,
         } : proposal.type === 'script.structure.delete' ? {
           script_id: proposal.script_id,
