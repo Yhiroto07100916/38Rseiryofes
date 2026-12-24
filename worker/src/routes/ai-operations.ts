@@ -760,7 +760,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       if (!title || title.length > 200 || description === undefined || (typeof description === "string" && description.length > 2000) || (title === current.name && description === current.description)) return jsonError("Invalid script structure update", 400)
       payload = { title, description }
     }
-    const expected = { script_id: current.script_id, parent_id: current.parent_id, name: current.name, description: current.description, sort_order: current.sort_order, updated_at: current.updated_at }
+    const expected = { entity_type: entityType, script_id: current.script_id, parent_id: current.parent_id, name: current.name, description: current.description, sort_order: current.sort_order, updated_at: current.updated_at }
     const id = crypto.randomUUID()
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
     await env.DB.batch([
