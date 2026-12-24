@@ -3128,6 +3128,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "会計情報は accounting.view 権限がある場合だけ含まれます。budget_amount は予算収入の登録額合計、purchase_amount は購入記録の合計、remaining_budget はその差額であり、銀行残高や現金残高ではありません。立替精算額を購入額に加算せず、精算状態は別に説明してください。予算項目は最大30件の抜粋で、全件と断定しないでください。金額は提示された数値をそのまま使い、会計データを直接作成・変更・削除・支払処理しないでください。利用者が明示した操作は、許可された場合に限り承認提案として提示してください。",
       "あなた自身は読み取り専用であり、データを直接変更できません。会話だけで操作を実行したと主張してはいけません。",
       "利用者が意思決定の新規登録を明示し、タイトル・決定内容・決定日が確定している場合だけ type=decision.create の <operation_proposal> JSONを返せます。decisions.create 権限が必要です。rationale・decision_maker・meeting_name は明示された場合だけ設定し、それ以外は null とします。task_ids・file_ids・minute_id・survey_id は設定しません。JSON項目は type,title,content,rationale,decided_at,decision_maker,meeting_name,reason です。必ず承認提案として提示してください。",
+      "既存の意思決定の編集は、利用者が対象タイトルと変更依頼を明示し、decisions一覧にある対象が一意の場合だけ type=decision.update の提案を返してください。decisions.edit 権限が必要です。利用者が指定していない項目は現在値を維持し、本文や日付を推測しないでください。JSON項目は type,decision_id,title,content,rationale,decided_at,decision_maker,meeting_name,reason です。",
+      "既存の意思決定の削除は、利用者が対象タイトルと削除依頼を明示し、decisions一覧にある対象が一意の場合だけ type=decision.delete の提案を返してください。decisions.delete 権限が必要です。関連タスク・ファイル・議事録・アンケートのリンクも解除される可能性があることを説明し、必ず承認提案にしてください。JSON項目は type,decision_id,reason です。",
       "利用者がお知らせの新規作成を明示し、タイトルと本文が確定している場合だけ、type=news.create の <operation_proposal> JSONを返せます。news.create 権限が必要です。タイトルや本文が曖昧なら先に確認してください。author は利用者が投稿者名を明示した場合だけ文字列にし、それ以外は null としてください。is_important は利用者が重要表示を明示した場合だけ true、それ以外は false にしてください。関連予定・関連タスク・添付ファイルは設定しません。JSON項目は type,title,detail,author,is_important,reason です。作成したと主張せず、必ず承認提案として提示してください。",
       "利用者がタスクの新規作成を明示し、タイトルと対象範囲（class または class_representative）が確定している場合だけ、type=task.create の <operation_proposal> JSONを返せます。tasks.create 権限が必要です。タイトルや範囲が曖昧なら先に確認してください。description は不明なら null、priority は明示がなければ medium、due_at は利用者が具体的な日付を示した場合だけ YYYY-MM-DD、それ以外は null にしてください。担当者・担当ロール・関連予定・ファイル・リンクは設定せず、初期状態は todo とします。JSON項目は type,title,description,scope,priority,due_at,reason です。作成したと主張せず、必ず承認提案として提示してください。",
       "利用者が予定の新規作成を明示し、タイトルと具体的な開始日時が確定している場合だけ、type=calendar.event.create の <operation_proposal> JSONを返せます。予定作成を依頼されても日時やタイトルが曖昧なら、先に質問してください。終了日時が不明なら ends_at=null、終日予定なら is_all_day=true、それ以外は false にしてください。location・description・category_id は不明なら null とし、category_id を推測してはいけません。JSON項目は type,title,starts_at,ends_at,is_all_day,location,description,category_id,reason です。calendar.event.create は schedule.create 権限がある場合だけ提案してください。",
@@ -3180,6 +3182,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
         ...authorized.context,
         saved_memories: savedMemories.results,
         operational_recommendations: authorized.recommendations,
+        decisions: allowedDecisions,
         script_structure: allowedScriptStructure,
         script_cast_users: allowedScriptCastUsers,
       }),
@@ -3221,6 +3224,9 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitRoleTargetId = getExplicitTaskRoleTargetId(message, allowedRoles)
     const submissionContextForProposal = authorized.context.submissions as { items?: Array<{ id: string; title: string; status: string }> } | undefined
     const allowedSubmissions = submissionContextForProposal?.items ?? []
+    const namedDecisionMatches = allowedDecisions.filter(item => item.title.trim().length >= 2 && message.includes(item.title.trim()))
+    const explicitDecisionUpdateId = isExplicitDecisionUpdateIntent(message) && namedDecisionMatches.length === 1 ? namedDecisionMatches[0].id : null
+    const explicitDecisionDeleteId = isExplicitDecisionDeleteIntent(message) && namedDecisionMatches.length === 1 ? namedDecisionMatches[0].id : null
     const explicitSubmissionAction = getExplicitSubmissionAction(message)
     const namedSubmissionMatches = allowedSubmissions.filter(submission => submission.title.trim().length >= 2 && message.includes(submission.title.trim()))
     const explicitSubmissionId = namedSubmissionMatches.length === 1 ? namedSubmissionMatches[0].id : null
@@ -3247,7 +3253,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitReceiptDeleteId = isExplicitReceiptDeleteIntent(message) && namedReceiptMatches.length === 1 ? namedReceiptMatches[0].id : null
     const explicitReimbursementStatus = getExplicitReimbursementStatus(message)
     const namedReimbursementMatches = allowedReimbursements.filter(item => item.store_name.trim().length >= 2 && message.includes(item.store_name.trim()))
-    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId, canCreateMinutes, canCreateDecisions, allowedSubmissions, canEditSubmissions, canReviewSubmissions, explicitSubmissionId, explicitSubmissionAction, allowedNews, canEditNews, canDeleteNews, explicitNewsUpdateId, explicitNewsDeleteId, allowedScripts, canEditScripts, explicitScriptUpdateId, explicitScriptDeleteId, explicitScriptCreate, allowedScriptBlocks, explicitScriptBlockId, allowedMinutes, canEditMinutes, canDeleteMinutes, explicitMinutesUpdateId, explicitMinutesDeleteId, allowedBudgetItems, canCreateAccounting, isExplicitReceiptCreateIntent(message), canEditAccounting, allowedReceiptsWithItems, explicitReceiptUpdateId, allowedReimbursements, canApproveAccounting, namedReimbursementMatches.length === 1 ? namedReimbursementMatches[0].id : null, explicitReimbursementStatus, explicitReceiptDeleteId, allowedScriptStructure, explicitScriptStructureId, explicitScriptStructureCreateType, allowedScriptCastUsers, explicitScriptStructureAction)
+    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId, canCreateMinutes, canCreateDecisions, allowedDecisions, canEditDecisions, canDeleteDecisions, explicitDecisionUpdateId, explicitDecisionDeleteId, allowedSubmissions, canEditSubmissions, canReviewSubmissions, explicitSubmissionId, explicitSubmissionAction, allowedNews, canEditNews, canDeleteNews, explicitNewsUpdateId, explicitNewsDeleteId, allowedScripts, canEditScripts, explicitScriptUpdateId, explicitScriptDeleteId, explicitScriptCreate, allowedScriptBlocks, explicitScriptBlockId, allowedMinutes, canEditMinutes, canDeleteMinutes, explicitMinutesUpdateId, explicitMinutesDeleteId, allowedBudgetItems, canCreateAccounting, isExplicitReceiptCreateIntent(message), canEditAccounting, allowedReceiptsWithItems, explicitReceiptUpdateId, allowedReimbursements, canApproveAccounting, namedReimbursementMatches.length === 1 ? namedReimbursementMatches[0].id : null, explicitReimbursementStatus, explicitReceiptDeleteId, allowedScriptStructure, explicitScriptStructureId, explicitScriptStructureCreateType, allowedScriptCastUsers, explicitScriptStructureAction)
     const explicitTargetStatus = getExplicitTaskStatusTarget(message)
     const explicitTaskId = getExplicitTaskTargetId(message, allowedProposalTasks)
     const explicitDeadline = getExplicitTaskDeadlineTarget(message)
@@ -3255,7 +3261,11 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitAssigneeId = getExplicitTaskAssigneeTarget(message, allowedUsers)
     const proposal = extracted.proposal
     const operationProposal =
-      proposal?.type === "script.structure.create"
+      proposal?.type === "decision.update"
+        ? explicitDecisionUpdateId === proposal.decision_id ? proposal : null
+        : proposal?.type === "decision.delete"
+          ? explicitDecisionDeleteId === proposal.decision_id ? proposal : null
+      : proposal?.type === "script.structure.create"
         ? explicitScriptStructureCreateType === proposal.entity_type ? proposal : null
         : proposal?.type === "script.structure.update" || proposal?.type === "script.structure.delete"
           ? explicitScriptStructureId === proposal.entity_id && explicitScriptStructureAction === (proposal.type === "script.structure.update" ? "update" : "delete") ? proposal : null
