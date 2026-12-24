@@ -1294,6 +1294,89 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
         await createNotificationsForUsers(env, { recipientUserIds, eventKey: "accounting.reimbursement_requested", category: "accounting", title: "新しい返金申請があります", body: "返金申請：" + totalAmount.toLocaleString("ja-JP") + "円", targetUrl: "/accounting?tab=reimbursements&open=" + encodeURIComponent(reimbursementId), requiredPermission: "accounting.approve", actorUserId: operation.user_id, entityType: "reimbursement", entityId: reimbursementId, dedupeKey: "accounting.reimbursement_requested:" + reimbursementId })
       } catch (notificationError) { console.error("Failed to create AI reimbursement request notifications:", notificationError) }
     }
+  } else if (operation.operation_type === "script.structure.create" || operation.operation_type === "script.structure.update" || operation.operation_type === "script.structure.delete") {
+    const entityType = operation.operation_type === "script.structure.create" ? payload.entity_type : expected.entity_type
+    if (entityType !== "act" && entityType !== "scene" && entityType !== "character") return failOperation(env, userId, operation.id, "Stored script structure type is invalid")
+    const table = entityType === "act" ? "script_acts" : entityType === "scene" ? "script_scenes" : "script_characters"
+    const titleColumn = entityType === "character" ? "name" : "title"
+    if (operation.operation_type === "script.structure.create") {
+      const scriptId = payload.script_id
+      const parentId = payload.parent_id
+      const title = payload.title
+      const description = payload.description
+      const sortOrder = payload.sort_order
+      if (expected.entity_must_not_exist !== true || typeof scriptId !== "string" || !(parentId === null || typeof parentId === "string") || (entityType === "scene" ? typeof parentId !== "string" || !parentId : parentId !== null) || typeof title !== "string" || !title.trim() || title.length > 200 || !(description === null || (typeof description === "string" && description.length <= 2000)) || typeof sortOrder !== "number" || !Number.isInteger(sortOrder) || sortOrder < 0 || payload.entity_type !== entityType) return failOperation(env, userId, operation.id, "Stored script structure creation payload is invalid")
+      const script = await env.DB.prepare("SELECT id FROM scripts WHERE id = ?").bind(scriptId).first<{ id: string }>()
+      if (!script) return failOperation(env, userId, operation.id, "Parent script no longer exists", 409)
+      if (entityType === "scene") {
+        const parent = await env.DB.prepare("SELECT id, updated_at FROM script_acts WHERE id = ? AND script_id = ?").bind(parentId, scriptId).first<{ id: string; updated_at: string }>()
+        if (!parent || parent.updated_at !== expected.parent_updated_at) return failOperation(env, userId, operation.id, "Parent act changed after proposal; create a new proposal", 409)
+      }
+      const exists = await env.DB.prepare("SELECT id FROM " + table + " WHERE id = ?").bind(operation.resource_id).first<{ id: string }>()
+      if (exists) return failOperation(env, userId, operation.id, "Script structure item already exists", 409)
+      const at = new Date().toISOString()
+      result = { script_id: scriptId, entity_type: entityType, entity_id: operation.resource_id, title, parent_id: parentId, created: true }
+      const insert = entityType === "act"
+        ? env.DB.prepare("INSERT INTO script_acts (id, script_id, title, description, sort_order, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM scripts WHERE id = ?) AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(operation.resource_id, scriptId, title, description, sortOrder, at, at, scriptId, operation.id)
+        : entityType === "scene"
+          ? env.DB.prepare("INSERT INTO script_scenes (id, act_id, title, description, sort_order, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM script_acts WHERE id = ? AND script_id = ?) AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(operation.resource_id, parentId, title, description, sortOrder, at, at, parentId, scriptId, operation.id)
+          : env.DB.prepare("INSERT INTO script_characters (id, script_id, name, description, sort_order, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM scripts WHERE id = ?) AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(operation.resource_id, scriptId, title, description, sortOrder, at, at, scriptId, operation.id)
+      const commit = await env.DB.batch([
+        insert,
+        env.DB.prepare("UPDATE scripts SET updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM " + table + " WHERE id = ? AND updated_at = ?)").bind(at, scriptId, operation.resource_id, at),
+        env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM " + table + " WHERE id = ?)").bind(at, JSON.stringify(result), operation.id, operation.resource_id),
+        env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+      ])
+      if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Script structure item could not be created", 409)
+    } else {
+      const scriptId = expected.script_id
+      const parentId = expected.parent_id
+      const expectedName = expected.name
+      const expectedDescription = expected.description
+      const expectedSortOrder = expected.sort_order
+      const expectedUpdatedAt = expected.updated_at
+      if (typeof scriptId !== "string" || !(parentId === null || typeof parentId === "string") || typeof expectedName !== "string" || !(expectedDescription === null || typeof expectedDescription === "string") || typeof expectedSortOrder !== "number" || typeof expectedUpdatedAt !== "string") return failOperation(env, userId, operation.id, "Stored script structure state is invalid")
+      const current = entityType === "act"
+        ? await env.DB.prepare("SELECT id, script_id, NULL AS parent_id, title AS name, description, sort_order, updated_at FROM script_acts WHERE id = ? AND script_id = ?").bind(operation.resource_id, scriptId).first<{ id: string; script_id: string; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string }>()
+        : entityType === "scene"
+          ? await env.DB.prepare("SELECT sc.id, a.script_id, sc.act_id AS parent_id, sc.title AS name, sc.description, sc.sort_order, sc.updated_at FROM script_scenes sc INNER JOIN script_acts a ON a.id = sc.act_id WHERE sc.id = ? AND a.script_id = ?").bind(operation.resource_id, scriptId).first<{ id: string; script_id: string; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string }>()
+          : await env.DB.prepare("SELECT id, script_id, NULL AS parent_id, name, description, sort_order, updated_at FROM script_characters WHERE id = ? AND script_id = ?").bind(operation.resource_id, scriptId).first<{ id: string; script_id: string; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string }>()
+      if (!current || current.parent_id !== parentId || current.name !== expectedName || current.description !== expectedDescription || current.sort_order !== expectedSortOrder || current.updated_at !== expectedUpdatedAt) return failOperation(env, userId, operation.id, "Script structure item changed after proposal; review the latest script and create a new proposal", 409)
+      const at = new Date().toISOString()
+      if (operation.operation_type === "script.structure.delete") {
+        if (Object.keys(payload).length !== 0) return failOperation(env, userId, operation.id, "Stored script structure deletion payload is invalid")
+        result = { script_id: scriptId, entity_type: entityType, entity_id: operation.resource_id, title: current.name, deleted: true }
+        const deletion = entityType === "act"
+          ? env.DB.prepare("DELETE FROM script_acts WHERE id = ? AND script_id = ? AND title = ? AND description IS ? AND sort_order = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(operation.resource_id, scriptId, expectedName, expectedDescription, expectedSortOrder, expectedUpdatedAt, operation.id)
+          : entityType === "scene"
+            ? env.DB.prepare("DELETE FROM script_scenes WHERE id = ? AND act_id = ? AND title = ? AND description IS ? AND sort_order = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(operation.resource_id, parentId, expectedName, expectedDescription, expectedSortOrder, expectedUpdatedAt, operation.id)
+            : env.DB.prepare("DELETE FROM script_characters WHERE id = ? AND script_id = ? AND name = ? AND description IS ? AND sort_order = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(operation.resource_id, scriptId, expectedName, expectedDescription, expectedSortOrder, expectedUpdatedAt, operation.id)
+        const commit = await env.DB.batch([
+          deletion,
+          env.DB.prepare("UPDATE scripts SET updated_at = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM " + table + " WHERE id = ?)").bind(at, scriptId, operation.resource_id),
+          env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND NOT EXISTS (SELECT 1 FROM " + table + " WHERE id = ?)").bind(at, JSON.stringify(result), operation.id, operation.resource_id),
+          env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+        ])
+        if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Script structure item could not be deleted", 409)
+      } else {
+        const title = payload.title
+        const description = payload.description
+        if (typeof title !== "string" || !title.trim() || title.length > 200 || !(description === null || (typeof description === "string" && description.length <= 2000)) || (title === expectedName && description === expectedDescription)) return failOperation(env, userId, operation.id, "Stored script structure update payload is invalid")
+        result = { script_id: scriptId, entity_type: entityType, entity_id: operation.resource_id, previous_title: expectedName, title, updated: true }
+        const update = entityType === "act"
+          ? env.DB.prepare("UPDATE script_acts SET title = ?, description = ?, updated_at = ? WHERE id = ? AND script_id = ? AND title = ? AND description IS ? AND sort_order = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(title, description, at, operation.resource_id, scriptId, expectedName, expectedDescription, expectedSortOrder, expectedUpdatedAt, operation.id)
+          : entityType === "scene"
+            ? env.DB.prepare("UPDATE script_scenes SET title = ?, description = ?, updated_at = ? WHERE id = ? AND act_id = ? AND title = ? AND description IS ? AND sort_order = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(title, description, at, operation.resource_id, parentId, expectedName, expectedDescription, expectedSortOrder, expectedUpdatedAt, operation.id)
+            : env.DB.prepare("UPDATE script_characters SET name = ?, description = ?, updated_at = ? WHERE id = ? AND script_id = ? AND name = ? AND description IS ? AND sort_order = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(title, description, at, operation.resource_id, scriptId, expectedName, expectedDescription, expectedSortOrder, expectedUpdatedAt, operation.id)
+        const commit = await env.DB.batch([
+          update,
+          env.DB.prepare("UPDATE scripts SET updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM " + table + " WHERE id = ? AND updated_at = ?)").bind(at, scriptId, operation.resource_id, at),
+          env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM " + table + " WHERE id = ? AND updated_at = ?)").bind(at, JSON.stringify(result), operation.id, operation.resource_id, at),
+          env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+        ])
+        if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Script structure item could not be updated", 409)
+      }
+    }
   } else if (operation.operation_type === "script.block.update") {
     const expectedScriptId = expected.script_id
     const expectedSceneId = expected.scene_id
