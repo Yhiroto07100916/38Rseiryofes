@@ -989,19 +989,19 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       if (fileIds !== null && JSON.stringify([...fileIds].sort()) !== JSON.stringify(existingFileIds) && !(await hasPermission(env, userId, "files.view"))) return jsonError("files.view permission required", 403)
       if (minuteId !== current.minute_id && minuteId !== null && !(await hasPermission(env, userId, "minutes.view"))) return jsonError("minutes.view permission required", 403)
       if (surveyId !== current.survey_id && surveyId !== null && !(await hasPermission(env, userId, "surveys.view"))) return jsonError("surveys.view permission required", 403)
-      if (taskIds?.length) {
+      if (taskIds?.length && JSON.stringify([...taskIds].sort()) !== JSON.stringify(existingTaskIds)) {
         const rows = await env.DB.prepare("SELECT id FROM tasks WHERE id IN (" + taskIds.map(() => "?").join(",") + ")").bind(...taskIds).all<{ id: string }>()
         if (rows.results.length !== taskIds.length) return jsonError("One or more tasks are unavailable", 400)
       }
-      if (fileIds?.length) {
+      if (fileIds?.length && JSON.stringify([...fileIds].sort()) !== JSON.stringify(existingFileIds)) {
         const rows = await env.DB.prepare("SELECT id FROM files WHERE id IN (" + fileIds.map(() => "?").join(",") + ") AND archived_at IS NULL AND (access_scope = 'all' OR uploaded_by = ? OR EXISTS (SELECT 1 FROM file_user_access fua WHERE fua.file_id = files.id AND fua.user_id = ?))").bind(...fileIds, userId, userId).all<{ id: string }>()
         if (rows.results.length !== fileIds.length) return jsonError("One or more files are unavailable", 400)
       }
-      if (minuteId !== null && body.minute_id !== undefined) {
+      if (minuteId !== null && minuteId !== current.minute_id) {
         const row = await env.DB.prepare("SELECT id FROM minutes WHERE id = ?").bind(minuteId).first()
         if (!row) return jsonError("Minute is unavailable", 400)
       }
-      if (surveyId !== null && body.survey_id !== undefined) {
+      if (surveyId !== null && surveyId !== current.survey_id) {
         const row = await env.DB.prepare("SELECT id FROM surveys WHERE id = ?").bind(surveyId).first()
         if (!row) return jsonError("Survey is unavailable", 400)
       }
