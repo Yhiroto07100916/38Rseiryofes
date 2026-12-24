@@ -1008,6 +1008,14 @@ export function isExplicitDecisionCreateIntent(message: string): boolean {
   return hasDecisionNoun && hasCreateVerb && !asksForInformation
 }
 
+export function isExplicitDecisionUpdateIntent(message: string): boolean {
+  return /意思決定|決定事項|決定記録/.test(message) && /変更して|修正して|更新して|書き換えて/.test(message) && !/方法|やり方|仕組み|どうすれば|どうやって|教えて|可能|できる/.test(message)
+}
+
+export function isExplicitDecisionDeleteIntent(message: string): boolean {
+  return /意思決定|決定事項|決定記録/.test(message) && /削除して|消して|取り消して/.test(message) && !/方法|やり方|仕組み|どうすれば|どうやって|教えて|可能|できる/.test(message)
+}
+
 export function isExplicitMinutesCreateIntent(message: string): boolean {
   const hasMinutesNoun = /議事録|会議録/.test(message)
   const hasCreateVerb = /作成して|作って|作成をお願い|登録して|まとめて/.test(message)
@@ -2961,7 +2969,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       .reverse()
       .map(item => ({ role: item.role, content: item.content.slice(0, 3000) }))
 
-    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks, canDeleteCalendar, canEditCalendar, canUpdateCalendarAttendance, canCreateMinutes, canCreateDecisions, canEditSubmissions, canReviewSubmissions, canEditNews, canDeleteNews, canEditScripts, canEditMinutes, canDeleteMinutes, canCreateAccounting, canApproveAccounting, canEditAccounting] = await Promise.all([
+    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks, canDeleteCalendar, canEditCalendar, canUpdateCalendarAttendance, canCreateMinutes, canCreateDecisions, canEditSubmissions, canReviewSubmissions, canEditNews, canDeleteNews, canEditScripts, canEditMinutes, canDeleteMinutes, canCreateAccounting, canApproveAccounting, canEditAccounting, canViewDecisions, canEditDecisions, canDeleteDecisions] = await Promise.all([
       hasPermission(env, userId, "tasks.edit"),
       hasPermission(env, userId, "tasks.assign"),
       hasPermission(env, userId, "schedule.create"),
@@ -2983,6 +2991,9 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       hasPermission(env, userId, "accounting.create"),
       hasPermission(env, userId, "accounting.approve"),
       hasPermission(env, userId, "accounting.edit"),
+      hasPermission(env, userId, "decisions.view"),
+      hasPermission(env, userId, "decisions.edit"),
+      hasPermission(env, userId, "decisions.delete"),
     ])
     const taskContext = authorized.context.tasks as {
       items?: Array<{
@@ -3070,6 +3081,9 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       : []
     const allowedBudgetItems = canCreateAccounting || canEditAccounting
       ? (await env.DB.prepare("SELECT bi.id, bi.name FROM budget_items bi INNER JOIN budgets b ON b.id = bi.budget_id WHERE b.id = (SELECT id FROM budgets ORDER BY updated_at DESC, id DESC LIMIT 1) ORDER BY bi.name LIMIT 100").all<{ id: string; name: string }>()).results
+      : []
+    const allowedDecisions = canViewDecisions && (canEditDecisions || canDeleteDecisions)
+      ? (await env.DB.prepare("SELECT id, title, content, rationale, decided_at, decision_maker, meeting_name, updated_at FROM decisions ORDER BY decided_at DESC LIMIT 30").all<{ id: string; title: string; content: string; rationale: string | null; decided_at: string; decision_maker: string | null; meeting_name: string | null; updated_at: string }>()).results
       : []
     const allowedScripts = canEditScripts
       ? (await env.DB.prepare("SELECT id, title, description FROM scripts ORDER BY updated_at DESC LIMIT 10").all<{ id: string; title: string; description: string | null }>()).results
