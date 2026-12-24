@@ -1247,7 +1247,7 @@ export function extractOperationProposal(
       const castUser = entityType === "cast" ? allowedScriptCastUsers.find(item => item.id === parsed.user_id && message.includes(item.name)) : null
       if (entityType === "cast" && !castUser) return { answer: cleanAnswer, proposal: null }
       const entityName = entityType === "cast" ? castUser!.name : typeof parsed.entity_name === "string" ? parsed.entity_name.trim() : ""
-      const description = parsed.description === null || parsed.description === undefined ? null : typeof parsed.description === "string" ? parsed.description.trim() || null : undefined
+      const description = entityType === "cast" ? null : parsed.description === null || parsed.description === undefined ? null : typeof parsed.description === "string" ? parsed.description.trim() || null : undefined
       if (!entityName || entityName.length > 200 || description === undefined || (typeof description === "string" && description.length > 2000)) return { answer: cleanAnswer, proposal: null }
       return { answer: cleanAnswer, proposal: { type: "script.structure.create", script_id: script.id, script_title: script.title, entity_type: entityType, parent_id: parentId, entity_name: entityName, user_id: castUser?.id ?? null, description, reason } }
     }
