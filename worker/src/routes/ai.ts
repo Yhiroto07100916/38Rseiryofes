@@ -3108,7 +3108,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       ? (await env.DB.prepare("SELECT bi.id, bi.name FROM budget_items bi INNER JOIN budgets b ON b.id = bi.budget_id WHERE b.id = (SELECT id FROM budgets ORDER BY updated_at DESC, id DESC LIMIT 1) ORDER BY bi.name LIMIT 100").all<{ id: string; name: string }>()).results
       : []
     const allowedDecisions = canViewDecisions && (canEditDecisions || canDeleteDecisions)
-      ? (await env.DB.prepare("SELECT id, title, content, rationale, decided_at, decision_maker, meeting_name, minute_id, survey_id, updated_at FROM decisions ORDER BY decided_at DESC LIMIT 30").all<{ id: string; title: string; content: string; rationale: string | null; decided_at: string; decision_maker: string | null; meeting_name: string | null; updated_at: string }>()).results
+      ? (await env.DB.prepare("SELECT id, title, content, rationale, decided_at, decision_maker, meeting_name, minute_id, survey_id, updated_at FROM decisions ORDER BY decided_at DESC LIMIT 30").all<{ id: string; title: string; content: string; rationale: string | null; decided_at: string; decision_maker: string | null; meeting_name: string | null; minute_id: string | null; survey_id: string | null; updated_at: string }>()).results
       : []
     const decisionIds = allowedDecisions.map(item => item.id)
     const decisionTaskLinks = decisionIds.length ? await env.DB.prepare("SELECT decision_id, task_id FROM decision_tasks WHERE decision_id IN (" + decisionIds.map(() => "?").join(",") + ") ORDER BY decision_id, task_id").bind(...decisionIds).all<{ decision_id: string; task_id: string }>() : { results: [] as Array<{ decision_id: string; task_id: string }> }
