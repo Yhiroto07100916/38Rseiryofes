@@ -1236,12 +1236,12 @@ export function extractOperationProposal(
       return { answer: cleanAnswer, proposal: { type: "minutes.delete", minute_id: minute.id, minute_title: minute.title, reason } }
     }
     if (parsed.type === "script.structure.create") {
-      if (!canEditScripts || !explicitScriptStructureCreateType || parsed.entity_type !== explicitScriptStructureCreateType || !["act", "scene", "character"].includes(String(parsed.entity_type)) || typeof parsed.script_id !== "string") return { answer: cleanAnswer, proposal: null }
+      if (!canEditScripts || !explicitScriptStructureCreateType || parsed.entity_type !== explicitScriptStructureCreateType || !["act", "scene", "character", "cast"].includes(String(parsed.entity_type)) || typeof parsed.script_id !== "string") return { answer: cleanAnswer, proposal: null }
       const script = allowedScripts.find(item => item.id === parsed.script_id && message.includes(item.title))
       if (!script) return { answer: cleanAnswer, proposal: null }
       const entityType = parsed.entity_type as ScriptStructureType
       const parentId = parsed.parent_id === null || parsed.parent_id === undefined ? null : typeof parsed.parent_id === "string" ? parsed.parent_id : undefined
-      if (parentId === undefined || (entityType !== "scene" && parentId !== null)) return { answer: cleanAnswer, proposal: null }
+      if (parentId === undefined || (entityType !== "scene" && entityType !== "cast" && parentId !== null)) return { answer: cleanAnswer, proposal: null }
       if (entityType === "scene" && !allowedScriptStructure.some(item => item.id === parentId && item.script_id === script.id && item.entity_type === "act" && message.includes(item.name))) return { answer: cleanAnswer, proposal: null }
       if (entityType === "cast" && !allowedScriptStructure.some(item => item.id === parentId && item.script_id === script.id && item.entity_type === "character" && message.includes(item.name))) return { answer: cleanAnswer, proposal: null }
       const namedCastUsers = entityType === "cast" ? allowedScriptCastUsers.filter(item => item.name.trim().length >= 2 && message.includes(item.name.trim())) : []
