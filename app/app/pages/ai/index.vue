@@ -460,6 +460,12 @@
                       <div v-if="message.operation_proposal.decision_maker">決定者：{{ message.operation_proposal.decision_maker }}</div>
                       <div v-if="message.operation_proposal.meeting_name">会議：{{ message.operation_proposal.meeting_name }}</div>
                     </div>
+                    <div v-if="message.operation_proposal.type === 'survey.create'" class="text-caption text-medium-emphasis mt-1">
+                      <div>回答方式：{{ message.operation_proposal.response_type === 'free_text' ? '自由記述' : message.operation_proposal.response_type === 'multiple_choice' ? '複数選択' : '単一選択' }}</div>
+                      <div>匿名回答：{{ message.operation_proposal.is_anonymous ? 'あり' : 'なし' }}</div>
+                      <div>選択肢：{{ message.operation_proposal.options.length ? message.operation_proposal.options.join(' / ') : 'なし（自由記述）' }}</div>
+                      <div>状態：下書き（公開されません）</div>
+                    </div>
                     <div v-if="message.operation_proposal.type === 'decision.update'" class="text-caption text-medium-emphasis mt-1">
                       <div>タイトル：{{ message.operation_proposal.current_title }} → {{ message.operation_proposal.target_title }}</div>
                       <div>決定日：{{ new Date(message.operation_proposal.current_decided_at).toLocaleString('ja-JP') }} → {{ new Date(message.operation_proposal.target_decided_at).toLocaleString('ja-JP') }}</div>
