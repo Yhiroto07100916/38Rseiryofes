@@ -11,7 +11,7 @@ const VALID_TASK_PRIORITIES = ["low", "medium", "high", "urgent"] as const
 
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = typeof VALID_TASK_PRIORITIES[number]
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "decision.update" | "decision.delete" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "decision.update" | "decision.delete" | "survey.create" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete"
 
 export interface AiRoleMemberCandidateRow {
   task_id: string
@@ -78,6 +78,17 @@ type AiOperationProposal =
       type: "decision.delete"
       decision_id: string
       decision_title: string
+      reason: string
+    }
+  | {
+      type: "survey.create"
+      title: string
+      description: string | null
+      response_type: "single_choice" | "multiple_choice" | "free_text"
+      is_anonymous: boolean
+      starts_at: string | null
+      deadline_at: string | null
+      options: string[]
       reason: string
     }
   | {
@@ -1016,6 +1027,10 @@ export function isExplicitDecisionCreateIntent(message: string): boolean {
   return hasDecisionNoun && hasCreateVerb && !asksForInformation
 }
 
+export function isExplicitSurveyCreateIntent(message: string): boolean {
+  return /アンケート|調査/.test(message) && /作成して|作って|新規作成|作成をお願い|用意して/.test(message) && !/方法|やり方|どうすれば|どうやって|教えて|可能|できる/.test(message)
+}
+
 export function isExplicitDecisionUpdateIntent(message: string): boolean {
   return /意思決定|決定事項|決定記録/.test(message) && /変更して|修正して|更新して|書き換えて|関連付け|紐付け|ひも付け|関連タスク|関連ファイル|関連議事録|関連アンケート/.test(message) && !/方法|やり方|仕組み|どうすれば|どうやって|教えて|可能|できる/.test(message)
 }
@@ -1180,6 +1195,11 @@ export function extractOperationProposal(
       decision_maker?: unknown
       meeting_name?: unknown
       decision_id?: unknown
+      response_type?: unknown
+      is_anonymous?: unknown
+      starts_at?: unknown
+      deadline_at?: unknown
+      options?: unknown
       task_ids?: unknown
       file_ids?: unknown
       minute_id?: unknown
@@ -1426,6 +1446,18 @@ export function extractOperationProposal(
       const decision = allowedDecisions.find(item => item.id === parsed.decision_id)
       if (!decision) return { answer: cleanAnswer, proposal: null }
       return { answer: cleanAnswer, proposal: { type: "decision.delete", decision_id: decision.id, decision_title: decision.title, reason } }
+    }
+    if (parsed.type === "survey.create") {
+      if (!canCreateSurveys || !isExplicitSurveyCreateIntent(message) || typeof parsed.title !== "string" || !parsed.title.trim() || parsed.title.trim().length > 200) return { answer: cleanAnswer, proposal: null }
+      const responseType = parsed.response_type === undefined ? "single_choice" : parsed.response_type
+      if (!["single_choice", "multiple_choice", "free_text"].includes(String(responseType))) return { answer: cleanAnswer, proposal: null }
+      const description = parsed.description === null || parsed.description === undefined ? null : typeof parsed.description === "string" ? parsed.description.trim() || null : undefined
+      const anonymous = parsed.is_anonymous === true ? true : parsed.is_anonymous === false || parsed.is_anonymous === undefined ? false : undefined
+      const startsAt = parsed.starts_at === null || parsed.starts_at === undefined ? null : typeof parsed.starts_at === "string" && Number.isFinite(Date.parse(parsed.starts_at)) ? parsed.starts_at : undefined
+      const deadlineAt = parsed.deadline_at === null || parsed.deadline_at === undefined ? null : typeof parsed.deadline_at === "string" && Number.isFinite(Date.parse(parsed.deadline_at)) ? parsed.deadline_at : undefined
+      const options = Array.isArray(parsed.options) && parsed.options.every(item => typeof item === "string" && item.trim() && item.trim().length <= 200) ? [...new Set((parsed.options as string[]).map(item => item.trim()))] : parsed.options === undefined ? [] : null
+      if (description === undefined || anonymous === undefined || startsAt === undefined || deadlineAt === undefined || options === null || options.length !== (parsed.options as unknown[] | undefined)?.length || (startsAt && deadlineAt && Date.parse(startsAt) > Date.parse(deadlineAt)) || (responseType === "free_text" && options.length > 0) || (responseType !== "free_text" && options.length < 2)) return { answer: cleanAnswer, proposal: null }
+      return { answer: cleanAnswer, proposal: { type: "survey.create", title: parsed.title.trim(), description, response_type: responseType as "single_choice" | "multiple_choice" | "free_text", is_anonymous: anonymous, starts_at: startsAt, deadline_at: deadlineAt, options, reason } }
     }
     if (parsed.type === "decision.create") {
       if (!canCreateDecisions || typeof parsed.title !== "string" || !parsed.title.trim() || parsed.title.trim().length > 200 || typeof parsed.content !== "string" || !parsed.content.trim() || parsed.content.trim().length > 20000 || typeof parsed.decided_at !== "string" || !Number.isFinite(Date.parse(parsed.decided_at))) return { answer: cleanAnswer, proposal: null }
@@ -2990,7 +3022,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       .reverse()
       .map(item => ({ role: item.role, content: item.content.slice(0, 3000) }))
 
-    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks, canDeleteCalendar, canEditCalendar, canUpdateCalendarAttendance, canCreateMinutes, canCreateDecisions, canEditSubmissions, canReviewSubmissions, canEditNews, canDeleteNews, canEditScripts, canEditMinutes, canDeleteMinutes, canCreateAccounting, canApproveAccounting, canEditAccounting, canViewDecisions, canEditDecisions, canDeleteDecisions, canViewTasks, canViewFiles, canViewMinutes, canViewSurveys] = await Promise.all([
+    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks, canDeleteCalendar, canEditCalendar, canUpdateCalendarAttendance, canCreateMinutes, canCreateDecisions, canEditSubmissions, canReviewSubmissions, canEditNews, canDeleteNews, canEditScripts, canEditMinutes, canDeleteMinutes, canCreateAccounting, canApproveAccounting, canEditAccounting, canViewDecisions, canEditDecisions, canDeleteDecisions, canViewTasks, canViewFiles, canViewMinutes, canViewSurveys, canCreateSurveys] = await Promise.all([
       hasPermission(env, userId, "tasks.edit"),
       hasPermission(env, userId, "tasks.assign"),
       hasPermission(env, userId, "schedule.create"),
@@ -3019,6 +3051,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       hasPermission(env, userId, "files.view"),
       hasPermission(env, userId, "minutes.view"),
       hasPermission(env, userId, "surveys.view"),
+      hasPermission(env, userId, "surveys.create"),
     ])
     const taskContext = authorized.context.tasks as {
       items?: Array<{
@@ -3159,6 +3192,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "購入記録の削除は、店舗名を明示した削除依頼があり、対象が一意な予算払い記録の場合だけ type=accounting.receipt.delete の提案を返してください。立替払いの記録や立替精算に関連する記録は削除対象にしないでください。accounting.edit 権限が必要です。JSON項目は type,receipt_id,reason です。",
       "会計情報は accounting.view 権限がある場合だけ含まれます。budget_amount は予算収入の登録額合計、purchase_amount は購入記録の合計、remaining_budget はその差額であり、銀行残高や現金残高ではありません。立替精算額を購入額に加算せず、精算状態は別に説明してください。予算項目は最大30件の抜粋で、全件と断定しないでください。金額は提示された数値をそのまま使い、会計データを直接作成・変更・削除・支払処理しないでください。利用者が明示した操作は、許可された場合に限り承認提案として提示してください。",
       "あなた自身は読み取り専用であり、データを直接変更できません。会話だけで操作を実行したと主張してはいけません。",
+      "アンケートの新規作成は、利用者が作成を明示し、タイトルと回答方式が確定している場合だけ type=survey.create の <operation_proposal> JSONを返せます。surveys.create 権限が必要です。新規アンケートは必ず draft 状態で作成し、公開しません。選択式は選択肢を2つ以上、自由記述式は選択肢を空配列にしてください。匿名回答・開始日時・期限は明示された場合だけ設定し、推測しないでください。JSON項目は type,title,description,response_type,is_anonymous,starts_at,deadline_at,options,reason です。必ず承認提案として提示してください。",
       "利用者が意思決定の新規登録を明示し、タイトル・決定内容・決定日が確定している場合だけ type=decision.create の <operation_proposal> JSONを返せます。decisions.create 権限が必要です。rationale・decision_maker・meeting_name は明示された場合だけ設定し、それ以外は null とします。task_ids・file_ids・minute_id・survey_id は設定しません。JSON項目は type,title,content,rationale,decided_at,decision_maker,meeting_name,reason です。必ず承認提案として提示してください。",
       "既存の意思決定の編集は、利用者が対象タイトルと変更依頼を明示し、decisions一覧にある対象が一意の場合だけ type=decision.update の提案を返してください。decisions.edit 権限が必要です。利用者が指定していない項目は現在値を維持し、本文や日付を推測しないでください。関連タスク・ファイル・議事録・アンケートを明示された場合は task_ids,file_ids,minute_id,survey_id も設定できます。候補はdecision_link_candidatesに存在するIDだけを使い、既存リンクは明示的な解除依頼がない限り維持してください。JSON項目は type,decision_id,title,content,rationale,decided_at,decision_maker,meeting_name,task_ids,file_ids,minute_id,survey_id,reason です。 関連付け変更では、対象の意思決定名と関連先の名称が発言に明示されている場合だけIDを設定してください。単に会話文脈から関連性を推測してリンクしてはいけません。リンク解除は利用者が解除対象を明示した場合だけ行ってください。",
       "既存の意思決定の削除は、利用者が対象タイトルと削除依頼を明示し、decisions一覧にある対象が一意の場合だけ type=decision.delete の提案を返してください。decisions.delete 権限が必要です。関連タスク・ファイル・議事録・アンケートのリンクも解除される可能性があることを説明し、必ず承認提案にしてください。JSON項目は type,decision_id,reason です。",
