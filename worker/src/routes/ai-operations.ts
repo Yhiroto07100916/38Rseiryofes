@@ -1131,7 +1131,9 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
         : operation.operation_type === "minutes.delete" ? "minutes.delete"
         : operation.operation_type === "decision.create"
               ? "decisions.create"
-        : operation.operation_type === "minutes.create"
+         : operation.operation_type === "decision.create"
+              ? "decisions.create"
+            : operation.operation_type === "minutes.create"
               ? "minutes.create"
         : operation.operation_type === "news.create"
           ? "news.create"
@@ -2391,6 +2393,8 @@ export async function handleAiOperations(
             : item.operation_type === "submission.status.update" ? submissionOperationPermission(parseOperationPayload(item.payload_json).action) ?? "submissions.edit"
              : item.operation_type === "minutes.update" ? "minutes.edit"
             : item.operation_type === "minutes.delete" ? "minutes.delete"
+            : item.operation_type === "decision.create" ? "decisions.create"
+            : item.operation_type === "decision.create" ? "decisions.create"
             : item.operation_type === "minutes.create" ? "minutes.create"
             : item.operation_type === "news.create" ? "news.create"
              : item.operation_type === "calendar.attendance.update" ? "schedule.attendance"
@@ -2401,7 +2405,7 @@ export async function handleAiOperations(
               : item.operation_type === "task.delete" ? "tasks.delete"
               : item.operation_type === "task.assignees.update" ? "tasks.assign" : "tasks.edit"
         if (!important || !(await hasPermission(env, userId, requiredPermission))) continue
-        if (item.operation_type !== "calendar.event.create" && item.operation_type !== "calendar.event.update" && item.operation_type !== "calendar.event.delete" && item.operation_type !== "calendar.attendance.update" && item.operation_type !== "minutes.create" && item.operation_type !== "minutes.update" && item.operation_type !== "minutes.delete" && item.operation_type !== "submission.status.update" && item.operation_type !== "news.update" && item.operation_type !== "news.delete" && item.operation_type !== "task.create" &&
+        if (item.operation_type !== "calendar.event.create" && item.operation_type !== "calendar.event.update" && item.operation_type !== "calendar.event.delete" && item.operation_type !== "calendar.attendance.update" && item.operation_type !== "decision.create" && item.operation_type !== "minutes.create" && item.operation_type !== "minutes.update" && item.operation_type !== "minutes.delete" && item.operation_type !== "submission.status.update" && item.operation_type !== "news.update" && item.operation_type !== "news.delete" && item.operation_type !== "task.create" &&
             item.operation_type !== "news.create" && !(await canAccessTask(env, userId, item.resource_id))) continue
       }
       visibleOperations.push({ ...item, can_approve: item.user_id === userId ? !important : important })
@@ -2483,7 +2487,7 @@ export async function handleAiOperations(
                   : "tasks.edit"
       if (!(await isImportantOperation(env, operation)) ||
           !(await hasPermission(env, userId, requiredPermission)) ||
-          (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "calendar.event.update" && operation.operation_type !== "calendar.event.delete" && operation.operation_type !== "calendar.attendance.update" && operation.operation_type !== "minutes.create" && operation.operation_type !== "minutes.update" && operation.operation_type !== "minutes.delete" && operation.operation_type !== "submission.status.update" && operation.operation_type !== "news.update" && operation.operation_type !== "news.delete" && operation.operation_type !== "task.create" && operation.operation_type !== "news.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
+          (operation.operation_type !== "calendar.event.create" && operation.operation_type !== "calendar.event.update" && operation.operation_type !== "calendar.event.delete" && operation.operation_type !== "calendar.attendance.update" && operation.operation_type !== "decision.create" && operation.operation_type !== "minutes.create" && operation.operation_type !== "minutes.update" && operation.operation_type !== "minutes.delete" && operation.operation_type !== "submission.status.update" && operation.operation_type !== "news.update" && operation.operation_type !== "news.delete" && operation.operation_type !== "task.create" && operation.operation_type !== "news.create" && !(await canAccessTask(env, userId, operation.resource_id)))) {
         return jsonError("Operation not found", 404)
       }
     }
