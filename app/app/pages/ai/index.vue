@@ -883,6 +883,16 @@ type SpeechRecognitionWindow = Window & { SpeechRecognition?: SpeechRecognitionC
 
 type AiOperationProposal =
   | {
+      type: 'decision.create'
+      title: string
+      content: string
+      rationale: string | null
+      decided_at: string
+      decision_maker: string | null
+      meeting_name: string | null
+      reason: string
+    }
+  | {
       type: 'script.structure.create'
       script_id: string
       script_title: string
@@ -1253,7 +1263,7 @@ interface AiAssigneeOption {
 
 interface AiOperation {
   id: string
-  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.roles.update' | 'task.deadline.update' | 'task.priority.update' | 'task.delete' | 'calendar.event.create' | 'calendar.event.update' | 'calendar.event.delete' | 'calendar.attendance.update' | 'minutes.create' | 'minutes.update' | 'minutes.delete' | 'submission.status.update' | 'news.create' | 'news.update' | 'news.delete' | 'script.create' | 'script.update' | 'script.delete' | 'script.block.update' | 'script.structure.create' | 'script.structure.update' | 'script.structure.delete' | 'accounting.receipt.create' | 'accounting.receipt.update' | 'accounting.receipt.delete' | 'accounting.reimbursement.update'
+  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.roles.update' | 'task.deadline.update' | 'task.priority.update' | 'task.delete' | 'calendar.event.create' | 'calendar.event.update' | 'calendar.event.delete' | 'calendar.attendance.update' | 'decision.create' | 'minutes.create' | 'minutes.update' | 'minutes.delete' | 'submission.status.update' | 'news.create' | 'news.update' | 'news.delete' | 'script.create' | 'script.update' | 'script.delete' | 'script.block.update' | 'script.structure.create' | 'script.structure.update' | 'script.structure.delete' | 'accounting.receipt.create' | 'accounting.receipt.update' | 'accounting.receipt.delete' | 'accounting.reimbursement.update'
   task_id: string | null
   resource_id: string
   payload: Record<string, unknown>
@@ -1395,6 +1405,7 @@ function taskTitle(taskId: string) {
 }
 
 function operationTitle(operation: AiOperation) {
+  if (operation.type === 'decision.create') return typeof operation.payload.title === 'string' ? operation.payload.title : '意思決定'
   if (operation.type === 'accounting.receipt.create' || operation.type === 'accounting.receipt.update') return typeof operation.payload.store_name === 'string' ? operation.payload.store_name : '購入記録'
   if (operation.type === 'accounting.receipt.delete') return typeof operation.expected_state.store_name === 'string' ? operation.expected_state.store_name : '購入記録'
   if (operation.type === 'accounting.reimbursement.update') return typeof operation.expected_state.store_name === 'string' ? operation.expected_state.store_name : '立替精算'
@@ -1444,6 +1455,7 @@ function deadlineLabel(value: unknown) {
 }
 
 function proposalSummary(proposal: AiOperationProposal) {
+  if (proposal.type === 'decision.create') return '意思決定を登録します。決定日：' + new Date(proposal.decided_at).toLocaleString('ja-JP')
   if (proposal.type === 'minutes.update') return '議事録の内容を変更します。'
   if (proposal.type === 'minutes.delete') return 'この議事録を削除します。削除後は元に戻せません。'
   if (proposal.type === 'script.structure.create') return (proposal.entity_type === 'act' ? '章' : proposal.entity_type === 'scene' ? 'シーン' : proposal.entity_type === 'character' ? '登場人物' : '配役') + '「' + proposal.entity_name + '」を追加します。'
@@ -1528,6 +1540,7 @@ function proposalSummary(proposal: AiOperationProposal) {
 }
 
 function operationSummary(operation: AiOperation) {
+  if (operation.type === 'decision.create') return '意思決定を新規登録'
   if (operation.type === 'script.structure.create') return '台本の章・シーン・配役を追加'
   if (operation.type === 'script.structure.update') return '台本の章・シーン・配役を更新'
   if (operation.type === 'script.structure.delete') return '台本の章・シーン・配役を削除'
@@ -1776,7 +1789,14 @@ async function createOperationFromMessage(message: AiMessage) {
       method: 'POST',
       body: {
         type: proposal.type,
-        ...(proposal.type === 'script.structure.create' ? {
+        ...(proposal.type === 'decision.create' ? {
+          title: proposal.title,
+          content: proposal.content,
+          rationale: proposal.rationale,
+          decided_at: proposal.decided_at,
+          decision_maker: proposal.decision_maker,
+          meeting_name: proposal.meeting_name,
+        } : proposal.type === 'script.structure.create' ? {
           script_id: proposal.script_id,
           entity_type: proposal.entity_type,
           parent_id: proposal.parent_id,
