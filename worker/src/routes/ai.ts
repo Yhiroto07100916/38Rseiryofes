@@ -78,6 +78,7 @@ type AiOperationProposal =
       type: "accounting.receipt.create"
       purchased_at: string
       store_name: string
+      payment_method: "budget" | "advance"
       description: string | null
       items: Array<{ budget_item_id: string | null; name: string; unit_price: number; quantity: number; discount_rate: number; tax_rate: number; price_type: "tax_included" | "tax_excluded" | "unknown" }>
       reason: string
@@ -1031,6 +1032,7 @@ export function extractOperationProposal(
       purchased_at?: unknown
       store_name?: unknown
       reimbursement_id?: unknown
+      payment_method?: unknown
       receipt_id?: unknown
       action?: unknown
       note?: unknown
@@ -1132,8 +1134,9 @@ export function extractOperationProposal(
         items.push({ budget_item_id: budgetItemId, name, unit_price: unitPrice, quantity, discount_rate: discountRate, tax_rate: taxRate, price_type: priceType })
       }
       const description = parsed.description === null || parsed.description === undefined ? null : typeof parsed.description === "string" ? parsed.description.trim() || null : undefined
-      if (description === undefined || (typeof description === "string" && description.length > 2000)) return { answer: cleanAnswer, proposal: null }
-      return { answer: cleanAnswer, proposal: { type: "accounting.receipt.create", purchased_at: parsed.purchased_at, store_name: parsed.store_name.trim(), description, items, reason } }
+      const paymentMethod = parsed.payment_method === undefined || parsed.payment_method === "budget" ? "budget" : parsed.payment_method === "advance" && /立替/.test(message) ? "advance" : null
+      if (description === undefined || (typeof description === "string" && description.length > 2000) || !paymentMethod) return { answer: cleanAnswer, proposal: null }
+      return { answer: cleanAnswer, proposal: { type: "accounting.receipt.create", purchased_at: parsed.purchased_at, store_name: parsed.store_name.trim(), payment_method: paymentMethod, description, items, reason } }
     }
     if (parsed.type === "minutes.update") {
       if (!canEditMinutes || typeof parsed.minute_id !== "string" || parsed.minute_id !== explicitMinutesUpdateId) return { answer: cleanAnswer, proposal: null }
@@ -2911,7 +2914,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "既存議事録の削除は、利用者が対象議事録名と削除依頼を明示した場合だけ type=minutes.delete の <operation_proposal> JSONを返せます。minutes.delete 権限が必要です。JSON項目は type,minute_id,reason です。",
       "既存の購入記録の編集は、利用者が対象店舗名を明示し、変更内容を依頼した場合だけ type=accounting.receipt.update の <operation_proposal> JSONを返せます。accounting.edit 権限が必要です。JSON項目は type,receipt_id,purchased_at,store_name,description,items,reason です。対象は予算払いの購入記録だけで、立替記録は編集しません。商品明細は利用者が明示した内容だけを使い、不明な金額・数量・日付を推測しないでください。",
       "立替返金の状態変更は、利用者が対象の購入記録を明示し、支払済みまたは取消への変更を明確に依頼した場合だけ type=accounting.reimbursement.update の <operation_proposal> JSONを返せます。accounting.approve 権限が必要です。JSON項目は type,reimbursement_id,status,note,reason です。statusはpaidまたはcancelledのみです。対象は提示された未精算の立替申請に限り、金額や対象を推測しないでください。",
-      "レシート・領収書の購入記録作成は、利用者が登録を明確に依頼し、購入日・店舗名・商品名・単価・数量を提示した場合だけ type=accounting.receipt.create の <operation_proposal> JSONを返せます。accounting.create 権限が必要です。JSON項目は type,purchased_at(YYYY-MM-DD),store_name,description,items,reason です。itemsは配列で、各項目は budget_item_id,name,unit_price,quantity,discount_rate,tax_rate,price_type を持ちます。budget_item_idは提示された現在の予算項目IDだけを使い、紐付け先が不明ならnullにしてください。支払方法は予算払いのみとし、立替・返金申請は作成しません。金額や日付を推測せず、不明な必須情報があれば質問してください。",
+      "レシート・領収書の購入記録作成は、利用者が登録を明確に依頼し、購入日・店舗名・商品名・単価・数量を提示した場合だけ type=accounting.receipt.create の <operation_proposal> JSONを返せます。accounting.create 権限が必要です。JSON項目は type,purchased_at(YYYY-MM-DD),store_name,description,items,reason です。itemsは配列で、各項目は budget_item_id,name,unit_price,quantity,discount_rate,tax_rate,price_type を持ちます。budget_item_idは提示された現在の予算項目IDだけを使い、紐付け先が不明ならnullにしてください。支払方法は利用者が明示した場合だけ budget または advance を指定します。advance は利用者本人が立て替えた購入に限り、本人の立替申請を同時に作成します。他人を立替者に指定してはいけません。支払方法が不明なら質問してください。金額や日付を推測せず、不明な必須情報があれば質問してください。",
       "台本の台詞・演出ブロックの編集は、利用者が対象の現在の文言と変更内容を明示した場合だけ type=script.block.update の <operation_proposal> JSONを返せます。script.edit 権限が必要です。JSON項目は type,script_id,scene_id,block_id,content,reason です。現在のブロック文言が利用者の発言に含まれ、対象が一意な場合だけ提案してください。別の台詞や演出を推測して変更しないでください。",
       "台本の新規作成は、利用者が台本作成を明確に依頼し、タイトルを提示した場合だけ type=script.create の <operation_proposal> JSONを返せます。script.edit 権限が必要です。JSON項目は type,title,description,reason です。登場人物・シーン・台詞など、依頼されていない内容を勝手に補完しないでください。",
       "既存台本の編集は、利用者が対象台本名と変更内容を明示した場合だけ type=script.update の <operation_proposal> JSONを返せます。script.edit 権限が必要です。JSON項目は type,script_id,title,description,reason です。",
