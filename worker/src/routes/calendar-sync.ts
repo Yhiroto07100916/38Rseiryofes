@@ -112,14 +112,14 @@ function eventBlock(input: {
   const lines = [
     "BEGIN:VEVENT",
     `UID:${input.uid}@38r-seiryofes.com`,
-    `DTSTAMP:${toIcsDate(new Date().toISOString())}`,
+    `DTSTAMP:${stamp}`,
     `LAST-MODIFIED:${stamp}`,
     `SUMMARY:${escapeIcs(input.title)}`,
     `URL:${input.url}`,
   ]
   if (input.allDay) {
     lines.push(`DTSTART;VALUE=DATE:${start}`)
-    lines.push(`DTEND;VALUE=DATE:${end || addOneDay(start)}`)
+    lines.push(`DTEND;VALUE=DATE:${addOneDay(end || start)}`)
   } else {
     lines.push(`DTSTART:${start}`)
     if (end) lines.push(`DTEND:${end}`)
@@ -134,7 +134,7 @@ function eventBlock(input: {
   return lines.join("\r\n")
 }
 
-function calendarResponse(blocks: Array<string | null>, request: Request): Response {
+async function calendarResponse(blocks: Array<string | null>, request: Request): Promise<Response> {
   const body = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
@@ -146,14 +146,19 @@ function calendarResponse(blocks: Array<string | null>, request: Request): Respo
     "END:VCALENDAR",
     "",
   ].join("\r\n")
-  return new Response(body, {
-    headers: {
-      "Content-Type": "text/calendar; charset=utf-8",
-      "Cache-Control": "no-store, no-cache, must-revalidate",
-      "Content-Disposition": 'inline; filename="38r-calendar.ics"',
-      "X-Content-Type-Options": "nosniff",
-    },
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body))
+  const etag = '"' + [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, "0")).join("") + '"'
+  const headers = new Headers({
+    "Content-Type": "text/calendar; charset=utf-8",
+    "Cache-Control": "no-store, no-cache, must-revalidate",
+    "Content-Disposition": 'inline; filename="38r-calendar.ics"',
+    "X-Content-Type-Options": "nosniff",
+    ETag: etag,
   })
+  if (request.headers.get("If-None-Match") === etag) {
+    return new Response(null, { status: 304, headers })
+  }
+  return new Response(body, { headers })
 }
 
 async function getSettings(env: Env, userId: string): Promise<FeedSettings | null> {
@@ -363,7 +368,7 @@ async function handleFeed(request: Request, env: Env, tokenPath: string): Promis
     }
   }
 
-  const response = calendarResponse(blocks, request)
+  const response = await calendarResponse(blocks, request)
   if (request.method === "HEAD") {
     return new Response(null, { status: response.status, headers: response.headers })
   }
