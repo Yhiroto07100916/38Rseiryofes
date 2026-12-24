@@ -919,7 +919,7 @@ export function getExplicitScriptStructureType(message: string): ScriptStructure
 }
 
 export function isExplicitScriptStructureCreateIntent(message: string, entityType: ScriptStructureType | null): boolean {
-  if (!entityType || !/作成して|作って|追加して|登録して/.test(message) || /方法|やり方|どうすれば|教えて/.test(message)) return false
+  if (!entityType || !(entityType === "cast" ? /作成して|作って|追加して|登録して|割り当てて|配役して/.test(message) : /作成して|作って|追加して|登録して/.test(message)) || /方法|やり方|どうすれば|教えて/.test(message)) return false
   if (entityType === "cast") return /配役|キャスト|出演者|役者/.test(message)
   if (entityType === "character") return /登場人物|キャラクター|役名/.test(message)
   if (entityType === "scene") return /シーン|場面/.test(message)
@@ -927,12 +927,12 @@ export function isExplicitScriptStructureCreateIntent(message: string, entityTyp
 }
 
 export function isExplicitScriptStructureUpdateIntent(message: string, entityType: ScriptStructureType | null): boolean {
-  if (!entityType || !/変更して|修正して|更新して|書き換えて/.test(message) || /方法|やり方|どうすれば|教えて/.test(message)) return false
+  if (!entityType || !(entityType === "cast" ? /変更して|修正して|更新して|書き換えて|差し替えて|入れ替えて|交代して/.test(message) : /変更して|修正して|更新して|書き換えて/.test(message)) || /方法|やり方|どうすれば|教えて/.test(message)) return false
   return entityType === "cast" ? /配役|キャスト|出演者|役者/.test(message) : entityType === "character" ? /登場人物|キャラクター|役名/.test(message) : entityType === "scene" ? /シーン|場面/.test(message) : /章|幕/.test(message)
 }
 
 export function isExplicitScriptStructureDeleteIntent(message: string, entityType: ScriptStructureType | null): boolean {
-  if (!entityType || !/削除して|消して|取り消して/.test(message) || /方法|やり方|どうすれば|教えて/.test(message)) return false
+  if (!entityType || !(entityType === "cast" ? /削除して|消して|取り消して|外して|解除して/.test(message) : /削除して|消して|取り消して/.test(message)) || /方法|やり方|どうすれば|教えて/.test(message)) return false
   return entityType === "cast" ? /配役|キャスト|出演者|役者/.test(message) : entityType === "character" ? /登場人物|キャラクター|役名/.test(message) : entityType === "scene" ? /シーン|場面/.test(message) : /章|幕/.test(message)
 }
 
