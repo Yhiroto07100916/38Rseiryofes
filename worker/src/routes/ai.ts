@@ -11,7 +11,7 @@ const VALID_TASK_PRIORITIES = ["low", "medium", "high", "urgent"] as const
 
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = typeof VALID_TASK_PRIORITIES[number]
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update" | "script.create" | "script.update" | "script.delete" | "script.block.update"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete"
 
 export interface AiRoleMemberCandidateRow {
   task_id: string
@@ -45,7 +45,43 @@ export async function getRoleMemberCandidates(
   return result.results
 }
 
+type ScriptStructureType = "act" | "scene" | "character"
+
 type AiOperationProposal =
+  | {
+      type: "script.structure.create"
+      script_id: string
+      script_title: string
+      entity_type: ScriptStructureType
+      parent_id: string | null
+      entity_name: string
+      description: string | null
+      reason: string
+    }
+  | {
+      type: "script.structure.update"
+      script_id: string
+      script_title: string
+      entity_type: ScriptStructureType
+      entity_id: string
+      parent_id: string | null
+      current_name: string
+      target_name: string
+      current_description: string | null
+      target_description: string | null
+      reason: string
+    }
+  | {
+      type: "script.structure.delete"
+      script_id: string
+      script_title: string
+      entity_type: ScriptStructureType
+      entity_id: string
+      parent_id: string | null
+      entity_name: string
+      description: string | null
+      reason: string
+    }
   | {
       type: "accounting.receipt.delete"
       receipt_id: string
@@ -999,6 +1035,9 @@ export function extractOperationProposal(
   explicitReimbursementId: string | null = null,
   explicitReimbursementStatus: "paid" | "cancelled" | null = null,
   explicitReceiptDeleteId: string | null = null,
+  allowedScriptStructure: Array<{ id: string; script_id: string; script_title: string; entity_type: ScriptStructureType; parent_id: string | null; name: string; description: string | null; sort_order: number; updated_at: string }> = [],
+  explicitScriptStructureId: string | null = null,
+  explicitScriptStructureCreateType: ScriptStructureType | null = null,
 ): { answer: string; proposal: AiOperationProposal | null } {
   const marker = /<operation_proposal>\s*(\{[\s\S]*?\})\s*<\/operation_proposal>/i
   const match = answer.match(marker)
@@ -1033,6 +1072,10 @@ export function extractOperationProposal(
       store_name?: unknown
       reimbursement_id?: unknown
       payment_method?: unknown
+      entity_type?: unknown
+      entity_id?: unknown
+      parent_id?: unknown
+      entity_name?: unknown
       receipt_id?: unknown
       action?: unknown
       note?: unknown
@@ -1160,6 +1203,31 @@ export function extractOperationProposal(
       const minute = allowedMinutes.find(item => item.id === parsed.minute_id)
       if (!minute) return { answer: cleanAnswer, proposal: null }
       return { answer: cleanAnswer, proposal: { type: "minutes.delete", minute_id: minute.id, minute_title: minute.title, reason } }
+    }
+    if (parsed.type === "script.structure.create") {
+      if (!canEditScripts || !explicitScriptStructureCreateType || parsed.entity_type !== explicitScriptStructureCreateType || !["act", "scene", "character"].includes(String(parsed.entity_type)) || typeof parsed.script_id !== "string") return { answer: cleanAnswer, proposal: null }
+      const script = allowedScripts.find(item => item.id === parsed.script_id && message.includes(item.title))
+      if (!script) return { answer: cleanAnswer, proposal: null }
+      const entityType = parsed.entity_type as ScriptStructureType
+      const parentId = parsed.parent_id === null || parsed.parent_id === undefined ? null : typeof parsed.parent_id === "string" ? parsed.parent_id : undefined
+      if (parentId === undefined || (entityType !== "scene" && parentId !== null)) return { answer: cleanAnswer, proposal: null }
+      if (entityType === "scene" && !allowedScriptStructure.some(item => item.id === parentId && item.script_id === script.id && item.entity_type === "act" && message.includes(item.name))) return { answer: cleanAnswer, proposal: null }
+      const entityName = typeof parsed.entity_name === "string" ? parsed.entity_name.trim() : ""
+      const description = parsed.description === null || parsed.description === undefined ? null : typeof parsed.description === "string" ? parsed.description.trim() || null : undefined
+      if (!entityName || entityName.length > 200 || description === undefined || (typeof description === "string" && description.length > 2000)) return { answer: cleanAnswer, proposal: null }
+      return { answer: cleanAnswer, proposal: { type: "script.structure.create", script_id: script.id, script_title: script.title, entity_type: entityType, parent_id: parentId, entity_name: entityName, description, reason } }
+    }
+    if (parsed.type === "script.structure.update" || parsed.type === "script.structure.delete") {
+      if (!canEditScripts || typeof parsed.entity_id !== "string" || parsed.entity_id !== explicitScriptStructureId) return { answer: cleanAnswer, proposal: null }
+      const entity = allowedScriptStructure.find(item => item.id === parsed.entity_id)
+      if (!entity || parsed.entity_type !== entity.entity_type || parsed.script_id !== entity.script_id) return { answer: cleanAnswer, proposal: null }
+      if (parsed.type === "script.structure.delete") {
+        return { answer: cleanAnswer, proposal: { type: "script.structure.delete", script_id: entity.script_id, script_title: entity.script_title, entity_type: entity.entity_type, entity_id: entity.id, parent_id: entity.parent_id, entity_name: entity.name, description: entity.description, reason } }
+      }
+      const targetName = typeof parsed.entity_name === "string" ? parsed.entity_name.trim() : entity.name
+      const targetDescription = parsed.description === null || parsed.description === undefined ? entity.description : typeof parsed.description === "string" ? parsed.description.trim() || null : undefined
+      if (!targetName || targetName.length > 200 || targetDescription === undefined || (typeof targetDescription === "string" && targetDescription.length > 2000) || (targetName === entity.name && targetDescription === entity.description)) return { answer: cleanAnswer, proposal: null }
+      return { answer: cleanAnswer, proposal: { type: "script.structure.update", script_id: entity.script_id, script_title: entity.script_title, entity_type: entity.entity_type, entity_id: entity.id, parent_id: entity.parent_id, current_name: entity.name, target_name: targetName, current_description: entity.description, target_description: targetDescription, reason } }
     }
     if (parsed.type === "script.block.update") {
       if (!canEditScripts || typeof parsed.block_id !== "string" || parsed.block_id !== explicitScriptBlockId || typeof parsed.script_id !== "string" || typeof parsed.scene_id !== "string" || typeof parsed.content !== "string" || !parsed.content.trim() || parsed.content.length > 20000) return { answer: cleanAnswer, proposal: null }
