@@ -11,6 +11,16 @@
         <h1 class="text-h5 font-weight-bold">
           マイページ
         </h1>
+        <v-btn
+          to="/me/calendar-sync"
+          size="small"
+          variant="tonal"
+          color="primary"
+          prepend-icon="mdi-calendar-sync"
+          class="mt-2"
+        >
+          カレンダー連携
+        </v-btn>
       </div>
 
       <v-btn
