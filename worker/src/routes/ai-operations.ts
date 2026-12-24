@@ -968,6 +968,10 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     const current = await env.DB.prepare("SELECT id, title, content, rationale, decided_at, decision_maker, meeting_name, minute_id, survey_id, created_by, created_at, updated_at FROM decisions WHERE id = ?").bind(decisionId).first<{ id: string; title: string; content: string; rationale: string | null; decided_at: string; decision_maker: string | null; meeting_name: string | null; minute_id: string | null; survey_id: string | null; created_by: string; created_at: string; updated_at: string }>()
     if (!current) return jsonError("Decision not found", 404)
     let payload: Record<string, unknown> = {}
+    const currentTaskLinks = await env.DB.prepare("SELECT task_id FROM decision_tasks WHERE decision_id = ? ORDER BY task_id").bind(decisionId).all<{ task_id: string }>()
+    const currentFileLinks = await env.DB.prepare("SELECT file_id FROM decision_files WHERE decision_id = ? ORDER BY file_id").bind(decisionId).all<{ file_id: string }>()
+    const existingTaskIds = currentTaskLinks.results.map(item => item.task_id)
+    const existingFileIds = currentFileLinks.results.map(item => item.file_id)
     if (operationType === "decision.update") {
       const title = body.title === undefined ? current.title : typeof body.title === "string" ? body.title.trim() : ""
       const content = body.content === undefined ? current.content : typeof body.content === "string" ? body.content.trim() : ""
@@ -981,10 +985,10 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       const taskIds = body.task_ids === undefined ? null : Array.isArray(body.task_ids) && body.task_ids.every(id => typeof id === "string" && id.trim()) && new Set(body.task_ids).size === body.task_ids.length ? body.task_ids as string[] : undefined
       const fileIds = body.file_ids === undefined ? null : Array.isArray(body.file_ids) && body.file_ids.every(id => typeof id === "string" && id.trim()) && new Set(body.file_ids).size === body.file_ids.length ? body.file_ids as string[] : undefined
       if (taskIds === undefined || fileIds === undefined) return jsonError("Invalid decision association ids", 400)
-      if (taskIds !== null && !(await hasPermission(env, userId, "tasks.view"))) return jsonError("tasks.view permission required", 403)
-      if (fileIds !== null && !(await hasPermission(env, userId, "files.view"))) return jsonError("files.view permission required", 403)
-      if (body.minute_id !== undefined && !(await hasPermission(env, userId, "minutes.view"))) return jsonError("minutes.view permission required", 403)
-      if (body.survey_id !== undefined && !(await hasPermission(env, userId, "surveys.view"))) return jsonError("surveys.view permission required", 403)
+      if (taskIds !== null && JSON.stringify([...taskIds].sort()) !== JSON.stringify(existingTaskIds) && !(await hasPermission(env, userId, "tasks.view"))) return jsonError("tasks.view permission required", 403)
+      if (fileIds !== null && JSON.stringify([...fileIds].sort()) !== JSON.stringify(existingFileIds) && !(await hasPermission(env, userId, "files.view"))) return jsonError("files.view permission required", 403)
+      if (minuteId !== current.minute_id && minuteId !== null && !(await hasPermission(env, userId, "minutes.view"))) return jsonError("minutes.view permission required", 403)
+      if (surveyId !== current.survey_id && surveyId !== null && !(await hasPermission(env, userId, "surveys.view"))) return jsonError("surveys.view permission required", 403)
       if (taskIds?.length) {
         const rows = await env.DB.prepare("SELECT id FROM tasks WHERE id IN (" + taskIds.map(() => "?").join(",") + ")").bind(...taskIds).all<{ id: string }>()
         if (rows.results.length !== taskIds.length) return jsonError("One or more tasks are unavailable", 400)
@@ -1003,15 +1007,13 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       }
       const currentTaskLinks = await env.DB.prepare("SELECT task_id FROM decision_tasks WHERE decision_id = ? ORDER BY task_id").bind(decisionId).all<{ task_id: string }>()
       const currentFileLinks = await env.DB.prepare("SELECT file_id FROM decision_files WHERE decision_id = ? ORDER BY file_id").bind(decisionId).all<{ file_id: string }>()
-      const targetTaskIds = taskIds ?? currentTaskLinks.results.map(item => item.task_id)
-      const targetFileIds = fileIds ?? currentFileLinks.results.map(item => item.file_id)
+      const targetTaskIds = taskIds === null ? existingTaskIds : [...taskIds].sort()
+      const targetFileIds = fileIds === null ? existingFileIds : [...fileIds].sort()
       const associationsChanged = JSON.stringify(targetTaskIds) !== JSON.stringify(currentTaskLinks.results.map(item => item.task_id)) || JSON.stringify(targetFileIds) !== JSON.stringify(currentFileLinks.results.map(item => item.file_id)) || minuteId !== current.minute_id || surveyId !== current.survey_id
       if (!associationsChanged && title === current.title && content === current.content && rationale === current.rationale && decidedAt === current.decided_at && decisionMaker === current.decision_maker && meetingName === current.meeting_name) return jsonError("No decision changes supplied", 400)
       payload = { title, content, rationale, decided_at: decidedAt, decision_maker: decisionMaker, meeting_name: meetingName, task_ids: targetTaskIds, file_ids: targetFileIds, minute_id: minuteId, survey_id: surveyId }
     }
-    const taskLinks = await env.DB.prepare("SELECT task_id FROM decision_tasks WHERE decision_id = ? ORDER BY task_id").bind(decisionId).all<{ task_id: string }>()
-    const fileLinks = await env.DB.prepare("SELECT file_id FROM decision_files WHERE decision_id = ? ORDER BY file_id").bind(decisionId).all<{ file_id: string }>()
-    const expected = { ...current, task_ids: taskLinks.results.map(item => item.task_id), file_ids: fileLinks.results.map(item => item.file_id) }
+    const expected = { ...current, task_ids: existingTaskIds, file_ids: existingFileIds }
     const id = crypto.randomUUID()
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
     await env.DB.batch([
