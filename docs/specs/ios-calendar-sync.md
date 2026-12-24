@@ -10,8 +10,8 @@ The signed-in user can independently control:
 
 - Overall feed enabled/disabled state
 - Shared 38R calendar events
-- Tasks assigned directly to the user or to one of the user's roles
-- Submission deadlines assigned to one of the user's roles
+- Task synchronization scope: all viewable tasks, or only tasks assigned directly to the user or to one of the user's roles
+- Submission synchronization scope: all viewable submissions, or only submissions assigned to one of the user's roles
 - Whether completed tasks are included
 
 The settings page is available at `/me/calendar-sync`.
@@ -29,8 +29,9 @@ The database stores only a SHA-256 hash of the random 256-bit token. The token U
 ## Feed behavior
 
 - Calendar events are included only when the user has `schedule.view`.
-- Tasks are included only when the user has `tasks.view`, and only when assigned directly or through a role.
-- Submissions are included only when the user has `submissions.view`, and only when assigned to one of the user's roles.
+- Tasks are included only when the user has `tasks.view`. The personal scope setting determines whether all viewable tasks or only directly/role-assigned tasks are included.
+- Submissions are included only when the user has `submissions.view`. The personal scope setting determines whether all viewable submissions or only role-assigned submissions are included.
+- Both scope settings default to assigned-only, preserving the original behavior for existing users.
 - Completed/cancelled submissions are excluded.
 - Event UIDs are stable, and the response uses an ETag.
 - All-day event dates are serialized as Japan-local dates; end dates are converted to the exclusive DTEND date required by iCalendar.

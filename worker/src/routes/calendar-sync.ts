@@ -8,6 +8,8 @@ type FeedSettings = {
   include_tasks: number
   include_submissions: number
   include_completed_tasks: number
+  task_sync_scope: "all" | "assigned"
+  submission_sync_scope: "all" | "assigned"
 }
 
 type CalendarRow = {
@@ -192,7 +194,8 @@ async function calendarResponse(blocks: Array<string | null>, request: Request):
 async function getSettings(env: Env, userId: string): Promise<FeedSettings | null> {
   return env.DB.prepare(
     "SELECT user_id, token_hash, enabled, include_events, include_tasks, " +
-    "include_submissions, include_completed_tasks FROM user_calendar_feeds WHERE user_id = ?",
+    "include_submissions, include_completed_tasks, task_sync_scope, submission_sync_scope " +
+    "FROM user_calendar_feeds WHERE user_id = ?",
   ).bind(userId).first<FeedSettings>()
 }
 
@@ -213,6 +216,8 @@ async function handleSettings(
         include_tasks: settings?.include_tasks !== 0,
         include_submissions: settings?.include_submissions === 1,
         include_completed_tasks: settings?.include_completed_tasks === 1,
+        task_sync_scope: settings?.task_sync_scope ?? "assigned",
+        submission_sync_scope: settings?.submission_sync_scope ?? "assigned",
         has_token: Boolean(settings?.token_hash),
       },
     })
@@ -220,18 +225,24 @@ async function handleSettings(
 
   if (request.method === "PUT" && pathParts.length === 0) {
     const body = await request.json().catch(() => null) as Record<string, unknown> | null
-    const keys = [
+    const booleanKeys = [
       "enabled",
       "include_events",
       "include_tasks",
       "include_submissions",
       "include_completed_tasks",
     ] as const
-    if (!body || keys.some(key => body[key] !== undefined && typeof body[key] !== "boolean")) {
+    const validScope = (value: unknown) => value === undefined || value === "all" || value === "assigned"
+    if (
+      !body ||
+      booleanKeys.some(key => body[key] !== undefined && typeof body[key] !== "boolean") ||
+      !validScope(body.task_sync_scope) ||
+      !validScope(body.submission_sync_scope)
+    ) {
       return json({ error: "設定値が正しくありません" }, 400)
     }
     const current = await getSettings(env, auth.user.id)
-    const value = (key: typeof keys[number], fallback: boolean) =>
+    const value = (key: typeof booleanKeys[number], fallback: boolean) =>
       body[key] === undefined ? fallback : body[key] === true
     const values = {
       enabled: value("enabled", current?.enabled === 1),
@@ -239,18 +250,23 @@ async function handleSettings(
       include_tasks: value("include_tasks", current?.include_tasks !== 0),
       include_submissions: value("include_submissions", current?.include_submissions === 1),
       include_completed_tasks: value("include_completed_tasks", current?.include_completed_tasks === 1),
+      task_sync_scope: (body.task_sync_scope ?? current?.task_sync_scope ?? "assigned") as "all" | "assigned",
+      submission_sync_scope: (body.submission_sync_scope ?? current?.submission_sync_scope ?? "assigned") as "all" | "assigned",
     }
     await env.DB.prepare(`
       INSERT INTO user_calendar_feeds (
         user_id, token_hash, enabled, include_events, include_tasks,
-        include_submissions, include_completed_tasks, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        include_submissions, include_completed_tasks, task_sync_scope,
+        submission_sync_scope, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(user_id) DO UPDATE SET
         enabled = excluded.enabled,
         include_events = excluded.include_events,
         include_tasks = excluded.include_tasks,
         include_submissions = excluded.include_submissions,
         include_completed_tasks = excluded.include_completed_tasks,
+        task_sync_scope = excluded.task_sync_scope,
+        submission_sync_scope = excluded.submission_sync_scope,
         updated_at = CURRENT_TIMESTAMP
     `).bind(
       auth.user.id,
@@ -260,6 +276,8 @@ async function handleSettings(
       Number(values.include_tasks),
       Number(values.include_submissions),
       Number(values.include_completed_tasks),
+      values.task_sync_scope,
+      values.submission_sync_scope,
     ).run()
     return json({ settings: values })
   }
@@ -271,8 +289,9 @@ async function handleSettings(
     await env.DB.prepare(`
       INSERT INTO user_calendar_feeds (
         user_id, token_hash, enabled, include_events, include_tasks,
-        include_submissions, include_completed_tasks, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        include_submissions, include_completed_tasks, task_sync_scope,
+        submission_sync_scope, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
       ON CONFLICT(user_id) DO UPDATE SET
         token_hash = excluded.token_hash,
         updated_at = CURRENT_TIMESTAMP
@@ -284,6 +303,8 @@ async function handleSettings(
       current?.include_tasks ?? 1,
       current?.include_submissions ?? 0,
       current?.include_completed_tasks ?? 0,
+      current?.task_sync_scope ?? "assigned",
+      current?.submission_sync_scope ?? "assigned",
     ).run()
     const origin = new URL(request.url).origin
     const httpsUrl = `${origin}/api/calendar-sync/feed/${token}.ics`
@@ -312,7 +333,8 @@ async function handleFeed(request: Request, env: Env, tokenPath: string): Promis
   if (!/^[A-Za-z0-9_-]{40,60}$/.test(token)) return new Response("Not Found", { status: 404 })
   const tokenHash = await hashToken(token)
   const settings = await env.DB.prepare(
-    "SELECT user_id, token_hash, enabled, include_events, include_tasks, include_submissions, include_completed_tasks " +
+    "SELECT user_id, token_hash, enabled, include_events, include_tasks, include_submissions, " +
+    "include_completed_tasks, task_sync_scope, submission_sync_scope " +
     "FROM user_calendar_feeds WHERE token_hash = ? LIMIT 1",
   ).bind(tokenHash).first<FeedSettings>()
   if (!settings) return new Response("Not Found", { status: 404 })
@@ -344,11 +366,7 @@ async function handleFeed(request: Request, env: Env, tokenPath: string): Promis
 
   if (settings.include_tasks === 1 && await hasPermission(env, settings.user_id, "tasks.view")) {
     const statusClause = settings.include_completed_tasks === 1 ? "" : "AND t.status != 'done'"
-    const rows = await env.DB.prepare(`
-      SELECT DISTINCT t.id, t.title, t.description, t.scope, t.status, t.due_at, t.updated_at
-      FROM tasks t
-      WHERE t.due_at IS NOT NULL
-        ${statusClause}
+    const assignmentClause = settings.task_sync_scope === "all" ? "" : `
         AND (
           EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ?)
           OR EXISTS (
@@ -356,9 +374,19 @@ async function handleFeed(request: Request, env: Env, tokenPath: string): Promis
             INNER JOIN user_roles ur ON ur.role_id = tr.role_id
             WHERE tr.task_id = t.id AND ur.user_id = ?
           )
-        )
+        )`
+    const taskQuery = env.DB.prepare(`
+      SELECT DISTINCT t.id, t.title, t.description, t.scope, t.status, t.due_at, t.updated_at
+      FROM tasks t
+      WHERE t.due_at IS NOT NULL
+        ${statusClause}
+        ${assignmentClause}
       ORDER BY t.due_at ASC
-    `).bind(settings.user_id, settings.user_id).all<TaskRow>()
+    `)
+    const taskStatement = settings.task_sync_scope === "all"
+      ? taskQuery
+      : taskQuery.bind(settings.user_id, settings.user_id)
+    const rows = await taskStatement.all<TaskRow>()
     for (const row of rows.results) {
       const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(row.due_at)
       blocks.push(eventBlock({
@@ -374,15 +402,23 @@ async function handleFeed(request: Request, env: Env, tokenPath: string): Promis
   }
 
   if (settings.include_submissions === 1 && await hasPermission(env, settings.user_id, "submissions.view")) {
-    const rows = await env.DB.prepare(`
+    const roleJoin = settings.submission_sync_scope === "all"
+      ? ""
+      : "INNER JOIN user_roles ur ON ur.role_id = s.assigned_role_id"
+    const roleFilter = settings.submission_sync_scope === "all" ? "" : "AND ur.user_id = ?"
+    const submissionQuery = env.DB.prepare(`
       SELECT DISTINCT s.id, s.title, s.description, s.destination, s.due_at, s.status, s.updated_at
       FROM submissions s
-      INNER JOIN user_roles ur ON ur.role_id = s.assigned_role_id
+      ${roleJoin}
       WHERE s.due_at IS NOT NULL
-        AND ur.user_id = ?
+        ${roleFilter}
         AND s.status NOT IN ('completed', 'cancelled')
       ORDER BY s.due_at ASC
-    `).bind(settings.user_id).all<SubmissionRow>()
+    `)
+    const submissionStatement = settings.submission_sync_scope === "all"
+      ? submissionQuery
+      : submissionQuery.bind(settings.user_id)
+    const rows = await submissionStatement.all<SubmissionRow>()
     for (const row of rows.results) {
       const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(row.due_at)
       blocks.push(eventBlock({

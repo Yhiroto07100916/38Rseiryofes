@@ -8,6 +8,8 @@ import { handleCalendarSync } from "../src/routes/calendar-sync"
 const userIds: string[] = []
 const sessionIds: string[] = []
 const eventIds: string[] = []
+const taskIds: string[] = []
+const submissionIds: string[] = []
 
 beforeAll(async () => {
   await applyD1Migrations(env.DB, JSON.parse(__D1_MIGRATIONS__))
@@ -16,6 +18,12 @@ beforeAll(async () => {
 afterEach(async () => {
   for (const id of eventIds.splice(0)) {
     await env.DB.prepare("DELETE FROM calendar_events WHERE id = ?").bind(id).run()
+  }
+  for (const id of taskIds.splice(0)) {
+    await env.DB.prepare("DELETE FROM tasks WHERE id = ?").bind(id).run()
+  }
+  for (const id of submissionIds.splice(0)) {
+    await env.DB.prepare("DELETE FROM submissions WHERE id = ?").bind(id).run()
   }
   for (const id of sessionIds.splice(0)) {
     await env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(id).run()
@@ -117,6 +125,104 @@ describe("Personal calendar subscription feed", () => {
     expect(body).toContain("別ユーザーの予定テスト")
     expect(body).toContain("DESCRIPTION:説明1\\nX-ALT-DESC\:injected")
     expect(body).not.toContain("DESCRIPTION:説明1\rX-ALT-DESC")
+  })
+
+  it("persists independent all-or-assigned scopes and applies them to the feed", async () => {
+    const owner = await createUser()
+    await grantPermission(owner.userId, "tasks.view")
+    await grantPermission(owner.userId, "submissions.view")
+
+    const assignedTaskId = crypto.randomUUID()
+    const unassignedTaskId = crypto.randomUUID()
+    taskIds.push(assignedTaskId, unassignedTaskId)
+    for (const [id, title] of [
+      [assignedTaskId, "担当タスク"],
+      [unassignedTaskId, "全体タスク"],
+    ]) {
+      await env.DB.prepare(
+        "INSERT INTO tasks (id, title, scope, status, due_at, created_by) VALUES (?, ?, 'class', 'todo', '2026-12-30', ?)",
+      ).bind(id, title, owner.userId).run()
+    }
+    await env.DB.prepare(
+      "INSERT INTO task_assignees (task_id, user_id) VALUES (?, ?)",
+    ).bind(assignedTaskId, owner.userId).run()
+
+    const submissionId = crypto.randomUUID()
+    submissionIds.push(submissionId)
+    await env.DB.prepare(
+      "INSERT INTO submissions (id, title, destination, due_at, assigned_role_id, status, created_by) VALUES (?, ?, ?, ?, NULL, 'preparing', ?)",
+    ).bind(submissionId, "全体提出物", "担当者", "2026-12-31", owner.userId).run()
+
+    const issued = await handleCalendarSync(
+      request("POST", "/token", owner.cookie),
+      env,
+      ["token"],
+    )
+    const issuedData = await issued.json() as { feed_url: string }
+    const token = issuedData.feed_url.split("/").pop() || ""
+
+    const update = await handleCalendarSync(
+      request("PUT", "/settings", owner.cookie, {
+        enabled: true,
+        include_events: false,
+        include_tasks: true,
+        include_submissions: true,
+        task_sync_scope: "all",
+        submission_sync_scope: "all",
+      }),
+      env,
+      ["settings"],
+    )
+    expect(update.status).toBe(200)
+    const allFeed = await handleCalendarSync(
+      request("GET", "/feed/" + token),
+      env,
+      ["feed", token],
+    )
+    const allBody = await allFeed.text()
+    expect(allBody).toContain("担当タスク")
+    expect(allBody).toContain("全体タスク")
+    expect(allBody).toContain("全体提出物")
+
+    const assignedUpdate = await handleCalendarSync(
+      request("PUT", "/settings", owner.cookie, {
+        task_sync_scope: "assigned",
+        submission_sync_scope: "assigned",
+      }),
+      env,
+      ["settings"],
+    )
+    expect(assignedUpdate.status).toBe(200)
+    const assignedFeed = await handleCalendarSync(
+      request("GET", "/feed/" + token),
+      env,
+      ["feed", token],
+    )
+    const assignedBody = await assignedFeed.text()
+    expect(assignedBody).toContain("担当タスク")
+    expect(assignedBody).not.toContain("全体タスク")
+    expect(assignedBody).not.toContain("全体提出物")
+
+    const settingsResponse = await handleCalendarSync(
+      request("GET", "/settings", owner.cookie),
+      env,
+      ["settings"],
+    )
+    const settingsData = await settingsResponse.json() as {
+      settings: { task_sync_scope: string; submission_sync_scope: string }
+    }
+    expect(settingsData.settings.task_sync_scope).toBe("assigned")
+    expect(settingsData.settings.submission_sync_scope).toBe("assigned")
+  })
+
+  it("rejects invalid synchronization scopes", async () => {
+    const owner = await createUser()
+    const response = await handleCalendarSync(
+      request("PUT", "/settings", owner.cookie, { task_sync_scope: "everyone" }),
+      env,
+      ["settings"],
+    )
+    expect(response.status).toBe(400)
   })
 
   it("disables a revoked feed token", async () => {

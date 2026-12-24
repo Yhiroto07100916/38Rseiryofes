@@ -5,6 +5,8 @@ type CalendarSyncSettings = {
   include_tasks: boolean
   include_submissions: boolean
   include_completed_tasks: boolean
+  task_sync_scope: "all" | "assigned"
+  submission_sync_scope: "all" | "assigned"
   has_token: boolean
 }
 
@@ -22,6 +24,8 @@ const settings = ref<CalendarSyncSettings>({
   include_tasks: true,
   include_submissions: false,
   include_completed_tasks: false,
+  task_sync_scope: "assigned",
+  submission_sync_scope: "assigned",
   has_token: false,
 })
 
@@ -155,16 +159,42 @@ onMounted(loadSettings)
           <v-switch
             v-model="settings.include_tasks"
             color="primary"
-            label="自分が担当するタスクの期限"
+            label="タスクの期限"
             :disabled="!settings.enabled"
             hide-details
+          />
+          <v-select
+            v-model="settings.task_sync_scope"
+            :items="[
+              { title: 'すべてのタスク', value: 'all' },
+              { title: '自分が担当するタスクだけ', value: 'assigned' },
+            ]"
+            label="タスクの同期範囲"
+            variant="outlined"
+            density="comfortable"
+            :disabled="!settings.enabled || !settings.include_tasks"
+            hide-details
+            class="mt-2 mb-4"
           />
           <v-switch
             v-model="settings.include_submissions"
             color="primary"
-            label="自分の役割に割り当てられた提出物の期限"
+            label="提出物の期限"
             :disabled="!settings.enabled"
             hide-details
+          />
+          <v-select
+            v-model="settings.submission_sync_scope"
+            :items="[
+              { title: 'すべての提出物', value: 'all' },
+              { title: '自分の役割に割り当てられた提出物だけ', value: 'assigned' },
+            ]"
+            label="提出物の同期範囲"
+            variant="outlined"
+            density="comfortable"
+            :disabled="!settings.enabled || !settings.include_submissions"
+            hide-details
+            class="mt-2 mb-4"
           />
           <v-switch
             v-model="settings.include_completed_tasks"
