@@ -467,6 +467,10 @@
                       <div v-if="message.operation_proposal.current_rationale !== message.operation_proposal.target_rationale">理由を変更</div>
                       <div v-if="message.operation_proposal.current_decision_maker !== message.operation_proposal.target_decision_maker">決定者を変更</div>
                       <div v-if="message.operation_proposal.current_meeting_name !== message.operation_proposal.target_meeting_name">会議名を変更</div>
+                      <div v-if="message.operation_proposal.current_minute_id !== message.operation_proposal.target_minute_id">関連議事録を変更</div>
+                      <div v-if="message.operation_proposal.current_survey_id !== message.operation_proposal.target_survey_id">関連アンケートを変更</div>
+                      <div v-if="JSON.stringify(message.operation_proposal.current_task_ids) !== JSON.stringify(message.operation_proposal.target_task_ids)">関連タスク {{ message.operation_proposal.current_task_ids.length }}件 → {{ message.operation_proposal.target_task_ids.length }}件</div>
+                      <div v-if="JSON.stringify(message.operation_proposal.current_file_ids) !== JSON.stringify(message.operation_proposal.target_file_ids)">関連ファイル {{ message.operation_proposal.current_file_ids.length }}件 → {{ message.operation_proposal.target_file_ids.length }}件</div>
                     </div>
                     <div v-if="message.operation_proposal.type === 'accounting.receipt.update'" class="text-caption text-medium-emphasis mt-1">
                       <div>店舗：{{ message.operation_proposal.current_store_name }} → {{ message.operation_proposal.target_store_name }}</div>
@@ -913,6 +917,14 @@ type AiOperationProposal =
       target_decision_maker: string | null
       current_meeting_name: string | null
       target_meeting_name: string | null
+      current_minute_id: string | null
+      target_minute_id: string | null
+      current_survey_id: string | null
+      target_survey_id: string | null
+      current_task_ids: string[]
+      target_task_ids: string[]
+      current_file_ids: string[]
+      target_file_ids: string[]
       reason: string
     }
   | {
@@ -1841,6 +1853,10 @@ async function createOperationFromMessage(message: AiMessage) {
           decided_at: proposal.target_decided_at,
           decision_maker: proposal.target_decision_maker,
           meeting_name: proposal.target_meeting_name,
+          minute_id: proposal.target_minute_id,
+          survey_id: proposal.target_survey_id,
+          task_ids: proposal.target_task_ids,
+          file_ids: proposal.target_file_ids,
         } : proposal.type === 'decision.delete' ? {
           decision_id: proposal.decision_id,
         } : proposal.type === 'decision.create' ? {
