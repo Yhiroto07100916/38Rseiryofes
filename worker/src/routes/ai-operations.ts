@@ -1001,11 +1001,11 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
         const row = await env.DB.prepare("SELECT id FROM surveys WHERE id = ?").bind(surveyId).first()
         if (!row) return jsonError("Survey is unavailable", 400)
       }
-      const taskLinks = await env.DB.prepare("SELECT task_id FROM decision_tasks WHERE decision_id = ? ORDER BY task_id").bind(decisionId).all<{ task_id: string }>()
-      const fileLinks = await env.DB.prepare("SELECT file_id FROM decision_files WHERE decision_id = ? ORDER BY file_id").bind(decisionId).all<{ file_id: string }>()
-      const targetTaskIds = taskIds ?? taskLinks.results.map(item => item.task_id)
-      const targetFileIds = fileIds ?? fileLinks.results.map(item => item.file_id)
-      const associationsChanged = JSON.stringify(targetTaskIds) !== JSON.stringify(taskLinks.results.map(item => item.task_id)) || JSON.stringify(targetFileIds) !== JSON.stringify(fileLinks.results.map(item => item.file_id)) || minuteId !== current.minute_id || surveyId !== current.survey_id
+      const currentTaskLinks = await env.DB.prepare("SELECT task_id FROM decision_tasks WHERE decision_id = ? ORDER BY task_id").bind(decisionId).all<{ task_id: string }>()
+      const currentFileLinks = await env.DB.prepare("SELECT file_id FROM decision_files WHERE decision_id = ? ORDER BY file_id").bind(decisionId).all<{ file_id: string }>()
+      const targetTaskIds = taskIds ?? currentTaskLinks.results.map(item => item.task_id)
+      const targetFileIds = fileIds ?? currentFileLinks.results.map(item => item.file_id)
+      const associationsChanged = JSON.stringify(targetTaskIds) !== JSON.stringify(currentTaskLinks.results.map(item => item.task_id)) || JSON.stringify(targetFileIds) !== JSON.stringify(currentFileLinks.results.map(item => item.file_id)) || minuteId !== current.minute_id || surveyId !== current.survey_id
       if (!associationsChanged && title === current.title && content === current.content && rationale === current.rationale && decidedAt === current.decided_at && decisionMaker === current.decision_maker && meetingName === current.meeting_name) return jsonError("No decision changes supplied", 400)
       payload = { title, content, rationale, decided_at: decidedAt, decision_maker: decisionMaker, meeting_name: meetingName, task_ids: targetTaskIds, file_ids: targetFileIds, minute_id: minuteId, survey_id: surveyId }
     }
