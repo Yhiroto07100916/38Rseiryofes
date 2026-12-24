@@ -1187,8 +1187,14 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     const purchasedAt = payload.purchased_at
     const storeName = payload.store_name
     const description = payload.description
+    const paymentMethod = payload.payment_method
+    const paidByUserId = payload.paid_by_user_id
+    const reimbursementId = payload.reimbursement_id
     const items = payload.items
-    if (typeof purchasedAt !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(purchasedAt) || !Number.isFinite(Date.parse(purchasedAt)) || new Date(Date.parse(purchasedAt)).toISOString().slice(0, 10) !== purchasedAt || typeof storeName !== "string" || !storeName.trim() || storeName.length > 200 || !(description === null || (typeof description === "string" && description.length <= 2000)) || payload.payment_method !== "budget" || payload.paid_by_user_id !== null || !Array.isArray(items) || items.length < 1 || items.length > 50 || !("current_budget_id" in expected)) return failOperation(env, userId, operation.id, "Stored receipt creation payload is invalid")
+    const validPayment = paymentMethod === "budget"
+      ? paidByUserId === null && reimbursementId === null
+      : paymentMethod === "advance" && paidByUserId === operation.user_id && typeof reimbursementId === "string" && reimbursementId.length > 0
+    if (typeof purchasedAt !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(purchasedAt) || !Number.isFinite(Date.parse(purchasedAt)) || new Date(Date.parse(purchasedAt)).toISOString().slice(0, 10) !== purchasedAt || typeof storeName !== "string" || !storeName.trim() || storeName.length > 200 || !(description === null || (typeof description === "string" && description.length <= 2000)) || !validPayment || !Array.isArray(items) || items.length < 1 || items.length > 50 || !("current_budget_id" in expected)) return failOperation(env, userId, operation.id, "Stored receipt creation payload is invalid")
     const currentBudget = await env.DB.prepare("SELECT id FROM budgets ORDER BY updated_at DESC, id DESC LIMIT 1").first<{ id: string }>()
     if ((currentBudget?.id ?? null) !== expected.current_budget_id) return failOperation(env, userId, operation.id, "Current budget changed after proposal; create a new proposal", 409)
     const parsedItems: Array<{ budget_item_id: string | null; name: string; unit_price: number; quantity: number; discount_rate: number; tax_rate: number; price_type: string; amount: number }> = []
@@ -1205,13 +1211,20 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     }
     const totalAmount = parsedItems.reduce((sum, item) => sum + item.amount, 0)
     const at = new Date().toISOString()
-    result = { receipt_id: operation.resource_id, store_name: storeName, purchased_at: purchasedAt, total_amount: totalAmount }
-    const statements: D1PreparedStatement[] = [env.DB.prepare("INSERT INTO receipts (id, purchased_at, store_name, total_amount, payment_method, paid_by_user_id, description, created_by, created_at, updated_at) SELECT ?, ?, ?, ?, 'budget', NULL, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved') AND NOT EXISTS (SELECT 1 FROM receipts WHERE id = ?)").bind(operation.resource_id, purchasedAt, storeName, totalAmount, description, operation.user_id, at, at, operation.id, operation.resource_id)]
+    result = { receipt_id: operation.resource_id, store_name: storeName, purchased_at: purchasedAt, total_amount: totalAmount, payment_method: paymentMethod, reimbursement_id: reimbursementId }
+    const statements: D1PreparedStatement[] = [env.DB.prepare("INSERT INTO receipts (id, purchased_at, store_name, total_amount, payment_method, paid_by_user_id, description, created_by, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved') AND NOT EXISTS (SELECT 1 FROM receipts WHERE id = ?)").bind(operation.resource_id, purchasedAt, storeName, totalAmount, paymentMethod, paidByUserId, description, operation.user_id, at, at, operation.id, operation.resource_id)]
     for (const item of parsedItems) statements.push(env.DB.prepare("INSERT INTO receipt_items (id, receipt_id, budget_item_id, name, unit_price, quantity, discount_rate, tax_rate, price_type, amount, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(crypto.randomUUID(), operation.resource_id, item.budget_item_id, item.name, item.unit_price, item.quantity, item.discount_rate, item.tax_rate, item.price_type, item.amount, at, at, operation.id))
-    statements.push(env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM receipts WHERE id = ?)").bind(at, JSON.stringify(result), operation.id, operation.resource_id))
+    if (paymentMethod === "advance" && typeof reimbursementId === "string") statements.push(env.DB.prepare("INSERT INTO receipt_reimbursements (id, receipt_id, user_id, amount, status, created_at, updated_at) SELECT ?, ?, ?, ?, 'pending', ?, ? WHERE EXISTS (SELECT 1 FROM receipts WHERE id = ? AND payment_method = 'advance' AND paid_by_user_id = ?) AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(reimbursementId, operation.resource_id, operation.user_id, totalAmount, at, at, operation.resource_id, operation.user_id, operation.id))
+    statements.push(env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM receipts WHERE id = ?) AND (? IS NULL OR EXISTS (SELECT 1 FROM receipt_reimbursements WHERE id = ? AND receipt_id = ?))").bind(at, JSON.stringify(result), operation.id, operation.resource_id, reimbursementId, reimbursementId, operation.resource_id))
     statements.push(env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id))
     const commit = await env.DB.batch(statements)
     if (commit.some((item, index) => index < statements.length - 2 && item.meta.changes !== 1) || commit[statements.length - 2]?.meta.changes !== 1 || commit[statements.length - 1]?.meta.changes !== 1) return failOperation(env, userId, operation.id, "Receipt could not be created", 409)
+    if (paymentMethod === "advance" && typeof reimbursementId === "string") {
+      try {
+        const recipientUserIds = await getUsersWithPermission(env, "accounting.approve")
+        await createNotificationsForUsers(env, { recipientUserIds, eventKey: "accounting.reimbursement_requested", category: "accounting", title: "新しい返金申請があります", body: "返金申請：" + totalAmount.toLocaleString("ja-JP") + "円", targetUrl: "/accounting?tab=reimbursements&open=" + encodeURIComponent(reimbursementId), requiredPermission: "accounting.approve", actorUserId: operation.user_id, entityType: "reimbursement", entityId: reimbursementId, dedupeKey: "accounting.reimbursement_requested:" + reimbursementId })
+      } catch (notificationError) { console.error("Failed to create AI reimbursement request notifications:", notificationError) }
+    }
   } else if (operation.operation_type === "script.block.update") {
     const expectedScriptId = expected.script_id
     const expectedSceneId = expected.scene_id
