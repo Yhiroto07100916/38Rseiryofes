@@ -975,8 +975,39 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       const decidedAt = body.decided_at === undefined ? current.decided_at : typeof body.decided_at === "string" ? body.decided_at : ""
       const decisionMaker = body.decision_maker === undefined ? current.decision_maker : body.decision_maker === null ? null : typeof body.decision_maker === "string" ? body.decision_maker.trim() || null : undefined
       const meetingName = body.meeting_name === undefined ? current.meeting_name : body.meeting_name === null ? null : typeof body.meeting_name === "string" ? body.meeting_name.trim() || null : undefined
-      if (!title || title.length > 200 || !content || content.length > 20000 || rationale === undefined || (typeof rationale === "string" && rationale.length > 20000) || !decidedAt || !Number.isFinite(Date.parse(decidedAt)) || decisionMaker === undefined || (typeof decisionMaker === "string" && decisionMaker.length > 100) || meetingName === undefined || (typeof meetingName === "string" && meetingName.length > 200) || (title === current.title && content === current.content && rationale === current.rationale && decidedAt === current.decided_at && decisionMaker === current.decision_maker && meetingName === current.meeting_name)) return jsonError("Invalid decision update fields", 400)
-      payload = { title, content, rationale, decided_at: decidedAt, decision_maker: decisionMaker, meeting_name: meetingName }
+      const minuteId = body.minute_id === undefined ? current.minute_id : body.minute_id === null ? null : typeof body.minute_id === "string" ? body.minute_id : undefined
+      const surveyId = body.survey_id === undefined ? current.survey_id : body.survey_id === null ? null : typeof body.survey_id === "string" ? body.survey_id : undefined
+      if (!title || title.length > 200 || !content || content.length > 20000 || rationale === undefined || (typeof rationale === "string" && rationale.length > 20000) || !decidedAt || !Number.isFinite(Date.parse(decidedAt)) || decisionMaker === undefined || (typeof decisionMaker === "string" && decisionMaker.length > 100) || meetingName === undefined || (typeof meetingName === "string" && meetingName.length > 200) || minuteId === undefined || surveyId === undefined) return jsonError("Invalid decision update fields", 400)
+      const taskIds = body.task_ids === undefined ? null : Array.isArray(body.task_ids) && body.task_ids.every(id => typeof id === "string" && id.trim()) && new Set(body.task_ids).size === body.task_ids.length ? body.task_ids as string[] : undefined
+      const fileIds = body.file_ids === undefined ? null : Array.isArray(body.file_ids) && body.file_ids.every(id => typeof id === "string" && id.trim()) && new Set(body.file_ids).size === body.file_ids.length ? body.file_ids as string[] : undefined
+      if (taskIds === undefined || fileIds === undefined) return jsonError("Invalid decision association ids", 400)
+      if (taskIds !== null && !(await hasPermission(env, userId, "tasks.view"))) return jsonError("tasks.view permission required", 403)
+      if (fileIds !== null && !(await hasPermission(env, userId, "files.view"))) return jsonError("files.view permission required", 403)
+      if (body.minute_id !== undefined && !(await hasPermission(env, userId, "minutes.view"))) return jsonError("minutes.view permission required", 403)
+      if (body.survey_id !== undefined && !(await hasPermission(env, userId, "surveys.view"))) return jsonError("surveys.view permission required", 403)
+      if (taskIds?.length) {
+        const rows = await env.DB.prepare("SELECT id FROM tasks WHERE id IN (" + taskIds.map(() => "?").join(",") + ")").bind(...taskIds).all<{ id: string }>()
+        if (rows.results.length !== taskIds.length) return jsonError("One or more tasks are unavailable", 400)
+      }
+      if (fileIds?.length) {
+        const rows = await env.DB.prepare("SELECT id FROM files WHERE id IN (" + fileIds.map(() => "?").join(",") + ") AND archived_at IS NULL AND (access_scope = 'all' OR uploaded_by = ? OR EXISTS (SELECT 1 FROM file_user_access fua WHERE fua.file_id = files.id AND fua.user_id = ?))").bind(...fileIds, userId, userId).all<{ id: string }>()
+        if (rows.results.length !== fileIds.length) return jsonError("One or more files are unavailable", 400)
+      }
+      if (minuteId !== null && body.minute_id !== undefined) {
+        const row = await env.DB.prepare("SELECT id FROM minutes WHERE id = ?").bind(minuteId).first()
+        if (!row) return jsonError("Minute is unavailable", 400)
+      }
+      if (surveyId !== null && body.survey_id !== undefined) {
+        const row = await env.DB.prepare("SELECT id FROM surveys WHERE id = ?").bind(surveyId).first()
+        if (!row) return jsonError("Survey is unavailable", 400)
+      }
+      const taskLinks = await env.DB.prepare("SELECT task_id FROM decision_tasks WHERE decision_id = ? ORDER BY task_id").bind(decisionId).all<{ task_id: string }>()
+      const fileLinks = await env.DB.prepare("SELECT file_id FROM decision_files WHERE decision_id = ? ORDER BY file_id").bind(decisionId).all<{ file_id: string }>()
+      const targetTaskIds = taskIds ?? taskLinks.results.map(item => item.task_id)
+      const targetFileIds = fileIds ?? fileLinks.results.map(item => item.file_id)
+      const associationsChanged = JSON.stringify(targetTaskIds) !== JSON.stringify(taskLinks.results.map(item => item.task_id)) || JSON.stringify(targetFileIds) !== JSON.stringify(fileLinks.results.map(item => item.file_id)) || minuteId !== current.minute_id || surveyId !== current.survey_id
+      if (!associationsChanged && title === current.title && content === current.content && rationale === current.rationale && decidedAt === current.decided_at && decisionMaker === current.decision_maker && meetingName === current.meeting_name) return jsonError("No decision changes supplied", 400)
+      payload = { title, content, rationale, decided_at: decidedAt, decision_maker: decisionMaker, meeting_name: meetingName, task_ids: targetTaskIds, file_ids: targetFileIds, minute_id: minuteId, survey_id: surveyId }
     }
     const taskLinks = await env.DB.prepare("SELECT task_id FROM decision_tasks WHERE decision_id = ? ORDER BY task_id").bind(decisionId).all<{ task_id: string }>()
     const fileLinks = await env.DB.prepare("SELECT file_id FROM decision_files WHERE decision_id = ? ORDER BY file_id").bind(decisionId).all<{ file_id: string }>()
