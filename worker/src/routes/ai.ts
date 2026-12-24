@@ -3364,6 +3364,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
             ? explicitNewsDeleteId === proposal.news_id ? proposal : null
         : proposal?.type === "submission.status.update"
           ? explicitSubmissionId === proposal.submission_id && explicitSubmissionAction === proposal.action ? proposal : null
+        : proposal?.type === "survey.create"
+          ? isExplicitSurveyCreateIntent(message) ? proposal : null
         : proposal?.type === "decision.create"
           ? isExplicitDecisionCreateIntent(message) ? proposal : null
         : proposal?.type === "minutes.create"
