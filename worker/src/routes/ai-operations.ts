@@ -1327,6 +1327,17 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
   if (operation.operation_type === "decision.update" || operation.operation_type === "decision.delete") {
     if (!(await hasPermission(env, operation.user_id, "decisions.view"))) return failOperation(env, userId, operation.id, "Proposer no longer has decisions.view permission", 403)
   }
+  if (operation.operation_type === "decision.update") {
+    const linkPayload = parseOperationPayload(operation.payload_json)
+    const linkExpected = parseOperationPayload(operation.expected_state_json)
+    const needsTasks = JSON.stringify(linkPayload.task_ids) !== JSON.stringify(linkExpected.task_ids)
+    const needsFiles = JSON.stringify(linkPayload.file_ids) !== JSON.stringify(linkExpected.file_ids)
+    const needsMinutes = linkPayload.minute_id !== linkExpected.minute_id
+    const needsSurveys = linkPayload.survey_id !== linkExpected.survey_id
+    for (const [needed, permission] of [[needsTasks, "tasks.view"], [needsFiles, "files.view"], [needsMinutes, "minutes.view"], [needsSurveys, "surveys.view"]] as Array<[boolean, string]>) {
+      if (needed && (!(await hasPermission(env, operation.user_id, permission)) || !(await hasPermission(env, userId, permission)))) return failOperation(env, userId, operation.id, "Both proposer and approver must retain " + permission + " permission for association changes", 403)
+    }
+  }
 
   let result: Record<string, unknown>
   if (operation.operation_type === "accounting.receipt.update") {
@@ -1828,9 +1839,9 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     const current = await env.DB.prepare("SELECT id, title, content, rationale, decided_at, decision_maker, meeting_name, minute_id, survey_id, created_by, created_at, updated_at FROM decisions WHERE id = ?").bind(operation.resource_id).first<{ id: string; title: string; content: string; rationale: string | null; decided_at: string; decision_maker: string | null; meeting_name: string | null; minute_id: string | null; survey_id: string | null; created_by: string; created_at: string; updated_at: string }>()
     const currentTaskLinks = await env.DB.prepare("SELECT task_id FROM decision_tasks WHERE decision_id = ? ORDER BY task_id").bind(operation.resource_id).all<{ task_id: string }>()
     const currentFileLinks = await env.DB.prepare("SELECT file_id FROM decision_files WHERE decision_id = ? ORDER BY file_id").bind(operation.resource_id).all<{ file_id: string }>()
-    const expectedTaskIds = Array.isArray(expected.task_ids) ? expected.task_ids : []
-    const expectedFileIds = Array.isArray(expected.file_ids) ? expected.file_ids : []
-    if (!current || JSON.stringify(currentTaskLinks.results.map(item => item.task_id)) !== JSON.stringify(expectedTaskIds) || JSON.stringify(currentFileLinks.results.map(item => item.file_id)) !== JSON.stringify(expectedFileIds) || current.title !== expectedTitle || current.content !== expectedContent || current.rationale !== expectedRationale || current.decided_at !== expectedDecidedAt || current.decision_maker !== expectedDecisionMaker || current.meeting_name !== expectedMeetingName || current.minute_id !== expectedMinuteId || current.survey_id !== expectedSurveyId || current.created_by !== expectedCreatedBy || current.created_at !== expectedCreatedAt || current.updated_at !== expectedUpdatedAt) return failOperation(env, userId, operation.id, "Decision changed after proposal; review the latest decision and create a new proposal", 409)
+    const expectedTaskIds = expected.task_ids
+    const expectedFileIds = expected.file_ids
+    if (!Array.isArray(expectedTaskIds) || !expectedTaskIds.every(id => typeof id === "string") || !Array.isArray(expectedFileIds) || !expectedFileIds.every(id => typeof id === "string") || !current || JSON.stringify(currentTaskLinks.results.map(item => item.task_id)) !== JSON.stringify(expectedTaskIds) || JSON.stringify(currentFileLinks.results.map(item => item.file_id)) !== JSON.stringify(expectedFileIds) || current.title !== expectedTitle || current.content !== expectedContent || current.rationale !== expectedRationale || current.decided_at !== expectedDecidedAt || current.decision_maker !== expectedDecisionMaker || current.meeting_name !== expectedMeetingName || current.minute_id !== expectedMinuteId || current.survey_id !== expectedSurveyId || current.created_by !== expectedCreatedBy || current.created_at !== expectedCreatedAt || current.updated_at !== expectedUpdatedAt) return failOperation(env, userId, operation.id, "Decision changed after proposal; review the latest decision and create a new proposal", 409)
     const at = new Date().toISOString()
     if (operation.operation_type === "decision.update") {
       const title = payload.title
