@@ -64,7 +64,7 @@ describe("Personal calendar subscription feed", () => {
     expect(response.status).toBe(401)
   })
 
-  it("issues a private token and returns only the owner's enabled calendar events", async () => {
+  it("issues a private token and publishes class calendar events", async () => {
     const owner = await createUser()
     const other = await createUser()
     await grantPermission(owner.userId, "schedule.view")
@@ -112,7 +112,7 @@ describe("Personal calendar subscription feed", () => {
     expect(feed.status).toBe(200)
     expect(feed.headers.get("Content-Type")).toContain("text/calendar")
     expect(body).toContain("公開予定テスト")
-    expect(body).not.toContain("別ユーザーの予定テスト")
+    expect(body).toContain("別ユーザーの予定テスト")
   })
 
   it("disables a revoked feed token", async () => {
