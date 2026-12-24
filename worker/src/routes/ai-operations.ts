@@ -1775,6 +1775,53 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     return Response.json({ operation: { id: operation.id, status: "executed", result } })
   }
 
+  if (operation.operation_type === "decision.update" || operation.operation_type === "decision.delete") {
+    const expectedId = expected.id
+    const expectedTitle = expected.title
+    const expectedContent = expected.content
+    const expectedRationale = expected.rationale
+    const expectedDecidedAt = expected.decided_at
+    const expectedDecisionMaker = expected.decision_maker
+    const expectedMeetingName = expected.meeting_name
+    const expectedMinuteId = expected.minute_id
+    const expectedSurveyId = expected.survey_id
+    const expectedCreatedBy = expected.created_by
+    const expectedCreatedAt = expected.created_at
+    const expectedUpdatedAt = expected.updated_at
+    if (expectedId !== operation.resource_id || typeof expectedTitle !== "string" || typeof expectedContent !== "string" || !(expectedRationale === null || typeof expectedRationale === "string") || typeof expectedDecidedAt !== "string" || !(expectedDecisionMaker === null || typeof expectedDecisionMaker === "string") || !(expectedMeetingName === null || typeof expectedMeetingName === "string") || !(expectedMinuteId === null || typeof expectedMinuteId === "string") || !(expectedSurveyId === null || typeof expectedSurveyId === "string") || typeof expectedCreatedBy !== "string" || typeof expectedCreatedAt !== "string" || typeof expectedUpdatedAt !== "string") return failOperation(env, userId, operation.id, "Stored decision state is invalid")
+    const current = await env.DB.prepare("SELECT id, title, content, rationale, decided_at, decision_maker, meeting_name, minute_id, survey_id, created_by, created_at, updated_at FROM decisions WHERE id = ?").bind(operation.resource_id).first<{ id: string; title: string; content: string; rationale: string | null; decided_at: string; decision_maker: string | null; meeting_name: string | null; minute_id: string | null; survey_id: string | null; created_by: string; created_at: string; updated_at: string }>()
+    if (!current || current.title !== expectedTitle || current.content !== expectedContent || current.rationale !== expectedRationale || current.decided_at !== expectedDecidedAt || current.decision_maker !== expectedDecisionMaker || current.meeting_name !== expectedMeetingName || current.minute_id !== expectedMinuteId || current.survey_id !== expectedSurveyId || current.created_by !== expectedCreatedBy || current.created_at !== expectedCreatedAt || current.updated_at !== expectedUpdatedAt) return failOperation(env, userId, operation.id, "Decision changed after proposal; review the latest decision and create a new proposal", 409)
+    const at = new Date().toISOString()
+    if (operation.operation_type === "decision.update") {
+      const title = payload.title
+      const content = payload.content
+      const rationale = payload.rationale
+      const decidedAt = payload.decided_at
+      const decisionMaker = payload.decision_maker
+      const meetingName = payload.meeting_name
+      if (typeof title !== "string" || !title.trim() || title.length > 200 || typeof content !== "string" || !content.trim() || content.length > 20000 || !(rationale === null || (typeof rationale === "string" && rationale.length <= 20000)) || typeof decidedAt !== "string" || !Number.isFinite(Date.parse(decidedAt)) || !(decisionMaker === null || (typeof decisionMaker === "string" && decisionMaker.length <= 100)) || !(meetingName === null || (typeof meetingName === "string" && meetingName.length <= 200))) return failOperation(env, userId, operation.id, "Stored decision update payload is invalid")
+      const updated = { ...current, title, content, rationale, decided_at: decidedAt, decision_maker: decisionMaker, meeting_name: meetingName, updated_at: at }
+      result = { decision_id: operation.resource_id, title, updated: true }
+      const commit = await env.DB.batch([
+        env.DB.prepare("UPDATE decisions SET title = ?, content = ?, rationale = ?, decided_at = ?, decision_maker = ?, meeting_name = ?, updated_at = ? WHERE id = ? AND title = ? AND content = ? AND rationale IS ? AND decided_at = ? AND decision_maker IS ? AND meeting_name IS ? AND minute_id IS ? AND survey_id IS ? AND created_by = ? AND created_at = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(title, content, rationale, decidedAt, decisionMaker, meetingName, at, operation.resource_id, expectedTitle, expectedContent, expectedRationale, expectedDecidedAt, expectedDecisionMaker, expectedMeetingName, expectedMinuteId, expectedSurveyId, expectedCreatedBy, expectedCreatedAt, expectedUpdatedAt, operation.id),
+        env.DB.prepare("INSERT INTO decision_history (id, decision_id, original_decision_id, actor_id, action, before_data, after_data) SELECT ?, ?, ?, ?, 'updated', ?, ? WHERE EXISTS (SELECT 1 FROM decisions WHERE id = ? AND updated_at = ?) AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(crypto.randomUUID(), operation.resource_id, operation.resource_id, userId, JSON.stringify(current), JSON.stringify(updated), operation.resource_id, at, operation.id),
+        env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM decisions WHERE id = ? AND updated_at = ?)").bind(at, JSON.stringify(result), operation.id, operation.resource_id, at),
+        env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+      ])
+      if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Decision could not be updated", 409)
+    } else {
+      result = { decision_id: operation.resource_id, title: current.title, deleted: true }
+      const commit = await env.DB.batch([
+        env.DB.prepare("INSERT INTO decision_history (id, decision_id, original_decision_id, actor_id, action, before_data, after_data) SELECT ?, ?, ?, ?, 'deleted', ?, NULL WHERE EXISTS (SELECT 1 FROM decisions WHERE id = ? AND updated_at = ?) AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(crypto.randomUUID(), operation.resource_id, operation.resource_id, userId, JSON.stringify(current), operation.resource_id, expectedUpdatedAt, operation.id),
+        env.DB.prepare("DELETE FROM decisions WHERE id = ? AND title = ? AND content = ? AND rationale IS ? AND decided_at = ? AND decision_maker IS ? AND meeting_name IS ? AND minute_id IS ? AND survey_id IS ? AND created_by = ? AND created_at = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(operation.resource_id, expectedTitle, expectedContent, expectedRationale, expectedDecidedAt, expectedDecisionMaker, expectedMeetingName, expectedMinuteId, expectedSurveyId, expectedCreatedBy, expectedCreatedAt, expectedUpdatedAt, operation.id),
+        env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND NOT EXISTS (SELECT 1 FROM decisions WHERE id = ?)").bind(at, JSON.stringify(result), operation.id, operation.resource_id),
+        env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+      ])
+      if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Decision could not be deleted", 409)
+    }
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
+  }
+
   if (operation.operation_type === "minutes.create") {
     const title = payload.title
     const meetingAt = payload.meeting_at
