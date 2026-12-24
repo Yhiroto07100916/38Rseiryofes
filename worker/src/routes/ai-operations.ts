@@ -730,8 +730,9 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       parentUpdatedAt = parent.updated_at
       const userId = typeof body.user_id === "string" ? body.user_id.trim() : ""
       if (!userId) return jsonError("Cast user_id is required", 400)
-      const user = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(userId).first<{ id: string }>()
+      const user = await env.DB.prepare("SELECT id, name FROM users WHERE id = ?").bind(userId).first<{ id: string; name: string }>()
       if (!user) return jsonError("Cast user not found", 404)
+      if (body.title.trim() !== user.name) return jsonError("Cast user name does not match", 400)
       const existing = await env.DB.prepare("SELECT id FROM script_casts WHERE character_id = ? AND user_id = ?").bind(parentId, userId).first<{ id: string }>()
       if (existing) return jsonError("Cast already assigned", 409)
       const order = await env.DB.prepare("SELECT COALESCE(MAX(cast_order), -1) + 1 AS next_order FROM script_casts WHERE character_id = ?").bind(parentId).first<{ next_order: number }>()
