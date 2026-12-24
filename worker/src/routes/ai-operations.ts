@@ -1322,21 +1322,26 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     }
   } else if (operation.operation_type === "script.structure.create" || operation.operation_type === "script.structure.update" || operation.operation_type === "script.structure.delete") {
     const entityType = operation.operation_type === "script.structure.create" ? payload.entity_type : expected.entity_type
-    if (entityType !== "act" && entityType !== "scene" && entityType !== "character") return failOperation(env, userId, operation.id, "Stored script structure type is invalid")
-    const table = entityType === "act" ? "script_acts" : entityType === "scene" ? "script_scenes" : "script_characters"
-    const titleColumn = entityType === "character" ? "name" : "title"
+    if (entityType !== "act" && entityType !== "scene" && entityType !== "character" && entityType !== "cast") return failOperation(env, userId, operation.id, "Stored script structure type is invalid")
+    const table = entityType === "act" ? "script_acts" : entityType === "scene" ? "script_scenes" : entityType === "character" ? "script_characters" : "script_casts"
+    const entityTimestampColumn = entityType === "cast" ? "created_at" : "updated_at"
     if (operation.operation_type === "script.structure.create") {
       const scriptId = payload.script_id
       const parentId = payload.parent_id
       const title = payload.title
       const description = payload.description
       const sortOrder = payload.sort_order
-      if (expected.entity_must_not_exist !== true || typeof scriptId !== "string" || !(parentId === null || typeof parentId === "string") || (entityType === "scene" ? typeof parentId !== "string" || !parentId : parentId !== null) || typeof title !== "string" || !title.trim() || title.length > 200 || !(description === null || (typeof description === "string" && description.length <= 2000)) || typeof sortOrder !== "number" || !Number.isInteger(sortOrder) || sortOrder < 0 || payload.entity_type !== entityType) return failOperation(env, userId, operation.id, "Stored script structure creation payload is invalid")
+      if (expected.entity_must_not_exist !== true || typeof scriptId !== "string" || !(parentId === null || typeof parentId === "string") || ((entityType === "scene" || entityType === "cast") ? typeof parentId !== "string" || !parentId : parentId !== null) || (entityType === "cast" ? title !== null || typeof payload.user_id !== "string" : typeof title !== "string" || !title.trim() || title.length > 200) || !(description === null || (typeof description === "string" && description.length <= 2000)) || typeof sortOrder !== "number" || !Number.isInteger(sortOrder) || sortOrder < 0 || payload.entity_type !== entityType) return failOperation(env, userId, operation.id, "Stored script structure creation payload is invalid")
       const script = await env.DB.prepare("SELECT id FROM scripts WHERE id = ?").bind(scriptId).first<{ id: string }>()
       if (!script) return failOperation(env, userId, operation.id, "Parent script no longer exists", 409)
       if (entityType === "scene") {
         const parent = await env.DB.prepare("SELECT id, updated_at FROM script_acts WHERE id = ? AND script_id = ?").bind(parentId, scriptId).first<{ id: string; updated_at: string }>()
         if (!parent || parent.updated_at !== expected.parent_updated_at) return failOperation(env, userId, operation.id, "Parent act changed after proposal; create a new proposal", 409)
+      } else if (entityType === "cast") {
+        const parent = await env.DB.prepare("SELECT id, updated_at FROM script_characters WHERE id = ? AND script_id = ?").bind(parentId, scriptId).first<{ id: string; updated_at: string }>()
+        const user = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(payload.user_id).first<{ id: string }>()
+        const duplicate = await env.DB.prepare("SELECT id FROM script_casts WHERE character_id = ? AND user_id = ?").bind(parentId, payload.user_id).first<{ id: string }>()
+        if (!parent || parent.updated_at !== expected.parent_updated_at || !user || duplicate) return failOperation(env, userId, operation.id, "Parent character or cast user changed after proposal; create a new proposal", 409)
       }
       const exists = await env.DB.prepare("SELECT id FROM " + table + " WHERE id = ?").bind(operation.resource_id).first<{ id: string }>()
       if (exists) return failOperation(env, userId, operation.id, "Script structure item already exists", 409)
