@@ -746,7 +746,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     const resourceId = crypto.randomUUID()
     const id = crypto.randomUUID()
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
-    const payload = { entity_type: entityType, script_id: scriptId, parent_id: parentId, title: entityType === "cast" ? null : body.title.trim(), user_id: entityType === "cast" ? String(body.user_id).trim() : null, description: typeof body.description === "string" && body.description.trim() ? body.description.trim() : null, sort_order: sortOrder }
+    const payload = { entity_type: entityType, script_id: scriptId, parent_id: parentId, title: body.title.trim(), user_id: entityType === "cast" ? String(body.user_id).trim() : null, description: typeof body.description === "string" && body.description.trim() ? body.description.trim() : null, sort_order: sortOrder }
     const expected = { entity_must_not_exist: true, parent_updated_at: parentUpdatedAt }
     await env.DB.batch([
       env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, sourceMessageId, operationType, resourceId, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
@@ -773,12 +773,13 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       if (entityType === "cast") {
         const userId = typeof body.user_id === "string" ? body.user_id.trim() : ""
         if (!userId) return jsonError("Cast user_id is required", 400)
-        const user = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(userId).first<{ id: string }>()
+        const user = await env.DB.prepare("SELECT id, name FROM users WHERE id = ?").bind(userId).first<{ id: string; name: string }>()
         if (!user) return jsonError("Cast user not found", 404)
+        if (typeof body.title !== "string" || body.title.trim() !== user.name) return jsonError("Cast user name does not match", 400)
         const duplicate = await env.DB.prepare("SELECT id FROM script_casts WHERE character_id = ? AND user_id = ? AND id <> ?").bind(current.parent_id, userId, entityId).first<{ id: string }>()
         if (duplicate) return jsonError("Cast already assigned", 409)
         if (current.user_id === userId) return jsonError("Cast is already assigned to this user", 409)
-        payload = { user_id: userId }
+        payload = { user_id: userId, title: body.title.trim() }
       } else {
         const title = body.title === undefined ? current.name : typeof body.title === "string" ? body.title.trim() : ""
         const description = body.description === undefined ? current.description : body.description === null ? null : typeof body.description === "string" ? body.description.trim() || null : undefined
@@ -1331,7 +1332,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       const title = payload.title
       const description = payload.description
       const sortOrder = payload.sort_order
-      if (expected.entity_must_not_exist !== true || typeof scriptId !== "string" || !(parentId === null || typeof parentId === "string") || ((entityType === "scene" || entityType === "cast") ? typeof parentId !== "string" || !parentId : parentId !== null) || (entityType === "cast" ? title !== null || typeof payload.user_id !== "string" : typeof title !== "string" || !title.trim() || title.length > 200) || !(description === null || (typeof description === "string" && description.length <= 2000)) || typeof sortOrder !== "number" || !Number.isInteger(sortOrder) || sortOrder < 0 || payload.entity_type !== entityType) return failOperation(env, userId, operation.id, "Stored script structure creation payload is invalid")
+      if (expected.entity_must_not_exist !== true || typeof scriptId !== "string" || !(parentId === null || typeof parentId === "string") || ((entityType === "scene" || entityType === "cast") ? typeof parentId !== "string" || !parentId : parentId !== null) || (typeof title !== "string" || !title.trim() || title.length > 200 || (entityType === "cast" && typeof payload.user_id !== "string")) || !(description === null || (typeof description === "string" && description.length <= 2000)) || typeof sortOrder !== "number" || !Number.isInteger(sortOrder) || sortOrder < 0 || payload.entity_type !== entityType) return failOperation(env, userId, operation.id, "Stored script structure creation payload is invalid")
       const script = await env.DB.prepare("SELECT id FROM scripts WHERE id = ?").bind(scriptId).first<{ id: string }>()
       if (!script) return failOperation(env, userId, operation.id, "Parent script no longer exists", 409)
       if (entityType === "scene") {
@@ -1398,10 +1399,10 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       } else {
         if (entityType === "cast") {
           const targetUserId = payload.user_id
-          const targetUser = typeof targetUserId === "string" ? await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(targetUserId).first<{ id: string }>() : null
+          const targetUser = typeof targetUserId === "string" ? await env.DB.prepare("SELECT id, name FROM users WHERE id = ?").bind(targetUserId).first<{ id: string; name: string }>() : null
           const duplicate = typeof targetUserId === "string" ? await env.DB.prepare("SELECT id FROM script_casts WHERE character_id = ? AND user_id = ? AND id <> ?").bind(parentId, targetUserId, operation.resource_id).first<{ id: string }>() : null
-          if (typeof targetUserId !== "string" || !targetUser || duplicate || targetUserId === expected.user_id || expectedDescription !== null) return failOperation(env, userId, operation.id, "Stored cast update payload is invalid or duplicated")
-          result = { script_id: scriptId, entity_type: entityType, entity_id: operation.resource_id, previous_user_id: expected.user_id, user_id: targetUserId, updated: true }
+          if (typeof targetUserId !== "string" || !targetUser || duplicate || targetUserId === expected.user_id || expectedDescription !== null || payload.title !== targetUser.name) return failOperation(env, userId, operation.id, "Stored cast update payload is invalid or duplicated")
+          result = { script_id: scriptId, entity_type: entityType, entity_id: operation.resource_id, previous_user_id: expected.user_id, user_id: targetUserId, title: targetUser.name, updated: true }
         } else {
           const title = payload.title
           const description = payload.description
