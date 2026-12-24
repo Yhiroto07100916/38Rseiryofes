@@ -73,13 +73,13 @@ describe("Personal calendar subscription feed", () => {
     const otherEventId = crypto.randomUUID()
     eventIds.push(ownerEventId, otherEventId)
     const now = new Date().toISOString()
-    for (const [id, title, userId, startsAt, endsAt, isAllDay] of [
-      [ownerEventId, "公開予定テスト", owner.userId, "2026-12-24T15:00:00.000Z", "2026-12-24T15:00:00.000Z", 1],
-      [otherEventId, "別ユーザーの予定テスト", other.userId, now, null, 0],
-    ] as Array<[string, string, string, string, string | null, number]>) {
+    for (const [id, title, description, userId, startsAt, endsAt, isAllDay] of [
+      [ownerEventId, "公開予定テスト", "説明1\\rX-ALT-DESC:injected", owner.userId, "2026-12-24T15:00:00.000Z", "2026-12-24T15:00:00.000Z", 1],
+      [otherEventId, "別ユーザーの予定テスト", null, other.userId, now, null, 0],
+    ] as Array<[string, string, string | null, string, string, string | null, number]>) {
       await env.DB.prepare(
-        "INSERT INTO calendar_events (id, title, starts_at, ends_at, is_all_day, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      ).bind(id, title, startsAt, endsAt, isAllDay, userId, now, now).run()
+        "INSERT INTO calendar_events (id, title, description, starts_at, ends_at, is_all_day, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ).bind(id, title, description, startsAt, endsAt, isAllDay, userId, now, now).run()
     }
 
     const issued = await handleCalendarSync(
@@ -115,6 +115,8 @@ describe("Personal calendar subscription feed", () => {
     expect(body).toContain("DTSTART;VALUE=DATE:20261225")
     expect(body).toContain("DTEND;VALUE=DATE:20261226")
     expect(body).toContain("別ユーザーの予定テスト")
+    expect(body).toContain("DESCRIPTION:説明1\\\\nX-ALT-DESC\\:injected")
+    expect(body).not.toContain("DESCRIPTION:説明1\\rX-ALT-DESC")
   })
 
   it("disables a revoked feed token", async () => {
