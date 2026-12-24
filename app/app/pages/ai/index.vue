@@ -1399,7 +1399,7 @@ function operationTitle(operation: AiOperation) {
   if (operation.type === 'minutes.update') return typeof operation.payload.title === 'string' ? operation.payload.title : '議事録'
   if (operation.type === 'minutes.delete') return typeof operation.expected_state.title === 'string' ? operation.expected_state.title : '議事録'
   if (operation.type === 'script.structure.create' || operation.type === 'script.structure.update') return typeof operation.payload.title === 'string' ? operation.payload.title : '台本構成'
-  if (operation.type === 'script.structure.delete') return typeof operation.expected_state.title === 'string' ? operation.expected_state.title : '台本構成'
+  if (operation.type === 'script.structure.delete') return typeof operation.expected_state.name === 'string' ? operation.expected_state.name : '台本構成'
   if (operation.type === 'script.block.update') return '台本ブロック'
   if (operation.type === 'script.create' || operation.type === 'script.update') return typeof operation.payload.title === 'string' ? operation.payload.title : '台本'
   if (operation.type === 'script.delete') return typeof operation.expected_state.title === 'string' ? operation.expected_state.title : '台本'
