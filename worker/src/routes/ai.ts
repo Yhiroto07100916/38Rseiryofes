@@ -3072,7 +3072,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       .reverse()
       .map(item => ({ role: item.role, content: item.content.slice(0, 3000) }))
 
-    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks, canDeleteCalendar, canEditCalendar, canUpdateCalendarAttendance, canCreateMinutes, canCreateDecisions, canEditSubmissions, canReviewSubmissions, canEditNews, canDeleteNews, canEditScripts, canEditMinutes, canDeleteMinutes, canCreateAccounting, canApproveAccounting, canEditAccounting, canViewDecisions, canEditDecisions, canDeleteDecisions, canViewTasks, canViewFiles, canViewMinutes, canViewSurveys, canCreateSurveys] = await Promise.all([
+    const [canEditTasks, canAssignTasks, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks, canDeleteCalendar, canEditCalendar, canUpdateCalendarAttendance, canCreateMinutes, canCreateDecisions, canEditSubmissions, canReviewSubmissions, canEditNews, canDeleteNews, canEditScripts, canEditMinutes, canDeleteMinutes, canCreateAccounting, canApproveAccounting, canEditAccounting, canViewDecisions, canEditDecisions, canDeleteDecisions, canViewTasks, canViewFiles, canViewMinutes, canViewSurveys, canCreateSurveys, canDeleteSurveys, canArchiveFiles, canRestoreFiles] = await Promise.all([
       hasPermission(env, userId, "tasks.edit"),
       hasPermission(env, userId, "tasks.assign"),
       hasPermission(env, userId, "schedule.create"),
