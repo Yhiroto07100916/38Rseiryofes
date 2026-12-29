@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "decision.update" | "decision.delete" | "survey.create" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "decision.update" | "decision.delete" | "survey.create" | "survey.delete" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -244,6 +244,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "decision.update" &&
       operationType !== "decision.delete" &&
       operationType !== "survey.create" &&
+      operationType !== "survey.delete" &&
       operationType !== "minutes.create" &&
       operationType !== "minutes.update" &&
       operationType !== "minutes.delete" &&
@@ -276,6 +277,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       : operationType === "decision.update" ? "decisions.edit"
       : operationType === "decision.delete" ? "decisions.delete"
       : operationType === "survey.create" ? "surveys.create"
+      : operationType === "survey.delete" ? "surveys.delete"
       : operationType === "minutes.create" ? "minutes.create"
       : operationType === "submission.status.update" ? submissionOperationPermission(body.action) ?? "submissions.edit"
       : operationType === "news.update" ? "news.edit"
@@ -1025,6 +1027,22 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     return Response.json({ operation: { id, type: operationType, resource_id: decisionId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
   }
 
+  if (operationType === "survey.delete") {
+    if (!(await hasPermission(env, userId, "surveys.delete"))) return jsonError("surveys.delete permission required", 403)
+    if (typeof body.survey_id !== "string" || !body.survey_id.trim()) return jsonError("survey_id is required", 400)
+    const survey = await env.DB.prepare("SELECT id, title, status, updated_at, (SELECT COUNT(*) FROM survey_responses sr WHERE sr.survey_id = surveys.id) AS response_count, (SELECT COUNT(*) FROM survey_participation sp WHERE sp.survey_id = surveys.id) AS participation_count FROM surveys WHERE id = ?").bind(body.survey_id).first<{ id: string; title: string; status: string; updated_at: string; response_count: number; participation_count: number }>()
+    if (!survey) return jsonError("Survey not found", 404)
+    if (survey.status !== "draft" || survey.response_count !== 0 || survey.participation_count !== 0) return jsonError("Only unused draft surveys can be deleted by AI", 409)
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    const expected = { title: survey.title, status: survey.status, updated_at: survey.updated_at, response_count: survey.response_count, participation_count: survey.participation_count }
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, sourceMessageId, operationType, survey.id, "{}", JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ survey_id: survey.id, title: survey.title, status: survey.status, expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: survey.id, payload: {}, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
   if (operationType === "survey.create") {
     if (!(await hasPermission(env, userId, "surveys.create"))) return jsonError("surveys.create permission required", 403)
     const title = typeof body.title === "string" ? body.title.trim() : ""
@@ -1227,6 +1245,8 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
               ? "decisions.delete"
             : operation.operation_type === "survey.create"
               ? "surveys.create"
+            : operation.operation_type === "survey.delete"
+              ? "surveys.delete"
             : operation.operation_type === "minutes.create"
               ? "minutes.create"
         : operation.operation_type === "news.create"
@@ -1335,6 +1355,8 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     ? "decisions.delete"
     : operation.operation_type === "survey.create"
     ? "surveys.create"
+    : operation.operation_type === "survey.delete"
+    ? "surveys.delete"
     : operation.operation_type === "minutes.create"
     ? "minutes.create"
     : operation.operation_type === "calendar.attendance.update"
@@ -1922,6 +1944,21 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       ])
       if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Decision could not be deleted", 409)
     }
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
+  }
+
+  if (operation.operation_type === "survey.delete") {
+    if (Object.keys(payload).length !== 0 || typeof expected.title !== "string" || expected.status !== "draft" || typeof expected.updated_at !== "string" || expected.response_count !== 0 || expected.participation_count !== 0) return failOperation(env, userId, operation.id, "Stored survey deletion state is invalid")
+    const current = await env.DB.prepare("SELECT id, title, status, updated_at, (SELECT COUNT(*) FROM survey_responses sr WHERE sr.survey_id = surveys.id) AS response_count, (SELECT COUNT(*) FROM survey_participation sp WHERE sp.survey_id = surveys.id) AS participation_count FROM surveys WHERE id = ?").bind(operation.resource_id).first<{ id: string; title: string; status: string; updated_at: string; response_count: number; participation_count: number }>()
+    if (!current || current.title !== expected.title || current.status !== "draft" || current.updated_at !== expected.updated_at || current.response_count !== 0 || current.participation_count !== 0) return failOperation(env, userId, operation.id, "Survey changed or has responses; review the latest survey and create a new proposal", 409)
+    const at = new Date().toISOString()
+    result = { survey_id: current.id, title: current.title, deleted: true }
+    const commit = await env.DB.batch([
+      env.DB.prepare("DELETE FROM surveys WHERE id = ? AND title = ? AND status = 'draft' AND updated_at = ? AND NOT EXISTS (SELECT 1 FROM survey_responses WHERE survey_id = surveys.id) AND NOT EXISTS (SELECT 1 FROM survey_participation WHERE survey_id = surveys.id) AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(current.id, current.title, current.updated_at, operation.id),
+      env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND NOT EXISTS (SELECT 1 FROM surveys WHERE id = ?)").bind(at, JSON.stringify(result), operation.id, current.id),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Survey could not be deleted; refresh and create a new proposal", 409)
     return Response.json({ operation: { id: operation.id, status: "executed", result } })
   }
 
