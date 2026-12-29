@@ -1154,7 +1154,7 @@ export function extractOperationProposal(
   explicitScriptStructureAction: "update" | "delete" | null = null,
   canCreateSurveys = false,
   canDeleteSurveys = false,
-  allowedSurveys: Array<{ id: string; title: string; status: string; updated_at: string; response_count: number }> = [],
+  allowedSurveys: Array<{ id: string; title: string; status: string; updated_at: string; response_count: number; participation_count: number }> = [],
   explicitSurveyDeleteId: string | null = null,
   canViewTasks = false,
   canViewFiles = false,
@@ -1471,7 +1471,7 @@ export function extractOperationProposal(
     if (parsed.type === "survey.delete") {
       if (!canDeleteSurveys || typeof parsed.survey_id !== "string" || parsed.survey_id !== explicitSurveyDeleteId) return { answer: cleanAnswer, proposal: null }
       const survey = allowedSurveys.find(item => item.id === parsed.survey_id)
-      if (!survey || survey.status !== "draft" || survey.response_count > 0) return { answer: cleanAnswer, proposal: null }
+      if (!survey || survey.status !== "draft" || survey.response_count > 0 || survey.participation_count > 0) return { answer: cleanAnswer, proposal: null }
       return { answer: cleanAnswer, proposal: { type: "survey.delete", survey_id: survey.id, survey_title: survey.title, reason } }
     }
     if (parsed.type === "survey.create") {
@@ -3178,7 +3178,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const allowedDecisionFiles = canViewFiles ? (await env.DB.prepare("SELECT id, original_name AS title FROM files WHERE archived_at IS NULL AND (access_scope = 'all' OR uploaded_by = ? OR EXISTS (SELECT 1 FROM file_user_access fua WHERE fua.file_id = files.id AND fua.user_id = ?)) ORDER BY original_name, id LIMIT 40").bind(userId, userId).all<{ id: string; title: string }>()).results : []
     const allowedDecisionMinutes = canViewMinutes ? (await env.DB.prepare("SELECT id, title FROM minutes ORDER BY meeting_at DESC LIMIT 20").all<{ id: string; title: string }>()).results : []
     const allowedDecisionSurveys = canViewSurveys ? (await env.DB.prepare("SELECT id, title FROM surveys ORDER BY created_at DESC LIMIT 20").all<{ id: string; title: string }>()).results : []
-    const allowedSurveys = canViewSurveys && canDeleteSurveys ? (await env.DB.prepare("SELECT s.id, s.title, s.status, s.updated_at, (SELECT COUNT(*) FROM survey_responses sr WHERE sr.survey_id = s.id) AS response_count FROM surveys s ORDER BY s.created_at DESC LIMIT 40").all<{ id: string; title: string; status: string; updated_at: string; response_count: number }>()).results : []
+    const allowedSurveys = canViewSurveys && canDeleteSurveys ? (await env.DB.prepare("SELECT s.id, s.title, s.status, s.updated_at, (SELECT COUNT(*) FROM survey_responses sr WHERE sr.survey_id = s.id) AS response_count, (SELECT COUNT(*) FROM survey_participation sp WHERE sp.survey_id = s.id) AS participation_count FROM surveys s ORDER BY s.created_at DESC LIMIT 40").all<{ id: string; title: string; status: string; updated_at: string; response_count: number; participation_count: number }>()).results : []
     const namedSurveyDeleteMatches = allowedSurveys.filter(survey => survey.title.trim().length >= 2 && message.includes(survey.title) && /アンケート|調査/.test(message))
     const explicitSurveyDeleteId = /削除して|消して|取り消して/.test(message) && !/方法|やり方|どうすれば|どうやって|教えて|可能|できる/.test(message) && namedSurveyDeleteMatches.length === 1 ? namedSurveyDeleteMatches[0].id : null
     const allowedScripts = canEditScripts
@@ -3396,6 +3396,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
             ? explicitNewsDeleteId === proposal.news_id ? proposal : null
         : proposal?.type === "submission.status.update"
           ? explicitSubmissionId === proposal.submission_id && explicitSubmissionAction === proposal.action ? proposal : null
+        : proposal?.type === "survey.delete"
+          ? explicitSurveyDeleteId === proposal.survey_id ? proposal : null
         : proposal?.type === "survey.create"
           ? isExplicitSurveyCreateIntent(message) ? proposal : null
         : proposal?.type === "decision.create"
