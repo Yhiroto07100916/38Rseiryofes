@@ -1502,7 +1502,7 @@ function taskTitle(taskId: string) {
 }
 
 function operationTitle(operation: AiOperation) {
-  if (operation.type === 'file.rename') return typeof operation.expected_state.original_name === 'string' ? operation.expected_state.original_name : 'ファイル'
+  if (operation.type === 'file.rename' || operation.type === 'file.move') return typeof operation.expected_state.original_name === 'string' ? operation.expected_state.original_name : 'ファイル'
   if (operation.type === 'file.archive' || operation.type === 'file.restore') return typeof operation.expected_state.original_name === 'string' ? operation.expected_state.original_name : 'ファイル'
   if (operation.type === 'survey.delete') return typeof operation.expected_state.title === 'string' ? operation.expected_state.title : 'アンケート'
   if (operation.type === 'survey.create') return typeof operation.payload.title === 'string' ? operation.payload.title : 'アンケート'
