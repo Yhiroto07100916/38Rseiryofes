@@ -222,6 +222,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     decision_id?: unknown
     source_message_id?: unknown
     target_name?: unknown
+    folder_id?: unknown
   }
   try {
     body = await request.json()
