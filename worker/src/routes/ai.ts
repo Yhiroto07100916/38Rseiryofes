@@ -1249,6 +1249,8 @@ export function extractOperationProposal(
       decision_id?: unknown
       survey_id?: unknown
       file_id?: unknown
+      target_name?: unknown
+      folder_id?: unknown
       action?: unknown
       response_type?: unknown
       is_anonymous?: unknown
