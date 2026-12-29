@@ -3428,6 +3428,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
           ? explicitSubmissionId === proposal.submission_id && explicitSubmissionAction === proposal.action ? proposal : null
         : proposal?.type === "survey.delete"
           ? explicitSurveyDeleteId === proposal.survey_id ? proposal : null
+        : proposal?.type === "file.archive" || proposal?.type === "file.restore"
+          ? explicitFileId === proposal.file_id && explicitFileAction === proposal.action ? proposal : null
         : proposal?.type === "survey.create"
           ? isExplicitSurveyCreateIntent(message) ? proposal : null
         : proposal?.type === "decision.create"
