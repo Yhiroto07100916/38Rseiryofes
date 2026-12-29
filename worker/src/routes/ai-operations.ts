@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "decision.update" | "decision.delete" | "survey.create" | "survey.delete" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "decision.update" | "decision.delete" | "survey.create" | "survey.delete" | "file.archive" | "file.restore" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -245,6 +245,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "decision.delete" &&
       operationType !== "survey.create" &&
       operationType !== "survey.delete" &&
+      operationType !== "file.archive" &&
+      operationType !== "file.restore" &&
       operationType !== "minutes.create" &&
       operationType !== "minutes.update" &&
       operationType !== "minutes.delete" &&
@@ -278,6 +280,8 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       : operationType === "decision.delete" ? "decisions.delete"
       : operationType === "survey.create" ? "surveys.create"
       : operationType === "survey.delete" ? "surveys.delete"
+      : operationType === "file.archive" ? "files.archive"
+      : operationType === "file.restore" ? "files.restore"
       : operationType === "minutes.create" ? "minutes.create"
       : operationType === "submission.status.update" ? submissionOperationPermission(body.action) ?? "submissions.edit"
       : operationType === "news.update" ? "news.edit"
@@ -1027,6 +1031,26 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     return Response.json({ operation: { id, type: operationType, resource_id: decisionId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
   }
 
+  if (operationType === "file.archive" || operationType === "file.restore") {
+    const action = operationType === "file.archive" ? "archive" : "restore"
+    const permission = action === "archive" ? "files.archive" : "files.restore"
+    if (!(await hasPermission(env, userId, permission)) || !(await hasPermission(env, userId, "files.view"))) return jsonError(permission + " and files.view permissions required", 403)
+    if (typeof body.file_id !== "string" || !body.file_id.trim()) return jsonError("file_id is required", 400)
+    const file = await env.DB.prepare("SELECT f.id, f.original_name, f.object_key, f.category, f.uploaded_by, f.created_at, f.archived_at, f.size, f.access_scope, (SELECT COUNT(*) FROM receipt_files rf WHERE rf.file_id = f.id) AS receipt_links, (SELECT COUNT(*) FROM task_files tf WHERE tf.file_id = f.id) AS task_links, (SELECT COUNT(*) FROM decision_files df WHERE df.file_id = f.id) AS decision_links, (SELECT COUNT(*) FROM submission_record_files sf WHERE sf.file_id = f.id) AS submission_links FROM files f WHERE f.id = ? AND (f.access_scope = 'all' OR f.uploaded_by = ? OR EXISTS (SELECT 1 FROM file_user_access fua WHERE fua.file_id = f.id AND fua.user_id = ?))").bind(body.file_id, userId, userId).first<{ id: string; original_name: string; object_key: string; category: string; uploaded_by: string; created_at: string; archived_at: string | null; size: number; access_scope: string; receipt_links: number; task_links: number; decision_links: number; submission_links: number }>()
+    if (!file) return jsonError("File not found or not accessible", 404)
+    if ((action === "archive" && file.archived_at) || (action === "restore" && !file.archived_at)) return jsonError("File state has already changed", 409)
+    if (file.receipt_links || file.task_links || file.decision_links || file.submission_links) return jsonError("AI archive and restore are limited to files without linked records", 409)
+    const expected = { original_name: file.original_name, object_key: file.object_key, category: file.category, uploaded_by: file.uploaded_by, created_at: file.created_at, archived_at: file.archived_at, size: file.size, access_scope: file.access_scope, receipt_links: file.receipt_links, task_links: file.task_links, decision_links: file.decision_links, submission_links: file.submission_links }
+    const payload = { action }
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, sourceMessageId, operationType, file.id, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ file_id: file.id, file_name: file.original_name, action, expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: file.id, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
   if (operationType === "survey.delete") {
     if (!(await hasPermission(env, userId, "surveys.delete"))) return jsonError("surveys.delete permission required", 403)
     if (typeof body.survey_id !== "string" || !body.survey_id.trim()) return jsonError("survey_id is required", 400)
@@ -1247,6 +1271,10 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
               ? "surveys.create"
             : operation.operation_type === "survey.delete"
               ? "surveys.delete"
+            : operation.operation_type === "file.archive"
+              ? "files.archive"
+            : operation.operation_type === "file.restore"
+              ? "files.restore"
             : operation.operation_type === "minutes.create"
               ? "minutes.create"
         : operation.operation_type === "news.create"
@@ -1358,6 +1386,10 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     ? "surveys.create"
     : operation.operation_type === "survey.delete"
     ? "surveys.delete"
+    : operation.operation_type === "file.archive"
+    ? "files.archive"
+    : operation.operation_type === "file.restore"
+    ? "files.restore"
     : operation.operation_type === "minutes.create"
     ? "minutes.create"
     : operation.operation_type === "calendar.attendance.update"
@@ -1945,6 +1977,26 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       ])
       if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Decision could not be deleted", 409)
     }
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
+  }
+
+  if (operation.operation_type === "file.archive" || operation.operation_type === "file.restore") {
+    const action = operation.operation_type === "file.archive" ? "archive" : "restore"
+    const permission = action === "archive" ? "files.archive" : "files.restore"
+    if (payload.action !== action || Object.keys(expected).length === 0 || typeof expected.original_name !== "string" || typeof expected.object_key !== "string" || typeof expected.uploaded_by !== "string" || typeof expected.created_at !== "string" || typeof expected.size !== "number" || typeof expected.access_scope !== "string" || !(expected.archived_at === null || typeof expected.archived_at === "string") || expected.receipt_links !== 0 || expected.task_links !== 0 || expected.decision_links !== 0 || expected.submission_links !== 0) return failOperation(env, userId, operation.id, "Stored file operation state is invalid")
+    if (!(await hasPermission(env, operation.user_id, "files.view")) || !(await hasPermission(env, operation.user_id, permission))) return failOperation(env, userId, operation.id, "Proposer no longer has required file permissions", 403)
+    const current = await env.DB.prepare("SELECT f.id, f.original_name, f.object_key, f.category, f.uploaded_by, f.created_at, f.archived_at, f.size, f.access_scope, (SELECT COUNT(*) FROM receipt_files rf WHERE rf.file_id = f.id) AS receipt_links, (SELECT COUNT(*) FROM task_files tf WHERE tf.file_id = f.id) AS task_links, (SELECT COUNT(*) FROM decision_files df WHERE df.file_id = f.id) AS decision_links, (SELECT COUNT(*) FROM submission_record_files sf WHERE sf.file_id = f.id) AS submission_links FROM files f WHERE f.id = ? AND (f.access_scope = 'all' OR f.uploaded_by = ? OR EXISTS (SELECT 1 FROM file_user_access fua WHERE fua.file_id = f.id AND fua.user_id = ?))").bind(operation.resource_id, operation.user_id, operation.user_id).first<{ id: string; original_name: string; object_key: string; category: string; uploaded_by: string; created_at: string; archived_at: string | null; size: number; access_scope: string; receipt_links: number; task_links: number; decision_links: number; submission_links: number }>()
+    if (!current || current.original_name !== expected.original_name || current.object_key !== expected.object_key || current.category !== expected.category || current.uploaded_by !== expected.uploaded_by || current.created_at !== expected.created_at || current.size !== expected.size || current.access_scope !== expected.access_scope || current.archived_at !== expected.archived_at || current.receipt_links !== 0 || current.task_links !== 0 || current.decision_links !== 0 || current.submission_links !== 0 || (action === "archive" && current.archived_at) || (action === "restore" && !current.archived_at)) return failOperation(env, userId, operation.id, "File changed or gained linked records; review it and create a new proposal", 409)
+    const at = new Date().toISOString()
+    result = { file_id: current.id, file_name: current.original_name, action }
+    const commit = await env.DB.batch([
+      action === "archive"
+        ? env.DB.prepare("UPDATE files SET archived_at = ?, archived_by = ? WHERE id = ? AND archived_at IS NULL AND original_name = ? AND object_key = ? AND created_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(at, userId, current.id, current.original_name, current.object_key, current.created_at, operation.id)
+        : env.DB.prepare("UPDATE files SET archived_at = NULL, archived_by = NULL WHERE id = ? AND archived_at IS ? AND original_name = ? AND object_key = ? AND created_at = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(current.id, current.archived_at, current.original_name, current.object_key, current.created_at, operation.id),
+      env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM files WHERE id = ? AND " + (action === "archive" ? "archived_at = ?" : "archived_at IS NULL") + ")").bind(...(action === "archive" ? [at, JSON.stringify(result), operation.id, current.id, at] : [at, JSON.stringify(result), operation.id, current.id])),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "File archive or restore failed; refresh and create a new proposal", 409)
     return Response.json({ operation: { id: operation.id, status: "executed", result } })
   }
 
