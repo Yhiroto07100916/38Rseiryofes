@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "decision.update" | "decision.delete" | "survey.create" | "survey.delete" | "file.archive" | "file.restore" | "file.rename" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "decision.update" | "decision.delete" | "survey.create" | "survey.delete" | "file.archive" | "file.restore" | "file.rename" | "file.move" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -249,6 +249,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "file.archive" &&
       operationType !== "file.restore" &&
       operationType !== "file.rename" &&
+      operationType !== "file.move" &&
       operationType !== "minutes.create" &&
       operationType !== "minutes.update" &&
       operationType !== "minutes.delete" &&
@@ -285,6 +286,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       : operationType === "file.archive" ? "files.archive"
       : operationType === "file.restore" ? "files.restore"
       : operationType === "file.rename" ? "files.move"
+      : operationType === "file.move" ? "files.move"
       : operationType === "minutes.create" ? "minutes.create"
       : operationType === "submission.status.update" ? submissionOperationPermission(body.action) ?? "submissions.edit"
       : operationType === "news.update" ? "news.edit"
@@ -1034,6 +1036,26 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     return Response.json({ operation: { id, type: operationType, resource_id: decisionId, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
   }
 
+  if (operationType === "file.move") {
+    if (!(await hasPermission(env, userId, "files.move")) || !(await hasPermission(env, userId, "files.view"))) return jsonError("files.move and files.view permissions required", 403)
+    if (typeof body.file_id !== "string" || !body.file_id.trim() || typeof body.folder_id !== "string" || !body.folder_id.trim()) return jsonError("file_id and folder_id are required", 400)
+    const file = await env.DB.prepare("SELECT f.id, f.original_name, f.object_key, f.category, f.uploaded_by, f.created_at, f.archived_at, f.size, f.access_scope, f.folder_id, (SELECT COUNT(*) FROM receipt_files rf WHERE rf.file_id = f.id) AS receipt_links, (SELECT COUNT(*) FROM task_files tf WHERE tf.file_id = f.id) AS task_links, (SELECT COUNT(*) FROM decision_files df WHERE df.file_id = f.id) AS decision_links, (SELECT COUNT(*) FROM submission_record_files sf WHERE sf.file_id = f.id) AS submission_links FROM files f WHERE f.id = ? AND (f.access_scope = 'all' OR f.uploaded_by = ? OR EXISTS (SELECT 1 FROM file_user_access fua WHERE fua.file_id = f.id AND fua.user_id = ?))").bind(body.file_id, userId, userId).first<{ id: string; original_name: string; object_key: string; category: string; uploaded_by: string; created_at: string; archived_at: string | null; size: number; access_scope: string; folder_id: string | null; receipt_links: number; task_links: number; decision_links: number; submission_links: number }>()
+    if (!file) return jsonError("File not found or not accessible", 404)
+    if (file.archived_at || file.receipt_links || file.task_links || file.decision_links || file.submission_links) return jsonError("Only active files without linked records can be moved by AI", 409)
+    const folder = await env.DB.prepare("SELECT id, name FROM file_folders WHERE id = ? LIMIT 1").bind(body.folder_id).first<{ id: string; name: string }>()
+    if (!folder) return jsonError("Destination folder not found", 404)
+    if (file.folder_id === folder.id) return jsonError("File is already in that folder", 409)
+    const expected = { original_name: file.original_name, object_key: file.object_key, category: file.category, uploaded_by: file.uploaded_by, created_at: file.created_at, archived_at: file.archived_at, size: file.size, access_scope: file.access_scope, folder_id: file.folder_id, receipt_links: 0, task_links: 0, decision_links: 0, submission_links: 0 }
+    const payload = { folder_id: folder.id, folder_name: folder.name }
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, sourceMessageId, operationType, file.id, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ file_id: file.id, file_name: file.original_name, folder_id: folder.id, folder_name: folder.name, expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: file.id, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
   if (operationType === "file.rename") {
     if (!(await hasPermission(env, userId, "files.move")) || !(await hasPermission(env, userId, "files.view"))) return jsonError("files.move and files.view permissions required", 403)
     if (typeof body.file_id !== "string" || !body.file_id.trim() || typeof body.target_name !== "string") return jsonError("file_id and target_name are required", 400)
@@ -1301,7 +1323,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
               ? "files.archive"
             : operation.operation_type === "file.restore"
               ? "files.restore"
-            : operation.operation_type === "file.rename"
+            : operation.operation_type === "file.rename" || operation.operation_type === "file.move"
               ? "files.move"
             : operation.operation_type === "minutes.create"
               ? "minutes.create"
@@ -1345,6 +1367,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       operation.operation_type !== "file.archive" &&
       operation.operation_type !== "file.restore" &&
       operation.operation_type !== "file.rename" &&
+      operation.operation_type !== "file.move" &&
       operation.operation_type !== "accounting.receipt.create" &&
       operation.operation_type !== "accounting.reimbursement.update" &&
       operation.operation_type !== "accounting.receipt.update" &&
@@ -1421,7 +1444,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     ? "files.archive"
     : operation.operation_type === "file.restore"
     ? "files.restore"
-    : operation.operation_type === "file.rename"
+    : operation.operation_type === "file.rename" || operation.operation_type === "file.move"
     ? "files.move"
     : operation.operation_type === "minutes.create"
     ? "minutes.create"
@@ -2010,6 +2033,23 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       ])
       if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Decision could not be deleted", 409)
     }
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
+  }
+
+  if (operation.operation_type === "file.move") {
+    if (typeof payload.folder_id !== "string" || !payload.folder_id || typeof payload.folder_name !== "string" || typeof expected.original_name !== "string" || typeof expected.object_key !== "string" || typeof expected.created_at !== "string" || typeof expected.uploaded_by !== "string" || typeof expected.access_scope !== "string" || !(expected.folder_id === null || typeof expected.folder_id === "string") || expected.archived_at !== null || expected.receipt_links !== 0 || expected.task_links !== 0 || expected.decision_links !== 0 || expected.submission_links !== 0) return failOperation(env, userId, operation.id, "Stored file move state is invalid")
+    if (!(await hasPermission(env, operation.user_id, "files.view")) || !(await hasPermission(env, operation.user_id, "files.move")) || !(await hasPermission(env, userId, "files.view"))) return failOperation(env, userId, operation.id, "Proposer or approver no longer has required file permissions", 403)
+    const current = await env.DB.prepare("SELECT f.id, f.original_name, f.object_key, f.category, f.uploaded_by, f.created_at, f.archived_at, f.size, f.access_scope, f.folder_id, (SELECT COUNT(*) FROM receipt_files rf WHERE rf.file_id = f.id) AS receipt_links, (SELECT COUNT(*) FROM task_files tf WHERE tf.file_id = f.id) AS task_links, (SELECT COUNT(*) FROM decision_files df WHERE df.file_id = f.id) AS decision_links, (SELECT COUNT(*) FROM submission_record_files sf WHERE sf.file_id = f.id) AS submission_links FROM files f WHERE f.id = ? AND (f.access_scope = 'all' OR f.uploaded_by = ? OR EXISTS (SELECT 1 FROM file_user_access fua WHERE fua.file_id = f.id AND fua.user_id = ?)) AND (f.access_scope = 'all' OR f.uploaded_by = ? OR EXISTS (SELECT 1 FROM file_user_access fua2 WHERE fua2.file_id = f.id AND fua2.user_id = ?))").bind(operation.resource_id, operation.user_id, operation.user_id, userId, userId).first<{ id: string; original_name: string; object_key: string; category: string; uploaded_by: string; created_at: string; archived_at: string | null; size: number; access_scope: string; folder_id: string | null; receipt_links: number; task_links: number; decision_links: number; submission_links: number }>()
+    const folder = await env.DB.prepare("SELECT id, name FROM file_folders WHERE id = ? LIMIT 1").bind(payload.folder_id).first<{ id: string; name: string }>()
+    if (!current || !folder || folder.name !== payload.folder_name || current.original_name !== expected.original_name || current.object_key !== expected.object_key || current.category !== expected.category || current.uploaded_by !== expected.uploaded_by || current.created_at !== expected.created_at || current.archived_at !== null || current.size !== expected.size || current.access_scope !== expected.access_scope || current.folder_id !== expected.folder_id || current.receipt_links !== 0 || current.task_links !== 0 || current.decision_links !== 0 || current.submission_links !== 0 || current.folder_id === folder.id) return failOperation(env, userId, operation.id, "File or destination folder changed; review and create a new proposal", 409)
+    const at = new Date().toISOString()
+    result = { file_id: current.id, file_name: current.original_name, folder_id: folder.id, folder_name: folder.name, moved: true }
+    const commit = await env.DB.batch([
+      env.DB.prepare("UPDATE files SET folder_id = ? WHERE id = ? AND folder_id IS ? AND original_name = ? AND object_key = ? AND archived_at IS NULL AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(folder.id, current.id, current.folder_id, current.original_name, current.object_key, operation.id),
+      env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM files WHERE id = ? AND folder_id = ?)").bind(at, JSON.stringify(result), operation.id, current.id, folder.id),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "File move failed; refresh and create a new proposal", 409)
     return Response.json({ operation: { id: operation.id, status: "executed", result } })
   }
 
