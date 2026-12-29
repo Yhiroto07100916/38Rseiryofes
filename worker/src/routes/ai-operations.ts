@@ -1285,6 +1285,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       operation.operation_type !== "decision.create" &&
       operation.operation_type !== "decision.update" &&
       operation.operation_type !== "decision.delete" &&
+      operation.operation_type !== "survey.delete" &&
       operation.operation_type !== "accounting.receipt.create" &&
       operation.operation_type !== "accounting.reimbursement.update" &&
       operation.operation_type !== "accounting.receipt.update" &&
