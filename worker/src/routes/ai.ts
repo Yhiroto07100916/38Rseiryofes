@@ -3359,6 +3359,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
         decision_link_candidates: { tasks: allowedDecisionTasks, files: allowedDecisionFiles, minutes: allowedDecisionMinutes, surveys: allowedDecisionSurveys },
         script_structure: allowedScriptStructure,
         script_cast_users: allowedScriptCastUsers,
+        file_operation_candidates: { files: allowedFiles.map(file => ({ id: file.id, original_name: file.original_name, category: file.category, archived_at: file.archived_at })), folders: allowedFolders },
       }),
     ].join("\n\n")
 
