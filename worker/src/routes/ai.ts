@@ -11,7 +11,7 @@ const VALID_TASK_PRIORITIES = ["low", "medium", "high", "urgent"] as const
 
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = typeof VALID_TASK_PRIORITIES[number]
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "decision.update" | "decision.delete" | "survey.create" | "survey.delete" | "file.archive" | "file.restore" | "file.rename" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "decision.update" | "decision.delete" | "survey.create" | "survey.delete" | "file.archive" | "file.restore" | "file.rename" | "file.move" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete"
 
 export interface AiRoleMemberCandidateRow {
   task_id: string
@@ -84,6 +84,14 @@ type AiOperationProposal =
       type: "survey.delete"
       survey_id: string
       survey_title: string
+      reason: string
+    }
+  | {
+      type: "file.move"
+      file_id: string
+      file_name: string
+      folder_id: string
+      folder_name: string
       reason: string
     }
   | {
@@ -1176,6 +1184,8 @@ export function extractOperationProposal(
   explicitFileAction: "archive" | "restore" | "rename" | null = null,
   explicitFileId: string | null = null,
   explicitFileRenameTarget: string | null = null,
+  allowedFolders: Array<{ id: string; name: string; parent_id: string | null }> = [],
+  explicitFileMoveFolderId: string | null = null,
   allowedSurveys: Array<{ id: string; title: string; status: string; updated_at: string; response_count: number; participation_count: number; decision_link_count: number }> = [],
   explicitSurveyDeleteId: string | null = null,
   canViewTasks = false,
@@ -1491,6 +1501,13 @@ export function extractOperationProposal(
       const decision = allowedDecisions.find(item => item.id === parsed.decision_id)
       if (!decision) return { answer: cleanAnswer, proposal: null }
       return { answer: cleanAnswer, proposal: { type: "decision.delete", decision_id: decision.id, decision_title: decision.title, reason } }
+    }
+    if (parsed.type === "file.move") {
+      if (!canMoveFiles || explicitFileAction !== "move" || typeof parsed.file_id !== "string" || parsed.file_id !== explicitFileId || typeof parsed.folder_id !== "string" || parsed.folder_id !== explicitFileMoveFolderId) return { answer: cleanAnswer, proposal: null }
+      const file = allowedFiles.find(item => item.id === parsed.file_id)
+      const folder = allowedFolders.find(item => item.id === parsed.folder_id)
+      if (!file || !folder || file.archived_at || file.receipt_links > 0 || file.task_links > 0 || file.decision_links > 0 || file.submission_links > 0) return { answer: cleanAnswer, proposal: null }
+      return { answer: cleanAnswer, proposal: { type: "file.move", file_id: file.id, file_name: file.original_name, folder_id: folder.id, folder_name: folder.name, reason } }
     }
     if (parsed.type === "file.rename") {
       if (!canMoveFiles || explicitFileAction !== "rename" || typeof parsed.file_id !== "string" || parsed.file_id !== explicitFileId || typeof parsed.target_name !== "string" || !parsed.target_name.trim() || parsed.target_name.trim().length > 255 || !explicitFileRenameTarget || !message.includes(parsed.target_name.trim())) return { answer: cleanAnswer, proposal: null }
@@ -3226,9 +3243,13 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const namedSurveyDeleteMatches = allowedSurveys.filter(survey => survey.title.trim().length >= 2 && message.includes(survey.title) && /アンケート|調査/.test(message))
     const allowedFiles = canViewFiles && (canArchiveFiles || canRestoreFiles || canMoveFiles) ? (await env.DB.prepare("SELECT f.id, f.original_name, f.object_key, f.category, f.uploaded_by, f.created_at, f.archived_at, f.size, f.access_scope, (SELECT COUNT(*) FROM receipt_files rf WHERE rf.file_id = f.id) AS receipt_links, (SELECT COUNT(*) FROM task_files tf WHERE tf.file_id = f.id) AS task_links, (SELECT COUNT(*) FROM decision_files df WHERE df.file_id = f.id) AS decision_links, (SELECT COUNT(*) FROM submission_record_files sf WHERE sf.file_id = f.id) AS submission_links FROM files f WHERE (f.access_scope = 'all' OR f.uploaded_by = ? OR EXISTS (SELECT 1 FROM file_user_access fua WHERE fua.file_id = f.id AND fua.user_id = ?)) ORDER BY f.created_at DESC LIMIT 100").bind(userId, userId).all<{ id: string; original_name: string; object_key: string; category: string; uploaded_by: string; created_at: string; archived_at: string | null; size: number; access_scope: string; receipt_links: number; task_links: number; decision_links: number; submission_links: number }>()).results : []
     const namedFileMatches = allowedFiles.filter(file => file.original_name.trim().length >= 3 && message.includes(file.original_name))
-    const explicitFileAction = /復元して|元に戻して|復活させて/.test(message) ? "restore" : /アーカイブして|保管して|アーカイブに移して/.test(message) ? "archive" : /名前を.{1,255}(?:に|へ)変更|ファイル名を.{1,255}(?:に|へ)変更|リネームして/.test(message) ? "rename" : null
+    const allowedFolders = canMoveFiles ? (await env.DB.prepare("SELECT id, name, parent_id FROM file_folders ORDER BY name ASC LIMIT 100").all<{ id: string; name: string; parent_id: string | null }>()).results : []
+    const explicitFileAction = /復元して|元に戻して|復活させて/.test(message) ? "restore" : /アーカイブして|保管して|アーカイブに移して/.test(message) ? "archive" : /名前を.{1,255}(?:に|へ)変更|ファイル名を.{1,255}(?:に|へ)変更/.test(message) ? "rename" : /フォルダ(?:へ|に)(?:移動|移して)/.test(message) ? "move" : null
     const explicitFileRenameTarget = explicitFileAction === "rename" ? (message.match(/(?:名前|ファイル名)を\s*[「「"]?(.+?)[」」"]?\s*(?:に|へ)変更/)?.[1]?.trim() ?? null) : null
     const explicitFileId = explicitFileAction && namedFileMatches.length === 1 ? namedFileMatches[0].id : null
+    const explicitFileMoveFolderName = explicitFileAction === "move" ? (message.match(/[「「]?([^「」\s]+)[」」]?フォルダ(?:へ|に)(?:移動|移して)/)?.[1]?.trim() ?? null) : null
+    const matchingFileMoveFolders = explicitFileMoveFolderName ? allowedFolders.filter(folder => folder.name === explicitFileMoveFolderName) : []
+    const explicitFileMoveFolderId = matchingFileMoveFolders.length === 1 ? matchingFileMoveFolders[0].id : null
     const explicitSurveyDeleteId = /削除して|消して|取り消して/.test(message) && !/方法|やり方|どうすれば|どうやって|教えて|可能|できる/.test(message) && namedSurveyDeleteMatches.length === 1 ? namedSurveyDeleteMatches[0].id : null
     const allowedScripts = canEditScripts
       ? (await env.DB.prepare("SELECT id, title, description FROM scripts ORDER BY updated_at DESC LIMIT 10").all<{ id: string; title: string; description: string | null }>()).results
@@ -3272,6 +3293,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
       "購入記録の削除は、店舗名を明示した削除依頼があり、対象が一意な予算払い記録の場合だけ type=accounting.receipt.delete の提案を返してください。立替払いの記録や立替精算に関連する記録は削除対象にしないでください。accounting.edit 権限が必要です。JSON項目は type,receipt_id,reason です。",
       "会計情報は accounting.view 権限がある場合だけ含まれます。budget_amount は予算収入の登録額合計、purchase_amount は購入記録の合計、remaining_budget はその差額であり、銀行残高や現金残高ではありません。立替精算額を購入額に加算せず、精算状態は別に説明してください。予算項目は最大30件の抜粋で、全件と断定しないでください。金額は提示された数値をそのまま使い、会計データを直接作成・変更・削除・支払処理しないでください。利用者が明示した操作は、許可された場合に限り承認提案として提示してください。",
       "あなた自身は読み取り専用であり、データを直接変更できません。会話だけで操作を実行したと主張してはいけません。",
+      "ファイルのフォルダ移動は、既存ファイル名と移動先フォルダ名を明示した場合だけ file.move の <operation_proposal> JSONを返せます。files.move権限が必要で、関連レコードの添付がないファイルだけを対象にします。JSON項目は type,file_id,folder_id,reason です。必ず承認提案として提示してください。",
       "ファイル名の変更は、利用者が既存ファイル名と新しいファイル名を明示し、files.move権限がある場合だけ file.rename の <operation_proposal> JSONを返せます。拡張子は維持し、関連レコードの添付がないファイルだけを対象とします。JSON項目は type,file_id,target_name,reason です。必ず承認提案として提示してください。",
       "ファイルのアーカイブ・復元は、利用者がファイル名を明示し、アーカイブ/復元を明確に依頼した場合だけ file.archive または file.restore の <operation_proposal> JSONを返せます。アーカイブは files.archive、復元は files.restore 権限が必要です。ファイル名の一致が一意で、ファイルに会計・タスク・意思決定・提出物の添付関連がない場合のみ対象としてください。削除や完全消去は行わず、アーカイブ/復元だけを提案します。JSON項目は type,file_id,reason です。必ず承認提案として提示してください。",
       "アンケート削除は、利用者がアンケート名を明示して削除を依頼し、surveys.delete権限があり、対象が未公開の下書きかつ回答0件の場合だけ type=survey.delete の <operation_proposal> JSONを返せます。公開済み・終了済み・回答済みのアンケートは削除対象にせず、利用者に管理画面での確認を案内してください。JSON項目は type,survey_id,reason です。必ず承認提案として提示してください。",
@@ -3403,7 +3425,7 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
     const explicitReceiptDeleteId = isExplicitReceiptDeleteIntent(message) && namedReceiptMatches.length === 1 ? namedReceiptMatches[0].id : null
     const explicitReimbursementStatus = getExplicitReimbursementStatus(message)
     const namedReimbursementMatches = allowedReimbursements.filter(item => item.store_name.trim().length >= 2 && message.includes(item.store_name.trim()))
-    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId, canCreateMinutes, canCreateDecisions, allowedDecisions, canEditDecisions, canDeleteDecisions, explicitDecisionUpdateId, explicitDecisionDeleteId, allowedSubmissions, canEditSubmissions, canReviewSubmissions, explicitSubmissionId, explicitSubmissionAction, allowedNews, canEditNews, canDeleteNews, explicitNewsUpdateId, explicitNewsDeleteId, allowedScripts, canEditScripts, explicitScriptUpdateId, explicitScriptDeleteId, explicitScriptCreate, allowedScriptBlocks, explicitScriptBlockId, allowedMinutes, canEditMinutes, canDeleteMinutes, explicitMinutesUpdateId, explicitMinutesDeleteId, allowedBudgetItems, canCreateAccounting, isExplicitReceiptCreateIntent(message), canEditAccounting, allowedReceiptsWithItems, explicitReceiptUpdateId, allowedReimbursements, canApproveAccounting, namedReimbursementMatches.length === 1 ? namedReimbursementMatches[0].id : null, explicitReimbursementStatus, explicitReceiptDeleteId, allowedScriptStructure, explicitScriptStructureId, explicitScriptStructureCreateType, allowedScriptCastUsers, explicitScriptStructureAction, canCreateSurveys, canDeleteSurveys, canArchiveFiles, canRestoreFiles, canMoveFiles, allowedFiles, explicitFileAction, explicitFileId, explicitFileRenameTarget, allowedSurveys, explicitSurveyDeleteId, canViewTasks, canViewFiles, canViewMinutes, canViewSurveys, decisionTaskLinks.results, decisionFileLinks.results, allowedDecisionTasks, allowedDecisionFiles, allowedDecisionMinutes, allowedDecisionSurveys)
+    const extracted = extractOperationProposal(memoryConflict.answer, allowedProposalTasks, allowedUsers, canCreateCalendar, canCreateTasks, canCreateNews, canDeleteTasks && Boolean(explicitTaskDeleteId), canDeleteCalendar && Boolean(explicitCalendarDeleteId), allowedCalendarEvents, explicitTaskDeleteId, explicitCalendarDeleteId, canEditCalendar && Boolean(explicitCalendarUpdateId), explicitCalendarUpdateId, canUpdateCalendarAttendance && Boolean(explicitCalendarAttendanceId), explicitCalendarAttendanceId, allowedRoles, explicitRoleTargetId, canCreateMinutes, canCreateDecisions, allowedDecisions, canEditDecisions, canDeleteDecisions, explicitDecisionUpdateId, explicitDecisionDeleteId, allowedSubmissions, canEditSubmissions, canReviewSubmissions, explicitSubmissionId, explicitSubmissionAction, allowedNews, canEditNews, canDeleteNews, explicitNewsUpdateId, explicitNewsDeleteId, allowedScripts, canEditScripts, explicitScriptUpdateId, explicitScriptDeleteId, explicitScriptCreate, allowedScriptBlocks, explicitScriptBlockId, allowedMinutes, canEditMinutes, canDeleteMinutes, explicitMinutesUpdateId, explicitMinutesDeleteId, allowedBudgetItems, canCreateAccounting, isExplicitReceiptCreateIntent(message), canEditAccounting, allowedReceiptsWithItems, explicitReceiptUpdateId, allowedReimbursements, canApproveAccounting, namedReimbursementMatches.length === 1 ? namedReimbursementMatches[0].id : null, explicitReimbursementStatus, explicitReceiptDeleteId, allowedScriptStructure, explicitScriptStructureId, explicitScriptStructureCreateType, allowedScriptCastUsers, explicitScriptStructureAction, canCreateSurveys, canDeleteSurveys, canArchiveFiles, canRestoreFiles, canMoveFiles, allowedFiles, explicitFileAction, explicitFileId, explicitFileRenameTarget, allowedFolders, explicitFileMoveFolderId, allowedSurveys, explicitSurveyDeleteId, canViewTasks, canViewFiles, canViewMinutes, canViewSurveys, decisionTaskLinks.results, decisionFileLinks.results, allowedDecisionTasks, allowedDecisionFiles, allowedDecisionMinutes, allowedDecisionSurveys)
     const explicitTargetStatus = getExplicitTaskStatusTarget(message)
     const explicitTaskId = getExplicitTaskTargetId(message, allowedProposalTasks)
     const explicitDeadline = getExplicitTaskDeadlineTarget(message)
@@ -3449,6 +3471,8 @@ async function handleChat(request: Request, env: Env, userId: string): Promise<R
           ? explicitSubmissionId === proposal.submission_id && explicitSubmissionAction === proposal.action ? proposal : null
         : proposal?.type === "survey.delete"
           ? explicitSurveyDeleteId === proposal.survey_id ? proposal : null
+        : proposal?.type === "file.move"
+          ? explicitFileId === proposal.file_id && explicitFileAction === "move" && explicitFileMoveFolderId === proposal.folder_id ? proposal : null
         : proposal?.type === "file.rename"
           ? explicitFileId === proposal.file_id && explicitFileAction === "rename" && explicitFileRenameTarget === proposal.target_name ? proposal : null
         : proposal?.type === "file.archive" || proposal?.type === "file.restore"
