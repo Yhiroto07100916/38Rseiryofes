@@ -1181,7 +1181,7 @@ export function extractOperationProposal(
   canRestoreFiles = false,
   canMoveFiles = false,
   allowedFiles: Array<{ id: string; original_name: string; object_key: string; category: string; uploaded_by: string; created_at: string; archived_at: string | null; size: number; access_scope: string; receipt_links: number; task_links: number; decision_links: number; submission_links: number }> = [],
-  explicitFileAction: "archive" | "restore" | "rename" | null = null,
+  explicitFileAction: "archive" | "restore" | "rename" | "move" | null = null,
   explicitFileId: string | null = null,
   explicitFileRenameTarget: string | null = null,
   allowedFolders: Array<{ id: string; name: string; parent_id: string | null }> = [],
