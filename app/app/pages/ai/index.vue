@@ -445,7 +445,7 @@
                   <v-card-text class="py-3">
                     <div class="d-flex align-center ga-2 mb-2">
                       <v-icon icon="mdi-file-edit-outline" color="primary" />
-                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'script.structure.create' ? '台本構成の追加提案' : message.operation_proposal.type === 'script.structure.update' ? '台本構成の変更提案' : message.operation_proposal.type === 'script.structure.delete' ? '台本構成の削除提案' : message.operation_proposal.type === 'accounting.receipt.delete' ? '購入記録削除の提案' : message.operation_proposal.type === 'accounting.receipt.update' ? '購入記録変更の提案' : message.operation_proposal.type === 'accounting.reimbursement.update' ? '立替精算の状態変更提案' : message.operation_proposal.type === 'accounting.receipt.create' ? '購入記録作成の提案' : message.operation_proposal.type === 'minutes.update' ? '議事録変更の提案' : message.operation_proposal.type === 'minutes.delete' ? '議事録削除の提案' : message.operation_proposal.type === 'script.block.update' ? '台詞・演出の変更提案' : message.operation_proposal.type === 'script.create' ? '台本作成の提案' : message.operation_proposal.type === 'script.update' ? '台本変更の提案' : message.operation_proposal.type === 'script.delete' ? '台本削除の提案' : message.operation_proposal.type === 'news.update' ? 'お知らせ変更の提案' : message.operation_proposal.type === 'news.delete' ? 'お知らせ削除の提案' : message.operation_proposal.type === 'submission.status.update' ? '提出物状態変更の提案' : message.operation_proposal.type === 'decision.update' ? '意思決定変更の提案' : message.operation_proposal.type === 'decision.delete' ? '意思決定削除の提案' : message.operation_proposal.type === 'file.rename' ? 'ファイル名変更の提案' : message.operation_proposal.type === 'file.archive' ? 'ファイルアーカイブの提案' : message.operation_proposal.type === 'file.restore' ? 'ファイル復元の提案' : message.operation_proposal.type === 'survey.delete' ? 'アンケート削除の提案' : message.operation_proposal.type === 'survey.create' ? 'アンケート作成の提案' : message.operation_proposal.type === 'decision.create' ? '意思決定登録の提案' : message.operation_proposal.type === 'minutes.create' ? '議事録作成の提案' : message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : message.operation_proposal.type === 'calendar.attendance.update' ? '自分の出欠変更の提案' : message.operation_proposal.type === 'calendar.event.update' ? 'カレンダー予定変更の提案' : message.operation_proposal.type === 'calendar.event.delete' ? 'カレンダー予定削除の提案' : message.operation_proposal.type === 'news.create' ? 'お知らせ作成の提案' : message.operation_proposal.type === 'task.create' ? 'タスク作成の提案' : message.operation_proposal.type === 'task.delete' ? 'タスク削除の提案' : message.operation_proposal.type === 'task.roles.update' ? '担当ロール変更の提案' : message.operation_proposal.type === 'task.priority.update' ? 'タスク優先度変更の提案' : 'タスク変更の提案' }}</span>
+                      <span class="text-subtitle-2 font-weight-bold">{{ message.operation_proposal.type === 'script.structure.create' ? '台本構成の追加提案' : message.operation_proposal.type === 'script.structure.update' ? '台本構成の変更提案' : message.operation_proposal.type === 'script.structure.delete' ? '台本構成の削除提案' : message.operation_proposal.type === 'accounting.receipt.delete' ? '購入記録削除の提案' : message.operation_proposal.type === 'accounting.receipt.update' ? '購入記録変更の提案' : message.operation_proposal.type === 'accounting.reimbursement.update' ? '立替精算の状態変更提案' : message.operation_proposal.type === 'accounting.receipt.create' ? '購入記録作成の提案' : message.operation_proposal.type === 'minutes.update' ? '議事録変更の提案' : message.operation_proposal.type === 'minutes.delete' ? '議事録削除の提案' : message.operation_proposal.type === 'script.block.update' ? '台詞・演出の変更提案' : message.operation_proposal.type === 'script.create' ? '台本作成の提案' : message.operation_proposal.type === 'script.update' ? '台本変更の提案' : message.operation_proposal.type === 'script.delete' ? '台本削除の提案' : message.operation_proposal.type === 'news.update' ? 'お知らせ変更の提案' : message.operation_proposal.type === 'news.delete' ? 'お知らせ削除の提案' : message.operation_proposal.type === 'submission.status.update' ? '提出物状態変更の提案' : message.operation_proposal.type === 'decision.update' ? '意思決定変更の提案' : message.operation_proposal.type === 'decision.delete' ? '意思決定削除の提案' : message.operation_proposal.type === 'file.move' ? 'ファイル移動の提案' : message.operation_proposal.type === 'file.rename' ? 'ファイル名変更の提案' : message.operation_proposal.type === 'file.archive' ? 'ファイルアーカイブの提案' : message.operation_proposal.type === 'file.restore' ? 'ファイル復元の提案' : message.operation_proposal.type === 'survey.delete' ? 'アンケート削除の提案' : message.operation_proposal.type === 'survey.create' ? 'アンケート作成の提案' : message.operation_proposal.type === 'decision.create' ? '意思決定登録の提案' : message.operation_proposal.type === 'minutes.create' ? '議事録作成の提案' : message.operation_proposal.type === 'calendar.event.create' ? 'カレンダー予定作成の提案' : message.operation_proposal.type === 'calendar.attendance.update' ? '自分の出欠変更の提案' : message.operation_proposal.type === 'calendar.event.update' ? 'カレンダー予定変更の提案' : message.operation_proposal.type === 'calendar.event.delete' ? 'カレンダー予定削除の提案' : message.operation_proposal.type === 'news.create' ? 'お知らせ作成の提案' : message.operation_proposal.type === 'task.create' ? 'タスク作成の提案' : message.operation_proposal.type === 'task.delete' ? 'タスク削除の提案' : message.operation_proposal.type === 'task.roles.update' ? '担当ロール変更の提案' : message.operation_proposal.type === 'task.priority.update' ? 'タスク優先度変更の提案' : 'タスク変更の提案' }}</span>
                       <v-spacer />
                       <v-chip size="x-small" color="info" variant="tonal">承認必須</v-chip>
                     </div>
@@ -940,6 +940,14 @@ type AiOperationProposal =
       reason: string
     }
   | {
+      type: 'file.move'
+      file_id: string
+      file_name: string
+      folder_id: string
+      folder_name: string
+      reason: string
+    }
+  | {
       type: 'file.rename'
       file_id: string
       file_name: string
@@ -1352,7 +1360,7 @@ interface AiAssigneeOption {
 
 interface AiOperation {
   id: string
-  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.roles.update' | 'task.deadline.update' | 'task.priority.update' | 'task.delete' | 'calendar.event.create' | 'calendar.event.update' | 'calendar.event.delete' | 'calendar.attendance.update' | 'decision.create' | 'decision.update' | 'decision.delete' | 'survey.create' | 'survey.delete' | 'file.archive' | 'file.restore' | 'file.rename' | 'minutes.create' | 'minutes.update' | 'minutes.delete' | 'submission.status.update' | 'news.create' | 'news.update' | 'news.delete' | 'script.create' | 'script.update' | 'script.delete' | 'script.block.update' | 'script.structure.create' | 'script.structure.update' | 'script.structure.delete' | 'accounting.receipt.create' | 'accounting.receipt.update' | 'accounting.receipt.delete' | 'accounting.reimbursement.update'
+  type: 'task.create' | 'task.status.update' | 'task.assignees.update' | 'task.roles.update' | 'task.deadline.update' | 'task.priority.update' | 'task.delete' | 'calendar.event.create' | 'calendar.event.update' | 'calendar.event.delete' | 'calendar.attendance.update' | 'decision.create' | 'decision.update' | 'decision.delete' | 'survey.create' | 'survey.delete' | 'file.archive' | 'file.restore' | 'file.rename' | 'file.move' | 'minutes.create' | 'minutes.update' | 'minutes.delete' | 'submission.status.update' | 'news.create' | 'news.update' | 'news.delete' | 'script.create' | 'script.update' | 'script.delete' | 'script.block.update' | 'script.structure.create' | 'script.structure.update' | 'script.structure.delete' | 'accounting.receipt.create' | 'accounting.receipt.update' | 'accounting.receipt.delete' | 'accounting.reimbursement.update'
   task_id: string | null
   resource_id: string
   payload: Record<string, unknown>
@@ -1551,6 +1559,7 @@ function deadlineLabel(value: unknown) {
 function proposalSummary(proposal: AiOperationProposal) {
   if (proposal.type === 'decision.update') return '意思決定の内容を変更します。'
   if (proposal.type === 'decision.delete') return '意思決定を削除します。関連リンクも解除される可能性があります。削除後は元に戻せません。'
+  if (proposal.type === 'file.move') return `「${proposal.file_name}」を「${proposal.folder_name}」フォルダへ移動します。`
   if (proposal.type === 'file.rename') return `ファイル名を「${proposal.file_name}」から「${proposal.target_name}」に変更します。拡張子は維持されます。`
   if (proposal.type === 'file.archive') return '添付・関連付けのないファイルをアーカイブします。ファイル本体は削除されません。'
   if (proposal.type === 'file.restore') return 'アーカイブ済みファイルを復元します。'
@@ -1641,6 +1650,7 @@ function proposalSummary(proposal: AiOperationProposal) {
 }
 
 function operationSummary(operation: AiOperation) {
+  if (operation.type === 'file.move') return 'ファイルをフォルダへ移動'
   if (operation.type === 'file.rename') return 'ファイル名を変更'
   if (operation.type === 'file.archive') return 'ファイルをアーカイブ'
   if (operation.type === 'file.restore') return 'ファイルを復元'
@@ -1897,7 +1907,10 @@ async function createOperationFromMessage(message: AiMessage) {
       method: 'POST',
       body: {
         type: proposal.type,
-        ...(proposal.type === 'file.rename' ? {
+        ...(proposal.type === 'file.move' ? {
+          file_id: proposal.file_id,
+          folder_id: proposal.folder_id,
+        } : proposal.type === 'file.rename' ? {
           file_id: proposal.file_id,
           target_name: proposal.target_name,
         } : proposal.type === 'file.archive' || proposal.type === 'file.restore' ? {
