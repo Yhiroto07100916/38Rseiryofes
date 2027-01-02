@@ -9,9 +9,9 @@ export default defineConfig({
         },
         plugins: [
                 cloudflareTest({
-                        // テストでは本番用の account_id / Preview D1 / AI binding を含まないローカル設定を使う。
+                        // テストでは本番用の account_id / Preview D1 / AI binding を含まないVitest専用ローカル設定を使う。
                         // wrangler.jsonc を使うと Cloudflare の Preview session に接続し、認証エラーになる。
-                        wrangler: { configPath: "./wrangler.local.jsonc" },
+                        wrangler: { configPath: "./wrangler.vitest.jsonc" },
                 }),
         ],
 });

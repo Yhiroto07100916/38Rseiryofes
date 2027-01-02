@@ -65,6 +65,7 @@ const SETTING_RULES: Record<string, {
   feature_settings: { type: "json" },
   notification_settings: { type: "json" },
   operation_settings: { type: "json" },
+  ai_approval_settings: { type: "json" },
   security_settings: { type: "json", critical: true },
   "security.force_logout_all_sessions": { type: "string", critical: true },
 }
@@ -106,6 +107,18 @@ function isValidSettingValue(key: string, value: unknown): boolean {
         typeof enabled === "boolean"
       )
     )
+  }
+  if (key === "ai_approval_settings") {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false
+    const settings = value as Record<string, unknown>
+    const allowedCategories = [
+      "tasks", "calendar", "scripts", "minutes", "ai_analysis", "news",
+      "accounting", "equipment", "attendance", "surveys", "files", "submissions",
+      "decisions", "tool_rental", "wishlist", "milk_collection", "members", "account_admin",
+    ]
+    return Object.keys(settings).length === allowedCategories.length &&
+      allowedCategories.every(category => typeof settings[category] === "boolean") &&
+      Object.keys(settings).every(category => allowedCategories.includes(category))
   }
   if (key === "notification_settings") {
     if (!value || typeof value !== "object" || Array.isArray(value)) return false

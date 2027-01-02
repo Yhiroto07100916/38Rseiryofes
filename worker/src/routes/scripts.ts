@@ -1017,6 +1017,8 @@ export async function handleScripts(
             )
             .run()
 
+          await env.DB.prepare("UPDATE scripts SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(scriptId).run()
+
           return Response.json(
             {
               cast: await env.DB
@@ -1138,6 +1140,8 @@ export async function handleScripts(
           )
         }
 
+        await env.DB.prepare("UPDATE scripts SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(scriptId).run()
+
         return Response.json({
           cast: await env.DB
             .prepare(`
@@ -1171,6 +1175,8 @@ export async function handleScripts(
           `)
           .bind(castId, characterId)
           .run()
+
+        await env.DB.prepare("UPDATE scripts SET updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(scriptId).run()
 
         return new Response(null, { status: 204 })
       }

@@ -22,5 +22,8 @@
       "binding": "FILES_BUCKET",
       "bucket_name": "38r-seiryofes-files"
     }
-  ]
+  ],
+  "ai": {
+    "binding": "AI"
+  }
 }

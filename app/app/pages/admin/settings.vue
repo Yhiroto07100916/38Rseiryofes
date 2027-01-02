@@ -47,6 +47,7 @@ interface SiteSettings {
   login_enabled?: boolean
   require_login?: boolean
   feature_settings: Record<string, FeatureConfig>
+  ai_approval_settings: Record<string, boolean>
   notification_settings: {
     enabled: boolean
     categories: Record<string, boolean>
@@ -105,6 +106,48 @@ const featureOptions = [
   { key: 'milk_collection', title: '牛乳パック回収' },
   { key: 'members', title: 'メンバー管理' },
 ]
+const aiApprovalOptions = [
+  { key: 'tasks', title: 'タスク' },
+  { key: 'calendar', title: 'カレンダー' },
+  { key: 'scripts', title: '台本' },
+  { key: 'minutes', title: '議事録' },
+  { key: 'ai_analysis', title: 'AIによる分析・提案' },
+  { key: 'news', title: 'お知らせ' },
+  { key: 'accounting', title: '会計' },
+  { key: 'equipment', title: '備品・小道具' },
+  { key: 'attendance', title: '出欠' },
+  { key: 'surveys', title: 'アンケート' },
+  { key: 'files', title: 'ファイル' },
+  { key: 'submissions', title: '提出物' },
+  { key: 'decisions', title: '意思決定' },
+  { key: 'tool_rental', title: '工具貸出' },
+  { key: 'wishlist', title: 'ほしい物リスト' },
+  { key: 'milk_collection', title: '牛乳パック回収' },
+  { key: 'members', title: 'メンバー管理' },
+  { key: 'account_admin', title: 'アカウント管理' },
+]
+function defaultAiApprovalSettings(): Record<string, boolean> {
+  return {
+  tasks: false,
+  calendar: false,
+  scripts: false,
+  minutes: false,
+  ai_analysis: false,
+  news: true,
+  accounting: true,
+  equipment: true,
+  attendance: true,
+  surveys: true,
+  files: true,
+  submissions: true,
+  decisions: true,
+  tool_rental: true,
+  wishlist: true,
+  milk_collection: true,
+  members: true,
+  account_admin: true,
+}
+}
 const deadlineReminderOptions = [
   { minutes: 10080, title: '7日前' },
   { minutes: 4320, title: '3日前' },
@@ -168,6 +211,7 @@ const defaultSettings = (): SiteSettings => ({
   login_enabled: true,
   require_login: true,
   feature_settings: defaultFeatureSettings(),
+  ai_approval_settings: defaultAiApprovalSettings(),
   notification_settings: {
     enabled: true,
     categories: Object.fromEntries(notificationOptions.map(({ key }) => [key, true])),
@@ -244,6 +288,7 @@ function displayUser(user: UserOption) {
 }
 
 function formatSettingLogKey(key: string) {
+  if (key === 'ai_approval_settings') return 'AI操作の承認ルール'
   const accountRolePriorityPrefix = 'account_role_priority:'
   if (key.startsWith(accountRolePriorityPrefix)) {
     return `アカウントロール優先順位：${key.slice(accountRolePriorityPrefix.length)}`
@@ -276,6 +321,10 @@ async function loadSettings() {
         },
       ]),
     )
+    settings.ai_approval_settings = {
+      ...defaultAiApprovalSettings(),
+      ...(response.settings.ai_approval_settings ?? {}),
+    }
     const defaultNotificationSettings = defaultSettings().notification_settings
     settings.notification_settings = {
       ...defaultNotificationSettings,
@@ -435,6 +484,7 @@ async function saveSettings() {
     favicon_url: settings.favicon_url.trim(),
     social_links: settings.social_links,
     feature_settings: settings.feature_settings,
+    ai_approval_settings: settings.ai_approval_settings,
     notification_settings: {
       ...settings.notification_settings,
       return_due_all_users: true,
@@ -879,6 +929,35 @@ onBeforeUnmount(() => {
             class="mt-3"
             max-width="240"
           />
+        </v-card-text>
+      </v-card>
+
+      <v-card rounded="xl" variant="outlined" class="mt-5">
+        <v-card-item>
+          <template #prepend><v-icon icon="mdi-shield-check-outline" size="30" color="primary" /></template>
+          <v-card-title>AI操作の承認ルール</v-card-title>
+          <v-card-subtitle>機能カテゴリ単位で重要度を設定します。重要な操作は提案者以外の運営メンバー1名、通常の操作は提案者本人の承認で実行できます。</v-card-subtitle>
+        </v-card-item>
+        <v-divider />
+        <v-card-text class="pa-5">
+          <v-row>
+            <v-col v-for="item in aiApprovalOptions" :key="item.key" cols="12" sm="6">
+              <v-select
+                v-model="settings.ai_approval_settings[item.key]"
+                :items="[
+                  { title: '通常（提案者本人の承認）', value: false },
+                  { title: '重要（別の運営メンバー1名の承認）', value: true },
+                ]"
+                :label="item.title"
+                variant="outlined"
+                density="comfortable"
+                hide-details
+              />
+            </v-col>
+          </v-row>
+          <v-alert type="info" variant="tonal" density="compact" class="mt-3">
+            閲覧などの読み取り専用操作には承認は不要です。初期設定はタスク・カレンダー・台本・議事録・AI分析を通常、それ以外を重要とします。
+          </v-alert>
         </v-card-text>
       </v-card>
 
