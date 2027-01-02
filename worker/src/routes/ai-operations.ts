@@ -4,7 +4,7 @@ import { createNotificationsForUsers } from "../lib/notifications"
 const VALID_TASK_STATUSES = ["todo", "in_progress", "review", "done"] as const
 type TaskStatus = typeof VALID_TASK_STATUSES[number]
 type TaskPriority = "low" | "medium" | "high" | "urgent"
-type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "decision.update" | "decision.delete" | "survey.create" | "survey.delete" | "file.archive" | "file.restore" | "file.rename" | "file.move" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update"
+type OperationType = "task.create" | "task.status.update" | "task.assignees.update" | "task.roles.update" | "task.deadline.update" | "task.priority.update" | "task.delete" | "calendar.event.create" | "calendar.event.update" | "calendar.event.delete" | "calendar.attendance.update" | "decision.create" | "decision.update" | "decision.delete" | "survey.create" | "survey.update" | "survey.delete" | "file.archive" | "file.restore" | "file.rename" | "file.move" | "minutes.create" | "minutes.update" | "minutes.delete" | "submission.status.update" | "news.create" | "news.update" | "news.delete" | "script.create" | "script.update" | "script.delete" | "script.block.update" | "script.structure.create" | "script.structure.update" | "script.structure.delete" | "accounting.receipt.create" | "accounting.receipt.update" | "accounting.receipt.delete" | "accounting.reimbursement.update"
 type OperationStatus = "pending" | "approved" | "executed" | "rejected" | "expired" | "failed"
 
 interface OperationRow {
@@ -223,6 +223,12 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     source_message_id?: unknown
     target_name?: unknown
     folder_id?: unknown
+    survey_id?: unknown
+    target_title?: unknown
+    target_description?: unknown
+    target_is_anonymous?: unknown
+    target_starts_at?: unknown
+    target_deadline_at?: unknown
   }
   try {
     body = await request.json()
@@ -246,6 +252,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       operationType !== "decision.update" &&
       operationType !== "decision.delete" &&
       operationType !== "survey.create" &&
+      operationType !== "survey.update" &&
       operationType !== "survey.delete" &&
       operationType !== "file.archive" &&
       operationType !== "file.restore" &&
@@ -283,6 +290,7 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
       : operationType === "decision.update" ? "decisions.edit"
       : operationType === "decision.delete" ? "decisions.delete"
       : operationType === "survey.create" ? "surveys.create"
+      : operationType === "survey.update" ? "surveys.edit"
       : operationType === "survey.delete" ? "surveys.delete"
       : operationType === "file.archive" ? "files.archive"
       : operationType === "file.restore" ? "files.restore"
@@ -1100,6 +1108,30 @@ async function createOperation(request: Request, env: Env, userId: string): Prom
     return Response.json({ operation: { id, type: operationType, resource_id: file.id, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
   }
 
+  if (operationType === "survey.update") {
+    if (!(await hasPermission(env, userId, "surveys.edit")) || !(await hasPermission(env, userId, "surveys.view"))) return jsonError("surveys.edit and surveys.view permissions required", 403)
+    if (typeof body.survey_id !== "string" || !body.survey_id.trim()) return jsonError("survey_id is required", 400)
+    const survey = await env.DB.prepare("SELECT id, title, description, response_type, is_anonymous, status, starts_at, deadline_at, updated_at, (SELECT COUNT(*) FROM survey_responses sr WHERE sr.survey_id = surveys.id) AS response_count, (SELECT COUNT(*) FROM survey_participation sp WHERE sp.survey_id = surveys.id) AS participation_count, (SELECT COUNT(*) FROM decisions d WHERE d.survey_id = surveys.id) AS decision_link_count FROM surveys WHERE id = ?").bind(body.survey_id).first<{ id: string; title: string; description: string | null; response_type: string; is_anonymous: number; status: string; starts_at: string | null; deadline_at: string | null; updated_at: string; response_count: number; participation_count: number; decision_link_count: number }>()
+    if (!survey) return jsonError("Survey not found", 404)
+    if (survey.status === "closed") return jsonError("Closed surveys cannot be updated by AI", 409)
+    const targetTitle = typeof body.target_title === "string" ? body.target_title.trim() : ""
+    const targetDescription = body.target_description === null ? null : typeof body.target_description === "string" ? body.target_description.trim() || null : undefined
+    const targetAnonymous = body.target_is_anonymous
+    const targetStartsAt = body.target_starts_at
+    const targetDeadlineAt = body.target_deadline_at
+    if (!targetTitle || targetTitle.length > 200 || targetDescription === undefined || (targetDescription !== null && targetDescription.length > 2000) || typeof targetAnonymous !== "boolean" || !isValidDeadline(targetStartsAt) || !isValidDeadline(targetDeadlineAt) || (targetStartsAt && targetDeadlineAt && Date.parse(targetStartsAt) > Date.parse(targetDeadlineAt))) return jsonError("Invalid survey update payload", 400)
+    if (targetTitle === survey.title && targetDescription === survey.description && Number(targetAnonymous) === survey.is_anonymous && targetStartsAt === survey.starts_at && targetDeadlineAt === survey.deadline_at) return jsonError("No survey changes were supplied", 409)
+    const expected = { title: survey.title, description: survey.description, response_type: survey.response_type, is_anonymous: survey.is_anonymous, status: survey.status, starts_at: survey.starts_at, deadline_at: survey.deadline_at, updated_at: survey.updated_at, response_count: survey.response_count, participation_count: survey.participation_count, decision_link_count: survey.decision_link_count }
+    const payload = { target_title: targetTitle, target_description: targetDescription, target_is_anonymous: targetAnonymous, target_starts_at: targetStartsAt, target_deadline_at: targetDeadlineAt }
+    const id = crypto.randomUUID()
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString()
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO ai_operations (id, user_id, source_message_id, operation_type, resource_id, payload_json, expected_state_json, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(id, userId, sourceMessageId, operationType, survey.id, JSON.stringify(payload), JSON.stringify(expected), expiresAt),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) VALUES (?, ?, ?, 'proposed', ?)").bind(crypto.randomUUID(), id, userId, JSON.stringify({ survey_id: survey.id, previous_title: survey.title, target_title: targetTitle, expires_at: expiresAt })),
+    ])
+    return Response.json({ operation: { id, type: operationType, resource_id: survey.id, payload, expected_state: expected, status: "pending", expires_at: expiresAt } }, { status: 201 })
+  }
+
   if (operationType === "survey.delete") {
     if (!(await hasPermission(env, userId, "surveys.delete"))) return jsonError("surveys.delete permission required", 403)
     if (typeof body.survey_id !== "string" || !body.survey_id.trim()) return jsonError("survey_id is required", 400)
@@ -1364,6 +1396,7 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       operation.operation_type !== "decision.create" &&
       operation.operation_type !== "decision.update" &&
       operation.operation_type !== "decision.delete" &&
+      operation.operation_type !== "survey.update" &&
       operation.operation_type !== "survey.delete" &&
       operation.operation_type !== "file.archive" &&
       operation.operation_type !== "file.restore" &&
@@ -1439,6 +1472,8 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
     ? "decisions.delete"
     : operation.operation_type === "survey.create"
     ? "surveys.create"
+    : operation.operation_type === "survey.update"
+    ? "surveys.edit"
     : operation.operation_type === "survey.delete"
     ? "surveys.delete"
     : operation.operation_type === "file.archive"
@@ -2091,6 +2126,27 @@ async function approveOperation(env: Env, userId: string, operation: OperationRo
       env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
     ])
     if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "File archive or restore failed; refresh and create a new proposal", 409)
+    return Response.json({ operation: { id: operation.id, status: "executed", result } })
+  }
+
+  if (operation.operation_type === "survey.update") {
+    const targetTitle = payload.target_title
+    const targetDescription = payload.target_description
+    const targetAnonymous = payload.target_is_anonymous
+    const targetStartsAt = payload.target_starts_at
+    const targetDeadlineAt = payload.target_deadline_at
+    if (typeof expected.title !== "string" || !(expected.description === null || typeof expected.description === "string") || typeof expected.response_type !== "string" || typeof expected.is_anonymous !== "number" || typeof expected.status !== "string" || expected.status === "closed" || !(expected.starts_at === null || typeof expected.starts_at === "string") || !(expected.deadline_at === null || typeof expected.deadline_at === "string") || typeof expected.updated_at !== "string" || typeof expected.response_count !== "number" || typeof expected.participation_count !== "number" || typeof expected.decision_link_count !== "number" || typeof targetTitle !== "string" || !targetTitle.trim() || targetTitle.length > 200 || !(targetDescription === null || (typeof targetDescription === "string" && targetDescription.length <= 2000)) || typeof targetAnonymous !== "boolean" || !isValidDeadline(targetStartsAt) || !isValidDeadline(targetDeadlineAt) || (targetStartsAt && targetDeadlineAt && Date.parse(targetStartsAt) > Date.parse(targetDeadlineAt))) return failOperation(env, userId, operation.id, "Stored survey update state is invalid")
+    if (!(await hasPermission(env, operation.user_id, "surveys.view")) || !(await hasPermission(env, operation.user_id, "surveys.edit")) || !(await hasPermission(env, userId, "surveys.view"))) return failOperation(env, userId, operation.id, "Proposer or approver no longer has required survey permissions", 403)
+    const current = await env.DB.prepare("SELECT id, title, description, response_type, is_anonymous, status, starts_at, deadline_at, updated_at, (SELECT COUNT(*) FROM survey_responses sr WHERE sr.survey_id = surveys.id) AS response_count, (SELECT COUNT(*) FROM survey_participation sp WHERE sp.survey_id = surveys.id) AS participation_count, (SELECT COUNT(*) FROM decisions d WHERE d.survey_id = surveys.id) AS decision_link_count FROM surveys WHERE id = ?").bind(operation.resource_id).first<{ id: string; title: string; description: string | null; response_type: string; is_anonymous: number; status: string; starts_at: string | null; deadline_at: string | null; updated_at: string; response_count: number; participation_count: number; decision_link_count: number }>()
+    if (!current || current.title !== expected.title || current.description !== expected.description || current.response_type !== expected.response_type || current.is_anonymous !== expected.is_anonymous || current.status !== expected.status || current.starts_at !== expected.starts_at || current.deadline_at !== expected.deadline_at || current.updated_at !== expected.updated_at || current.response_count !== expected.response_count || current.participation_count !== expected.participation_count || current.decision_link_count !== expected.decision_link_count || current.status === "closed") return failOperation(env, userId, operation.id, "Survey changed or received responses; review the latest survey and create a new proposal", 409)
+    const at = new Date().toISOString()
+    result = { survey_id: current.id, previous_title: current.title, title: targetTitle, updated: true }
+    const commit = await env.DB.batch([
+      env.DB.prepare("UPDATE surveys SET title = ?, description = ?, is_anonymous = ?, starts_at = ?, deadline_at = ?, updated_at = ? WHERE id = ? AND updated_at = ? AND title = ? AND status = ? AND EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'approved')").bind(targetTitle, targetDescription, targetAnonymous ? 1 : 0, targetStartsAt, targetDeadlineAt, at, current.id, current.updated_at, current.title, current.status, operation.id),
+      env.DB.prepare("UPDATE ai_operations SET status = 'executed', executed_at = ?, result_json = ? WHERE id = ? AND status = 'approved' AND EXISTS (SELECT 1 FROM surveys WHERE id = ? AND updated_at = ?)").bind(at, JSON.stringify(result), operation.id, current.id, at),
+      env.DB.prepare("INSERT INTO ai_operation_events (id, operation_id, actor_id, event_type, details_json) SELECT ?, ?, ?, 'executed', ? WHERE EXISTS (SELECT 1 FROM ai_operations WHERE id = ? AND status = 'executed')").bind(crypto.randomUUID(), operation.id, userId, JSON.stringify(result), operation.id),
+    ])
+    if (commit.some(item => item.meta.changes !== 1)) return failOperation(env, userId, operation.id, "Survey update failed; refresh and create a new proposal", 409)
     return Response.json({ operation: { id: operation.id, status: "executed", result } })
   }
 
